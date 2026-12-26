@@ -1,20 +1,36 @@
 import { NextResponse } from "next/server";
 import { generateObject } from "ai";
 import {
-  AIProviderConfigError,
+  executeWithAutoConnectAI,
   getAIProviderStatus,
-  resolveAIModel,
 } from "@/lib/ai/provider";
+import {
+  generateOfflineModuleOutput,
+  type SubjectDomainHint,
+} from "@/lib/ai/offlineFallback";
+import {
+  computeAiCacheKey,
+  readAiCache,
+  recordAiUsage,
+  resolveActorQuota,
+  writeAiCache,
+} from "@/lib/ai/supabaseGuard";
 import {
   IngestRequestSchema,
   ModuleOutputSchema,
   sanitizeModuleOutput,
   type IngestSettings,
+  type ModuleOutput,
 } from "@/lib/ai/schemas";
+
+export const maxDuration = 60;
 
 const MAX_INPUT_CHARS = 65_000;
 
-function buildSystemPrompt(settings: IngestSettings): string {
+function buildSystemPrompt(
+  settings: IngestSettings,
+  subjectInstruction?: string
+): string {
   const { extraction, learningModes, cognitive } = settings;
 
   const languageRule =
@@ -63,6 +79,7 @@ function buildSystemPrompt(settings: IngestSettings): string {
     depthRule,
     quizFormatRule,
     tutorStyleRule,
+    subjectInstruction ? `\nADAPTASI PROFIL MATERI:\n${subjectInstruction}` : "",
     "",
     "ATURAN KETAT STRUKTUR OUTPUT:",
     `- Mode belajar aktif pengguna: [${activeModesList || "graph"}].`,
@@ -77,17 +94,27 @@ function buildSystemPrompt(settings: IngestSettings): string {
     "- Selalu sertakan cramSummary (ringkasan kilat H-1 berupa poin-poin padat siap hafal) dan minimal 2 mnemonics yang benar-benar membantu daya ingat.",
     "- Pastikan semua nodeId di flashcards dan quizzes, serta source/target di edges, merujuk persis pada id yang ada di nodes.",
     "- Jangan pernah mengarang fakta di luar konteks materi jika materi sudah spesifik; tetap setia pada sumber.",
-  ].join("\n");
+  ]
+    .filter(Boolean)
+    .join("\n");
 }
 
-export async function GET() {
-  const status = getAIProviderStatus();
-  return NextResponse.json(status);
+export async function GET(request: Request) {
+  const [status, quota] = await Promise.all([
+    getAIProviderStatus(),
+    resolveActorQuota(request),
+  ]);
+  return NextResponse.json({
+    ...status,
+    isGuest: quota.isGuest,
+    quotaRemaining: quota.remaining,
+    quotaLimit: quota.limit,
+  });
 }
 
 export async function POST(req: Request) {
   try {
-    const body = await req.json();
+    const body = (await req.json()) as Record<string, unknown>;
     const parsedReq = IngestRequestSchema.safeParse(body);
 
     if (!parsedReq.success) {
@@ -95,7 +122,7 @@ export async function POST(req: Request) {
         {
           error:
             parsedReq.error.issues[0]?.message ??
-            "Permintaan ingesti tidak valid.",
+            "Permintaan ekstraksi materi belum lengkap.",
           code: "INVALID_REQUEST",
         },
         { status: 400 }
@@ -112,20 +139,21 @@ export async function POST(req: Request) {
       settings,
     } = parsedReq.data;
 
+    const subjectDomain: SubjectDomainHint =
+      typeof body.subjectDomain === "string" &&
+      ["auto", "stem", "programming", "conceptual", "language", "humanities"].includes(
+        body.subjectDomain
+      )
+        ? (body.subjectDomain as SubjectDomainHint)
+        : "auto";
+
+    const subjectInstruction =
+      typeof body.subjectInstruction === "string"
+        ? body.subjectInstruction
+        : undefined;
+
+    const actor = await resolveActorQuota(req);
     const hasImage = Boolean(imageDataUrl);
-    const resolved = resolveAIModel({ hasImage });
-
-    if (hasImage && !resolved.supportsVision) {
-      return NextResponse.json(
-        {
-          error: `Provider ${resolved.provider.toUpperCase()} (${resolved.modelId}) saat ini belum dikonfigurasi untuk input gambar/foto. Gunakan Gemini (gemini-2.5-flash) atau atur GROQ_VISION_MODEL / OLLAMA_VISION_MODEL di .env.local.`,
-          code: "VISION_NOT_SUPPORTED",
-        },
-        { status: 400 }
-      );
-    }
-
-    const systemPrompt = buildSystemPrompt(settings);
     const clippedText = textContent
       ? textContent.slice(0, MAX_INPUT_CHARS)
       : "";
@@ -133,11 +161,43 @@ export async function POST(req: Request) {
       textContent && textContent.length > MAX_INPUT_CHARS
     );
 
+    const cacheKey = computeAiCacheKey([
+      actor.userId || "guest",
+      clippedText || imageDataUrl?.slice(0, 12_000) || sourceName || "",
+      JSON.stringify(settings.extraction),
+      JSON.stringify(settings.learningModes),
+      subjectDomain,
+    ]);
+
+    // Check cache first: hit does not call LLM and does not deduct quota
+    const cachedModule = await readAiCache<ModuleOutput>(cacheKey);
+    if (cachedModule) {
+      const validatedCached = ModuleOutputSchema.safeParse(cachedModule);
+      if (validatedCached.success) {
+        return NextResponse.json({
+          module: sanitizeModuleOutput(validatedCached.data),
+          meta: {
+            engineUsed: "cache",
+            cached: true,
+            quotaRemaining: actor.remaining,
+            quotaLimit: actor.limit,
+            isGuest: actor.isGuest,
+            truncated: wasTruncated,
+          },
+        });
+      }
+    }
+
+    const systemPrompt = buildSystemPrompt(settings, subjectInstruction);
     const headerNote = [
-      sourceName ? `Sumber file: ${sourceName} (${sourceType.toUpperCase()})` : `Sumber: ${sourceType.toUpperCase()}`,
+      sourceName
+        ? `Sumber file: ${sourceName} (${sourceType.toUpperCase()})`
+        : `Sumber: ${sourceType.toUpperCase()}`,
       pageRangeLabel ? `Cakupan halaman: ${pageRangeLabel}` : null,
       wasTruncated
-        ? `Catatan: teks dipotong otomatis pada ${MAX_INPUT_CHARS.toLocaleString("id-ID")} karakter pertama agar muat jendela konteks.`
+        ? `Catatan: teks dipotong otomatis pada ${MAX_INPUT_CHARS.toLocaleString(
+            "id-ID"
+          )} karakter pertama.`
         : null,
     ]
       .filter(Boolean)
@@ -167,78 +227,68 @@ export async function POST(req: Request) {
       });
     }
 
-    const { object } = await generateObject({
-      model: resolved.model,
-      schema: ModuleOutputSchema,
-      schemaName: "AlbetLearnModuleOutput",
-      schemaDescription:
-        "Modul pembelajaran adaptif AlbetLearn.ai berisi DAG konsep, flashcards, kuis diagnosis, ringkasan cram H-1, dan mnemonik.",
-      system: systemPrompt,
-      messages: [
-        {
-          role: "user",
-          content: userContentParts,
-        },
-      ],
+    const routed = await executeWithAutoConnectAI<ModuleOutput>({
+      hasImage,
+      quotaAllowed: actor.allowed,
+      task: async (candidate) => {
+        const { object } = await generateObject({
+          model: candidate.model,
+          schema: ModuleOutputSchema,
+          schemaName: "AlbetLearnModuleOutput",
+          schemaDescription:
+            "Modul pembelajaran adaptif AlbetLearn.ai berisi DAG konsep, flashcards, kuis diagnosis, ringkasan cram H-1, dan mnemonik.",
+          system: systemPrompt,
+          messages: [
+            {
+              role: "user",
+              content: userContentParts,
+            },
+          ],
+        });
+        return sanitizeModuleOutput(object);
+      },
+      offlineFallback: () =>
+        generateOfflineModuleOutput({
+          textContent: clippedText,
+          sourceName,
+          settings,
+          subjectDomain,
+        }),
     });
 
-    const sanitized = sanitizeModuleOutput(object);
+    const quotaRemaining =
+      routed.tier <= 3
+        ? await recordAiUsage({
+            actor,
+            endpoint: "ingest",
+            engineUsed: routed.engineUsed,
+          })
+        : actor.remaining;
+
+    if (routed.tier <= 3) {
+      void writeAiCache({
+        cacheKey,
+        endpoint: "ingest",
+        payload: routed.data,
+      });
+    }
 
     return NextResponse.json({
-      module: sanitized,
+      module: routed.data,
       meta: {
-        provider: resolved.provider,
-        modelId: resolved.modelId,
+        engineUsed: routed.engineUsed,
+        cached: false,
+        quotaRemaining,
+        quotaLimit: actor.limit,
+        isGuest: actor.isGuest,
         truncated: wasTruncated,
       },
     });
-  } catch (err) {
-    if (err instanceof AIProviderConfigError) {
-      return NextResponse.json(
-        {
-          error: err.message,
-          code: "API_KEY_MISSING",
-          provider: err.provider,
-          missingEnvVar: err.missingEnvVar,
-        },
-        { status: 503 }
-      );
-    }
-
-    const message =
-      err instanceof Error ? err.message : "Terjadi kesalahan saat ekstraksi AI.";
-
-    // Provide friendly error when connection to local Ollama or upstream provider fails
-    const isAuthError =
-      /api[_\s-]?key|unauthorized|401|403|invalid_api_key/i.test(message);
-    const isNetworkError =
-      /ECONNREFUSED|fetch failed|ENOTFOUND|ETIMEDOUT/i.test(message);
-
-    if (isAuthError) {
-      return NextResponse.json(
-        {
-          error:
-            "Autentikasi API key AI ditolak. Periksa kembali nilai API key Anda di .env.local, atau gunakan 'Muat Modul Demo Instan'.",
-          code: "API_AUTH_ERROR",
-        },
-        { status: 401 }
-      );
-    }
-
-    if (isNetworkError) {
-      return NextResponse.json(
-        {
-          error:
-            "Tidak dapat terhubung ke layanan AI (periksa koneksi internet atau pastikan server Ollama lokal sedang berjalan). Anda tetap dapat menggunakan 'Muat Modul Demo Instan' secara offline.",
-          code: "AI_NETWORK_ERROR",
-        },
-        { status: 503 }
-      );
-    }
-
+  } catch {
     return NextResponse.json(
       {
-        error: `Gagal mengekstrak materi dengan AI: ${message}`,
+        error:
+          "Permintaan ekstraksi belum dapat diproses saat ini. Coba lagi sebentar lagi.",
         code: "INGEST_FAILED",
       },
       { status: 500 }

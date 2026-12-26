@@ -31,9 +31,11 @@ export interface DbSnapshot {
 interface ModeWorkspaceProps {
   activeMode: LearningModeId | null;
   activeModule: StudyModule | null;
+  allModulesRecall?: boolean;
   focusNodeId: string | null;
   dbSnapshot: DbSnapshot;
   onClearFocusNode: () => void;
+  onExitAllModulesRecall?: () => void;
   onPracticeNode: (nodeId: string) => void;
   onSwitchMode: (mode: LearningModeId) => void;
   onDataUpdated: () => Promise<void>;
@@ -44,9 +46,11 @@ interface ModeWorkspaceProps {
 export function ModeWorkspace({
   activeMode,
   activeModule,
+  allModulesRecall = false,
   focusNodeId,
   dbSnapshot,
   onClearFocusNode,
+  onExitAllModulesRecall,
   onPracticeNode,
   onSwitchMode,
   onDataUpdated,
@@ -270,9 +274,9 @@ export function ModeWorkspace({
       </section>
 
       {/* Active Learning Modes (1–5) */}
-      {activeModule ? (
+      {activeModule || (activeMode === "recall" && allModulesRecall) ? (
         <>
-          {activeMode === "graph" && (
+          {activeMode === "graph" && activeModule && (
             <KnowledgeGraph
               activeModule={activeModule}
               onPracticeNode={onPracticeNode}
@@ -283,28 +287,30 @@ export function ModeWorkspace({
           {activeMode === "recall" && (
             <ActiveRecall
               activeModule={activeModule}
+              allModulesMode={allModulesRecall}
               focusNodeId={focusNodeId}
               onClearFocusNode={onClearFocusNode}
+              onExitAllModulesMode={onExitAllModulesRecall}
               onOpenGraph={() => onSwitchMode("graph")}
               onDataUpdated={onDataUpdated}
             />
           )}
 
-          {activeMode === "quiz" && (
+          {activeMode === "quiz" && activeModule && (
             <InterleavedQuiz
               activeModule={activeModule}
               onDataUpdated={onDataUpdated}
             />
           )}
 
-          {activeMode === "feynman" && (
+          {activeMode === "feynman" && activeModule && (
             <FeynmanTutor
               activeModule={activeModule}
               onDataUpdated={onDataUpdated}
             />
           )}
 
-          {activeMode === "cram" && (
+          {activeMode === "cram" && activeModule && (
             <CramMode
               activeModule={activeModule}
               onDataUpdated={onDataUpdated}
@@ -325,9 +331,9 @@ export function ModeWorkspace({
               </h2>
               <p className="mt-2 text-sm leading-relaxed text-[var(--text-secondary)]">
                 Buka <strong>Upload Hub</strong> untuk mengekstrak PDF, DOCX,
-                TXT/MD, teks, atau foto catatan dengan AI — atau klik{" "}
+                TXT/MD, teks, atau foto catatan — atau klik{" "}
                 <strong>Muat Modul Demo Instan</strong> agar langsung mencoba
-                seluruh 5 mode belajar tanpa API key.
+                seluruh 5 mode belajar.
               </p>
             </div>
 

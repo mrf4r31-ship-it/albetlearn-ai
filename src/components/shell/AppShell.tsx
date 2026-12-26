@@ -3,22 +3,33 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { MotionConfig } from "framer-motion";
 import {
+  AlertCircle,
+  BarChart3,
   BrainCircuit,
   FileUp,
+  Home,
   Maximize2,
   Minimize2,
   SlidersHorizontal,
   WifiOff,
+  X,
 } from "lucide-react";
 import { db, type LearningModeId, type StudyModule } from "@/lib/db/dexie";
+import { saveModuleOutputToDb } from "@/lib/db/modulePersistence";
+import { DEMO_MODULE_OUTPUT } from "@/lib/ai/demoModule";
 import { LEARNING_MODES, type SettingsTabId } from "@/lib/modes";
 import { PRESET_DEFINITIONS, useSettingsStore } from "@/store/useSettingsStore";
 import { ModeIcon } from "@/components/shell/ModeIcon";
 import { ModeWorkspace, type DbSnapshot } from "@/components/shell/ModeWorkspace";
 import { SettingsStudio } from "@/components/settings/SettingsStudio";
 import { UploadHub } from "@/components/ingest/UploadHub";
+import { FocusHome } from "@/components/home/FocusHome";
+import { StudyAnalytics } from "@/components/analytics/StudyAnalytics";
+import { AuthProvider, useAuth } from "@/components/auth/AuthProvider";
+import { AuthModal } from "@/components/auth/AuthModal";
+import { AccountMenu } from "@/components/auth/AccountMenu";
 
-type ShellView = "upload" | "mode";
+type ShellView = "home" | "upload" | "analytics" | "mode";
 
 const INITIAL_DB_SNAPSHOT: DbSnapshot = {
   ready: false,
@@ -31,10 +42,31 @@ const INITIAL_DB_SNAPSHOT: DbSnapshot = {
 };
 
 export function AppShell() {
-  const { activePreset, learningModes, appearance, updateAppearance } =
-    useSettingsStore();
+  const [refreshTick, setRefreshTick] = useState(0);
+  const triggerExternalRefresh = useCallback(async () => {
+    setRefreshTick((t) => t + 1);
+  }, []);
 
-  const [activeView, setActiveView] = useState<ShellView>("upload");
+  return (
+    <AuthProvider onCloudPulled={triggerExternalRefresh}>
+      <AppShellInner externalRefreshTick={refreshTick} />
+      <AuthModal />
+    </AuthProvider>
+  );
+}
+
+function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number }) {
+  const {
+    activePreset,
+    learningModes,
+    extraction,
+    cognitive,
+    appearance,
+    updateAppearance,
+  } = useSettingsStore();
+  const { notifyLocalChange, authNotice, clearAuthNotice } = useAuth();
+
+  const [activeView, setActiveView] = useState<ShellView>("home");
   const [selectedMode, setSelectedMode] = useState<LearningModeId>("graph");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTabId>("modes");
@@ -43,6 +75,7 @@ export function AppShell() {
   const [modules, setModules] = useState<StudyModule[]>([]);
   const [activeModuleId, setActiveModuleId] = useState<string | null>(null);
   const [focusNodeId, setFocusNodeId] = useState<string | null>(null);
+  const [allModulesRecall, setAllModulesRecall] = useState(false);
 
   // Rehydrate Zustand persisted settings safely on client mount (avoids SSR mismatch)
   useEffect(() => {
@@ -100,11 +133,12 @@ export function AppShell() {
           }
           return allModules[0]?.id ?? null;
         });
+        notifyLocalChange();
       } catch {
         setDbSnapshot((prev) => ({ ...prev, ready: false }));
       }
     },
-    [readDbState]
+    [readDbState, notifyLocalChange]
   );
 
   useEffect(() => {
@@ -126,7 +160,7 @@ export function AppShell() {
     return () => {
       active = false;
     };
-  }, [readDbState]);
+  }, [readDbState, externalRefreshTick]);
 
   const enabledModes = useMemo(
     () => LEARNING_MODES.filter((mode) => learningModes[mode.id]),
@@ -152,11 +186,13 @@ export function AppShell() {
 
   const handleSelectMode = (mode: LearningModeId) => {
     setSelectedMode(mode);
+    setAllModulesRecall(false);
     if (mode !== "recall") setFocusNodeId(null);
     setActiveView("mode");
   };
 
   const handlePracticeNode = (nodeId: string) => {
+    setAllModulesRecall(false);
     setFocusNodeId(nodeId);
     if (!learningModes.recall) {
       useSettingsStore.getState().setLearningModes({ recall: true });
@@ -165,9 +201,42 @@ export function AppShell() {
     setActiveView("mode");
   };
 
+  const handlePracticeRiskNode = (moduleId: string, nodeId: string) => {
+    setActiveModuleId(moduleId);
+    handlePracticeNode(nodeId);
+  };
+
+  const handleStartTodaySession = () => {
+    setFocusNodeId(null);
+    setAllModulesRecall(true);
+    if (!learningModes.recall) {
+      useSettingsStore.getState().setLearningModes({ recall: true });
+    }
+    setSelectedMode("recall");
+    setActiveView("mode");
+  };
+
+  const handleQuickLoadDemo = async () => {
+    const saved = await saveModuleOutputToDb(DEMO_MODULE_OUTPUT, {
+      sourceType: "text",
+      sourceName: "Modul Demo Instan",
+      subjectDomain: "conceptual",
+      aiProvider: "demo-offline",
+      language: "id",
+      depth: extraction.depth,
+      rawContentLength: 2400,
+      masteryGating: cognitive.masteryGating,
+    });
+    await refreshDatabase(saved.id);
+    setActiveModuleId(saved.id);
+    setAllModulesRecall(false);
+    setActiveView("mode");
+  };
+
   const handleSelectModule = (moduleId: string, navigateToWorkspace = false) => {
     setActiveModuleId(moduleId);
     setFocusNodeId(null);
+    setAllModulesRecall(false);
     if (navigateToWorkspace) {
       setActiveView("mode");
     }
@@ -181,7 +250,11 @@ export function AppShell() {
           <aside className="hidden md:flex md:w-64 md:shrink-0 md:flex-col border-r border-[var(--border-subtle)] bg-[var(--surface-panel)]">
             {/* Brand */}
             <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-4">
-              <div className="flex items-center gap-2.5 min-w-0">
+              <button
+                type="button"
+                onClick={() => setActiveView("home")}
+                className="flex items-center gap-2.5 min-w-0 text-left"
+              >
                 <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--border-strong)] bg-[var(--accent-bg)] text-[var(--accent-fg)]">
                   <BrainCircuit className="h-5 w-5" />
                 </div>
@@ -191,25 +264,38 @@ export function AppShell() {
                   </div>
                   <div className="flex items-center gap-1 font-mono text-[10px] text-[var(--text-muted)]">
                     <WifiOff className="h-2.5 w-2.5" />
-                    <span>OFFLINE-FIRST</span>
+                    <span>OFFLINE-FIRST · v2.0</span>
                   </div>
                 </div>
-              </div>
+              </button>
             </div>
 
-            {/* Upload Hub primary entry + Dynamic 5-Mode Navigation */}
+            {/* Primary Navigation + Dynamic 5-Mode Navigation */}
             <nav
               aria-label="Navigasi Utama"
               className="flex-1 space-y-4 overflow-y-auto px-3 py-4"
             >
-              <div>
+              <div className="space-y-1.5">
+                <button
+                  type="button"
+                  onClick={() => setActiveView("home")}
+                  className={`flex w-full items-center gap-2.5 rounded-xl border px-3 py-2.5 text-left transition-colors ${
+                    activeView === "home"
+                      ? "border-[var(--accent-bg)] bg-[var(--accent-bg)] text-[var(--accent-fg)]"
+                      : "border-transparent text-[var(--text-secondary)] hover:border-[var(--border-subtle)] hover:bg-[var(--surface-elevated)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  <Home className="h-4 w-4 shrink-0" />
+                  <span className="truncate text-xs font-bold">Focus Home</span>
+                </button>
+
                 <button
                   type="button"
                   onClick={() => setActiveView("upload")}
                   className={`flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-left transition-colors ${
                     activeView === "upload"
                       ? "border-[var(--accent-bg)] bg-[var(--accent-bg)] text-[var(--accent-fg)]"
-                      : "border-[var(--border-strong)] bg-[var(--surface-elevated)] text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+                      : "border-[var(--border-subtle)] bg-[var(--surface-elevated)] text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
                   }`}
                 >
                   <span className="inline-flex items-center gap-2.5 min-w-0">
@@ -225,6 +311,19 @@ export function AppShell() {
                   >
                     {modules.length}
                   </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveView("analytics")}
+                  className={`flex w-full items-center gap-2.5 rounded-xl border px-3 py-2.5 text-left transition-colors ${
+                    activeView === "analytics"
+                      ? "border-[var(--accent-bg)] bg-[var(--accent-bg)] text-[var(--accent-fg)]"
+                      : "border-transparent text-[var(--text-secondary)] hover:border-[var(--border-subtle)] hover:bg-[var(--surface-elevated)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  <BarChart3 className="h-4 w-4 shrink-0" />
+                  <span className="truncate text-xs font-bold">Analitik</span>
                 </button>
               </div>
 
@@ -296,10 +395,12 @@ export function AppShell() {
         {/* Main Column */}
         <div className="flex min-w-0 flex-1 flex-col">
           {/* Top Bar */}
-          <header className="sticky top-0 z-30 flex items-center justify-between gap-3 border-b border-[var(--border-subtle)] bg-[var(--surface-bg)]/90 px-4 py-3 backdrop-blur-md sm:px-6">
+          <header className="sticky top-0 z-30 flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--surface-bg)]/90 px-4 py-3 backdrop-blur-md sm:px-6">
             <div className="flex items-center gap-2.5 min-w-0">
-              <div
-                className={`flex items-center gap-2 ${
+              <button
+                type="button"
+                onClick={() => setActiveView("home")}
+                className={`items-center gap-2 text-left ${
                   appearance.zenMode ? "flex" : "flex md:hidden"
                 }`}
               >
@@ -309,7 +410,7 @@ export function AppShell() {
                 <span className="truncate text-sm font-bold tracking-tight text-[var(--text-primary)]">
                   AlbetLearn.ai
                 </span>
-              </div>
+              </button>
 
               {!appearance.zenMode && (
                 <div className="hidden md:flex items-center gap-2 text-xs text-[var(--text-secondary)] min-w-0">
@@ -324,6 +425,18 @@ export function AppShell() {
 
               {appearance.zenMode && (
                 <div className="hidden sm:flex items-center gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-1">
+                  <button
+                    type="button"
+                    onClick={() => setActiveView("home")}
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors ${
+                      activeView === "home"
+                        ? "bg-[var(--accent-bg)] text-[var(--accent-fg)]"
+                        : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    }`}
+                  >
+                    <Home className="h-3.5 w-3.5" />
+                    <span>Home</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => setActiveView("upload")}
@@ -361,19 +474,31 @@ export function AppShell() {
             </div>
 
             {/* Right Controls */}
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5 sm:gap-2">
               <button
                 type="button"
                 onClick={() => setActiveView("upload")}
                 aria-label="Buka Upload Hub"
-                className={`inline-flex md:hidden items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                className={`inline-flex md:hidden items-center gap-1 rounded-lg border px-2 py-1.5 text-xs font-semibold transition-colors ${
                   activeView === "upload"
                     ? "border-[var(--accent-bg)] bg-[var(--accent-bg)] text-[var(--accent-fg)]"
                     : "border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--text-primary)]"
                 }`}
               >
                 <FileUp className="h-3.5 w-3.5" />
-                <span>Upload</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveView("analytics")}
+                aria-label="Buka Analitik"
+                className={`inline-flex md:hidden items-center gap-1 rounded-lg border px-2 py-1.5 text-xs font-semibold transition-colors ${
+                  activeView === "analytics"
+                    ? "border-[var(--accent-bg)] bg-[var(--accent-bg)] text-[var(--accent-fg)]"
+                    : "border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--text-primary)]"
+                }`}
+              >
+                <BarChart3 className="h-3.5 w-3.5" />
               </button>
 
               <button
@@ -391,22 +516,41 @@ export function AppShell() {
                 ) : (
                   <Maximize2 className="h-3.5 w-3.5" />
                 )}
-                <span className="hidden sm:inline">
+                <span className="hidden lg:inline">
                   {appearance.zenMode ? "Zen Aktif" : "Mode Zen"}
                 </span>
               </button>
+
+              <AccountMenu />
 
               <button
                 type="button"
                 onClick={() => handleOpenSettings()}
                 aria-label="Buka Settings Studio"
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-panel)] px-3 py-1.5 text-xs font-semibold text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-hover)]"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-panel)] px-2.5 py-1.5 text-xs font-semibold text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-hover)] sm:px-3"
               >
                 <SlidersHorizontal className="h-3.5 w-3.5" />
                 <span className="hidden sm:inline">Settings</span>
               </button>
             </div>
           </header>
+
+          {authNotice && (
+            <div className="mx-4 mt-3 flex items-center justify-between gap-3 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-panel)] px-4 py-2.5 text-xs sm:mx-6">
+              <div className="flex items-center gap-2 text-[var(--text-primary)]">
+                <AlertCircle className="h-4 w-4 shrink-0 text-[#f59e0b]" />
+                <span>{authNotice}</span>
+              </div>
+              <button
+                type="button"
+                onClick={clearAuthNotice}
+                aria-label="Tutup pesan autentikasi"
+                className="rounded p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
 
           {/* Main Workspace */}
           <main
@@ -416,7 +560,16 @@ export function AppShell() {
                 : ""
             }`}
           >
-            {activeView === "upload" ? (
+            {activeView === "home" ? (
+              <FocusHome
+                modules={modules}
+                onStartTodaySession={handleStartTodaySession}
+                onSelectModule={handleSelectModule}
+                onOpenUploadHub={() => setActiveView("upload")}
+                onOpenAnalytics={() => setActiveView("analytics")}
+                onQuickLoadDemo={handleQuickLoadDemo}
+              />
+            ) : activeView === "upload" ? (
               <UploadHub
                 modules={modules}
                 activeModuleId={activeModuleId}
@@ -424,13 +577,17 @@ export function AppShell() {
                 onModulesChanged={refreshDatabase}
                 onOpenSettings={handleOpenSettings}
               />
+            ) : activeView === "analytics" ? (
+              <StudyAnalytics onPracticeRiskNode={handlePracticeRiskNode} />
             ) : (
               <ModeWorkspace
                 activeMode={activeMode}
                 activeModule={activeModule}
+                allModulesRecall={allModulesRecall}
                 focusNodeId={focusNodeId}
                 dbSnapshot={dbSnapshot}
                 onClearFocusNode={() => setFocusNodeId(null)}
+                onExitAllModulesRecall={() => setAllModulesRecall(false)}
                 onPracticeNode={handlePracticeNode}
                 onSwitchMode={handleSelectMode}
                 onDataUpdated={() => refreshDatabase()}

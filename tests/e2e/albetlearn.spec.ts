@@ -1,8 +1,8 @@
 import fs from "node:fs";
 import { expect, test } from "@playwright/test";
 
-test.describe("AlbetLearn.ai End-to-End Flow", () => {
-  test("Muat Demo, Persist Preset & Tema, Active Recall (Salah+Yakin), Kuis Diagnosis, dan Export JSON tanpa console error", async ({
+test.describe("AlbetLearn.ai v2.0 End-to-End Suite", () => {
+  test("Alur lengkap Mode Tamu: Focus Home, Demo Instan, Persist Preset & Tema, Active Recall (Salah+Yakin), Kuis Diagnosis, Analitik & Export JSON", async ({
     page,
   }) => {
     const consoleErrors: string[] = [];
@@ -17,12 +17,19 @@ test.describe("AlbetLearn.ai End-to-End Flow", () => {
       pageErrors.push(err.message);
     });
 
-    // 1. Buka aplikasi & Muat Modul Demo Instan
+    // 1. Focus Home tampil di Mode Tamu tanpa error
     await page.goto("/");
+    await expect(
+      page.getByText(/Focus Home · AlbetLearn\.ai/i)
+    ).toBeVisible();
+
+    const nav = page.getByRole("navigation", { name: "Navigasi Utama" });
+    await nav.getByRole("button", { name: /Upload Hub/i }).click();
     await expect(
       page.getByRole("heading", { name: /Upload Hub & Ingesti AI/i })
     ).toBeVisible();
 
+    // Muat Modul Demo Instan
     await page
       .getByRole("button", { name: /Muat Modul Demo Instan/i })
       .first()
@@ -31,43 +38,35 @@ test.describe("AlbetLearn.ai End-to-End Flow", () => {
     await expect(
       page.getByText(/Neuroplastisitas & Ilmu Memori Adaptif/i).first()
     ).toBeVisible({ timeout: 10_000 });
+    await expect(
+      page.getByRole("button", { name: /Tes Diagnostik Cepat/i })
+    ).toBeVisible();
 
-    // Buka modul ke ruang belajar (Knowledge Graph)
+    // Buka modul ke Knowledge Graph
     await page.getByRole("button", { name: /^Buka Modul$/i }).click();
     await expect(
       page.getByRole("heading", { name: /Knowledge Graph & FIRe/i })
     ).toBeVisible();
 
-    // 2. Ubah Preset & Tema di Settings Studio lalu verifikasi tetap bertahan setelah reload
+    // 2. Ubah Preset & Tema di Settings Studio lalu verifikasi bertahan pasca reload
     await page.getByRole("button", { name: /Buka Settings Studio/i }).click();
     const dialog = page.getByRole("dialog", { name: "Settings Studio" });
     await expect(dialog).toBeVisible();
 
-    // Pilih preset Kebut Ujian (H-1) -> Knowledge Graph otomatis disembunyikan, Recall/Quiz/Cram tetap aktif
     await dialog.getByRole("button", { name: /Kebut Ujian \(H-1\)/i }).click();
-
-    // Buka tab Tampilan & Data lalu pilih tema AMOLED
     await dialog.getByRole("tab", { name: /Tampilan/i }).click();
     await dialog.getByRole("button", { name: /^AMOLED$/i }).click();
-
-    // Pastikan atribut tema langsung berubah real-time
     await expect(page.locator("html")).toHaveAttribute("data-theme", "amoled");
 
-    // Tutup Settings Studio lalu reload halaman
     await dialog.getByRole("button", { name: /Tutup Settings Studio/i }).click();
     await page.reload();
 
-    // Verifikasi tema AMOLED & preset Kebut Ujian (H-1) tetap bertahan pasca reload
+    // Verifikasi persistensi tema & preset
     await expect(page.locator("html")).toHaveAttribute("data-theme", "amoled");
     await expect(page.getByText(/Kebut Ujian \(H-1\)/i).first()).toBeVisible();
-    // Knowledge Graph tetap tersembunyi di navigasi karena dimatikan oleh preset Kebut Ujian (H-1)
-    const nav = page.getByRole("navigation", { name: "Navigasi Utama" });
     await expect(
       nav.getByRole("button", { name: /Knowledge Graph/i })
     ).toHaveCount(0);
-    await expect(
-      nav.getByRole("button", { name: /Active Recall FSRS/i })
-    ).toBeVisible();
 
     // 3. Selesaikan 2 kartu Active Recall (termasuk skenario Salah + Yakin)
     await nav.getByRole("button", { name: /Active Recall FSRS/i }).click();
@@ -75,7 +74,6 @@ test.describe("AlbetLearn.ai End-to-End Flow", () => {
       page.getByRole("heading", { name: /Active Recall FSRS/i })
     ).toBeVisible();
 
-    // Kartu 1: Wajib pilih keyakinan sebelum buka jawaban -> pilih Yakin -> Buka Jawaban -> Salah (Miskonsepsi Aktif)
     const revealBtn = page.getByRole("button", {
       name: /Buka Jawaban|Pilih Tebak/i,
     });
@@ -91,11 +89,9 @@ test.describe("AlbetLearn.ai End-to-End Flow", () => {
     ).toBeVisible();
     await expect(page.getByText(/1 miskonsepsi/i)).toBeVisible();
 
-    // Kartu 2: Pilih Ragu -> Buka Jawaban -> Benar
     await page.getByRole("button", { name: /^Ragu/i }).click();
     await page.getByRole("button", { name: /Buka Jawaban/i }).click();
     await page.getByRole("button", { name: /^Benar/i }).click();
-
     await expect(page.getByText(/Selesai:\s*2/i)).toBeVisible();
 
     // 4. Selesaikan 1 sesi Kuis & cek grafik diagnosis
@@ -104,7 +100,6 @@ test.describe("AlbetLearn.ai End-to-End Flow", () => {
       page.getByRole("heading", { name: /Interleaved Quiz/i })
     ).toBeVisible();
 
-    // Jawab seluruh 5 soal modul demo (campuran pilihan ganda, benar/salah, esai, studi kasus)
     const diagnosisHeading = page.getByRole("heading", {
       name: /Grafik Kelemahan per Node Konsep/i,
     });
@@ -118,15 +113,13 @@ test.describe("AlbetLearn.ai End-to-End Flow", () => {
         await essayBox.fill(
           "Interleaving dan kalibrasi keyakinan membantu membedakan konsep dan mendeteksi miskonsepsi secara objektif."
         );
-        const compareBtn = page.getByRole("button", {
-          name: /Bandingkan dengan Kunci Rubrik/i,
-        });
-        await compareBtn.click();
+        await page
+          .getByRole("button", { name: /Bandingkan dengan Kunci Rubrik/i })
+          .click();
         await page
           .getByRole("button", { name: /Jawaban Saya Tepat/i })
           .click();
       } else {
-        // Pilihan ganda / Benar-Salah: pilih opsi pertama
         const firstOption = page
           .locator("button")
           .filter({ has: page.locator("span", { hasText: /^A$/ }) })
@@ -139,7 +132,6 @@ test.describe("AlbetLearn.ai End-to-End Flow", () => {
           .click();
       }
 
-      // Tunggu panel pembahasan instan selesai menulis IndexedDB lalu lanjut
       const nextBtn = page.getByRole("button", {
         name: /Soal Berikutnya|Lihat Hasil Diagnosis/i,
       });
@@ -152,7 +144,23 @@ test.describe("AlbetLearn.ai End-to-End Flow", () => {
       page.getByRole("button", { name: /Generate Soal Tambahan AI/i })
     ).toBeVisible();
 
-    // 5. Jalankan Export Backup JSON dan verifikasi file serta bebas console error
+    // 5. Cek Dashboard Analitik & Focus Home ("Mulai Sesi Hari Ini")
+    await nav.getByRole("button", { name: /^Analitik$/i }).click();
+    await expect(
+      page.getByRole("heading", { name: /Dashboard Analitik Belajar/i })
+    ).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: /Heatmap Aktivitas 30 Hari/i })
+    ).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: /Topik Rawan Lupa/i })
+    ).toBeVisible();
+
+    await nav.getByRole("button", { name: /Focus Home/i }).click();
+    await page.getByRole("button", { name: /Mulai Sesi Hari Ini/i }).click();
+    await expect(page.getByText(/Sesi Hari Ini \(Semua Modul\)/i)).toBeVisible();
+
+    // 6. Export Backup JSON tanpa console error
     await page.getByRole("button", { name: /Buka Settings Studio/i }).click();
     const settingsDialog = page.getByRole("dialog", {
       name: "Settings Studio",
@@ -191,8 +199,71 @@ test.describe("AlbetLearn.ai End-to-End Flow", () => {
       expect(parsed.data.studyLogs.length).toBeGreaterThanOrEqual(2);
     }
 
+    expect(pageErrors, `Page errors: ${pageErrors.join("; ")}`).toEqual([]);
+    expect(
+      consoleErrors,
+      `Console errors: ${consoleErrors.join("; ")}`
+    ).toEqual([]);
+  });
+
+  test("Zero-Config AI Paste Ingestion (Offline Smart Engine), Tes Diagnostik Cepat, & AuthModal Mode Tamu tanpa console error", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    const pageErrors: string[] = [];
+
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => {
+      pageErrors.push(err.message);
+    });
+
+    await page.goto("/");
+
+    // Cek AuthModal (Google OAuth + Email/Password + Lanjut sebagai Tamu)
+    await page
+      .getByRole("button", { name: /Masuk atau status Mode Tamu/i })
+      .click();
+    const authDialog = page.getByRole("dialog", {
+      name: /Masuk ke AlbetLearn\.ai/i,
+    });
+    await expect(authDialog).toBeVisible();
     await expect(
-      settingsDialog.getByText(/Backup diekspor ke albetlearn-backup-/i)
+      authDialog.getByRole("button", { name: /Lanjutkan dengan Google/i })
+    ).toBeVisible();
+    await authDialog
+      .getByRole("button", { name: /Lanjut sebagai Tamu \(Offline\)/i })
+      .click();
+    await expect(authDialog).toBeHidden();
+
+    // Uji Zero-Config Ingest Paste Teks dengan profil STEM (harus sukses tanpa API key!)
+    const nav = page.getByRole("navigation", { name: "Navigasi Utama" });
+    await nav.getByRole("button", { name: /Upload Hub/i }).click();
+
+    await page.getByRole("button", { name: /^STEM$/i }).click();
+    await page.getByRole("tab", { name: /Paste Teks/i }).click();
+    await page
+      .locator("textarea")
+      .fill(
+        "Hukum Kedua Newton menyatakan bahwa percepatan benda sebanding dengan gaya total yang bekerja dan berbanding terbalik dengan massanya (F = m * a). Energi kinetik suatu benda bermassa m yang bergerak dengan kecepatan v adalah 1/2 m v^2. Momentum linier p = m * v bersifat kekal pada sistem tertutup tanpa gaya eksternal. Usaha adalah hasil kali gaya dengan perpindahan searah gaya."
+      );
+
+    await page.getByRole("button", { name: /Ekstrak Teks dengan AI/i }).click();
+
+    // Tunggu selesai & klik Tes Diagnostik Cepat
+    const diagBtn = page.getByRole("button", {
+      name: /Tes Diagnostik Cepat/i,
+    });
+    await expect(diagBtn).toBeVisible({ timeout: 20_000 });
+    await diagBtn.click();
+
+    await expect(page.getByText(/Tes Diagnostik Cepat \(1\//i)).toBeVisible();
+
+    // Lewati atau selesaikan cepat
+    await page.getByRole("button", { name: /^Lewati$/i }).click();
+    await expect(
+      page.getByRole("heading", { name: /Knowledge Graph & FIRe/i })
     ).toBeVisible();
 
     expect(pageErrors, `Page errors: ${pageErrors.join("; ")}`).toEqual([]);

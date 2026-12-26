@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
   BookOpen,
   Camera,
   CheckCircle2,
   ClipboardPaste,
+  Cloud,
   Cpu,
   FileImage,
   FileText,
@@ -14,6 +15,7 @@ import {
   Layers,
   ListChecks,
   Loader2,
+  LogIn,
   Network,
   SlidersHorizontal,
   Sparkles,
@@ -21,14 +23,27 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import type { ModuleSourceType, StudyModule } from "@/lib/db/dexie";
+import {
+  db,
+  type ModuleSourceType,
+  type StudyModule,
+  type SubjectDomain,
+} from "@/lib/db/dexie";
 import {
   deleteModuleCascade,
   saveModuleOutputToDb,
 } from "@/lib/db/modulePersistence";
 import { DEMO_MODULE_OUTPUT } from "@/lib/ai/demoModule";
+import {
+  SUBJECT_DOMAIN_ORDER,
+  SUBJECT_PROFILES,
+  getSubjectPromptInstruction,
+  resolveEffectiveSubjectDomain,
+} from "@/lib/ai/subjectProfiles";
 import type { ModuleOutput } from "@/lib/ai/schemas";
-import type { AIProviderStatus } from "@/lib/ai/provider";
+import { createSupabaseBrowserClient } from "@/lib/supabase/client";
+import { useAuth } from "@/components/auth/AuthProvider";
+import { DiagnosticTest } from "@/components/modes/DiagnosticTest";
 import {
   PDF_PAGE_PICKER_THRESHOLD,
   detectFileKind,
@@ -42,8 +57,18 @@ import type { SettingsTabId } from "@/lib/modes";
 import { useSettingsStore } from "@/store/useSettingsStore";
 
 type InputTab = "file" | "paste" | "image";
-
 type ExtractionStage = "idle" | "parsing" | "ai" | "saving" | "done" | "error";
+
+const MAX_CLOUD_FILE_BYTES = 10 * 1024 * 1024; // 10MB
+
+interface AiStatusSummary {
+  ready: boolean;
+  engineLabel: string;
+  provider: string;
+  isGuest: boolean;
+  quotaRemaining: number;
+  quotaLimit: number;
+}
 
 interface UploadHubProps {
   modules: StudyModule[];
@@ -65,6 +90,42 @@ function formatDateShort(ts: number): string {
   }
 }
 
+function sanitizeFilename(name: string): string {
+  return name.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 96);
+}
+
+async function uploadOriginalFileInBackground(params: {
+  userId: string;
+  moduleId: string;
+  file: File;
+}) {
+  if (params.file.size > MAX_CLOUD_FILE_BYTES) return;
+  const supabase = createSupabaseBrowserClient();
+  if (!supabase) return;
+
+  const storagePath = `${params.userId}/${params.moduleId}/${sanitizeFilename(
+    params.file.name
+  )}`;
+
+  try {
+    const { error } = await supabase.storage
+      .from("module-files")
+      .upload(storagePath, params.file, {
+        upsert: true,
+        contentType: params.file.type || undefined,
+      });
+
+    if (!error) {
+      await db.modules.update(params.moduleId, {
+        storagePath,
+        updatedAt: Date.now(),
+      });
+    }
+  } catch {
+    // Best-effort cloud archive; offline module remains fully usable
+  }
+}
+
 export function UploadHub({
   modules,
   activeModuleId,
@@ -73,9 +134,12 @@ export function UploadHub({
   onOpenSettings,
 }: UploadHubProps) {
   const { learningModes, extraction, cognitive } = useSettingsStore();
+  const { user, openAuthModal } = useAuth();
 
   const [inputTab, setInputTab] = useState<InputTab>("file");
-  const [providerStatus, setProviderStatus] = useState<AIProviderStatus | null>(
+  const [selectedDomain, setSelectedDomain] = useState<SubjectDomain>("auto");
+  const [aiStatus, setAiStatus] = useState<AiStatusSummary | null>(null);
+  const [diagnosticModule, setDiagnosticModule] = useState<StudyModule | null>(
     null
   );
 
@@ -91,6 +155,7 @@ export function UploadHub({
   const [pasteText, setPasteText] = useState("");
 
   // Image / Camera state
+  const [selectedImageFile, setSelectedImageFile] = useState<File | null>(null);
   const [parsedImage, setParsedImage] = useState<ParsedImageDocument | null>(
     null
   );
@@ -101,7 +166,6 @@ export function UploadHub({
   const [progressPercent, setProgressPercent] = useState(0);
   const [statusMessage, setStatusMessage] = useState("");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [errorCode, setErrorCode] = useState<string | null>(null);
   const [lastCreatedModule, setLastCreatedModule] =
     useState<StudyModule | null>(null);
 
@@ -109,29 +173,52 @@ export function UploadHub({
   const imageInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
 
+  const fetchAiStatus = useCallback(async () => {
+    try {
+      const res = await fetch("/api/ai/status");
+      if (!res.ok) return;
+      const data = (await res.json()) as AiStatusSummary;
+      setAiStatus(data);
+    } catch {
+      setAiStatus({
+        ready: true,
+        engineLabel: "Smart Engine Lokal Aktif",
+        provider: "smart-offline",
+        isGuest: !user,
+        quotaRemaining: user ? 40 : 10,
+        quotaLimit: user ? 40 : 10,
+      });
+    }
+  }, [user]);
+
   useEffect(() => {
     let active = true;
-    async function fetchProviderStatus() {
-      try {
-        const res = await fetch("/api/ai/ingest");
-        if (!res.ok) return;
-        const data = (await res.json()) as AIProviderStatus;
-        if (active) setProviderStatus(data);
-      } catch {
-        // Offline mode: safely ignore status check
-      }
-    }
-    void fetchProviderStatus();
+    fetch("/api/ai/status")
+      .then((res) => (res.ok ? (res.json() as Promise<AiStatusSummary>) : null))
+      .then((data) => {
+        if (active && data) setAiStatus(data);
+      })
+      .catch(() => {
+        if (active) {
+          setAiStatus({
+            ready: true,
+            engineLabel: "Smart Engine Lokal Aktif",
+            provider: "smart-offline",
+            isGuest: !user,
+            quotaRemaining: user ? 40 : 10,
+            quotaLimit: user ? 40 : 10,
+          });
+        }
+      });
     return () => {
       active = false;
     };
-  }, []);
+  }, [user]);
 
   const isBusy = stage === "parsing" || stage === "ai" || stage === "saving";
 
   const resetFeedback = () => {
     setErrorMessage(null);
-    setErrorCode(null);
     setLastCreatedModule(null);
   };
 
@@ -149,9 +236,10 @@ export function UploadHub({
 
     if (kind === "image") {
       setInputTab("image");
+      setSelectedImageFile(file);
       setStage("parsing");
       setProgressPercent(45);
-      setStatusMessage("Mengonversi gambar catatan ke base64...");
+      setStatusMessage("Menyiapkan gambar catatan...");
       try {
         const imgDoc = await parseImageFile(file);
         setParsedImage(imgDoc);
@@ -205,18 +293,35 @@ export function UploadHub({
     imageDataUrl?: string;
     imageMimeType?: string;
     pageRangeLabel?: string;
+    originalFile?: File | null;
   }) => {
     setStage("ai");
     setProgressPercent(55);
     setStatusMessage(
-      "Mengekstrak DAG konsep, flashcard FSRS, kuis diagnosis & cram H-1 via AI..."
+      "Mengekstrak DAG konsep, flashcard FSRS, kuis diagnosis & cram H-1..."
+    );
+
+    const effectiveDomain = resolveEffectiveSubjectDomain(
+      selectedDomain,
+      payload.textContent || payload.sourceName
+    );
+    const subjectInstruction = getSubjectPromptInstruction(
+      effectiveDomain,
+      "ingest"
     );
 
     const response = await fetch("/api/ai/ingest", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        ...payload,
+        sourceType: payload.sourceType,
+        sourceName: payload.sourceName,
+        textContent: payload.textContent,
+        imageDataUrl: payload.imageDataUrl,
+        imageMimeType: payload.imageMimeType,
+        pageRangeLabel: payload.pageRangeLabel,
+        subjectDomain: effectiveDomain,
+        subjectInstruction,
         settings: {
           learningModes,
           extraction,
@@ -233,28 +338,31 @@ export function UploadHub({
 
     const json = (await response.json()) as {
       module?: ModuleOutput;
-      meta?: { provider: string; modelId: string };
+      meta?: {
+        engineUsed: string;
+        cached: boolean;
+        quotaRemaining: number;
+        quotaLimit: number;
+        isGuest: boolean;
+      };
       error?: string;
-      code?: string;
     };
 
     if (!response.ok || !json.module) {
-      setErrorCode(json.code ?? "INGEST_FAILED");
       throw new Error(
-        json.error ?? "Gagal mengekstrak materi. Periksa konfigurasi AI Anda."
+        json.error ?? "Materi belum dapat diproses saat ini. Silakan coba lagi."
       );
     }
 
     setStage("saving");
     setProgressPercent(88);
-    setStatusMessage("Menyimpan modul ke AlbetLearnDB (IndexedDB)...");
+    setStatusMessage("Menyimpan modul ke AlbetLearnDB...");
 
     const saved = await saveModuleOutputToDb(json.module, {
       sourceType: payload.sourceType,
       sourceName: payload.sourceName,
-      aiProvider: json.meta
-        ? `${json.meta.provider}:${json.meta.modelId}`
-        : "ai",
+      subjectDomain: effectiveDomain,
+      aiProvider: json.meta?.engineUsed || "auto-ai",
       language: extraction.language,
       depth: extraction.depth,
       rawContentLength:
@@ -262,11 +370,43 @@ export function UploadHub({
       masteryGating: cognitive.masteryGating,
     });
 
+    // Archive original file in Supabase Storage (`module-files`) for logged-in users (<=10MB)
+    if (
+      user &&
+      payload.originalFile &&
+      (payload.sourceType === "pdf" ||
+        payload.sourceType === "docx" ||
+        payload.sourceType === "image")
+    ) {
+      void uploadOriginalFileInBackground({
+        userId: user.id,
+        moduleId: saved.id,
+        file: payload.originalFile,
+      });
+    }
+
     await onModulesChanged(saved.id);
+    if (json.meta) {
+      setAiStatus((prev) => ({
+        ready: true,
+        engineLabel: prev?.engineLabel ?? "AI Siap Digunakan",
+        provider: json.meta!.engineUsed,
+        isGuest: json.meta!.isGuest,
+        quotaRemaining: json.meta!.quotaRemaining,
+        quotaLimit: json.meta!.quotaLimit,
+      }));
+    } else {
+      void fetchAiStatus();
+    }
+
     setLastCreatedModule(saved);
     setStage("done");
     setProgressPercent(100);
-    setStatusMessage(`Modul "${saved.title}" berhasil disimpan ke AlbetLearnDB.`);
+    setStatusMessage(
+      json.meta?.cached
+        ? `Modul "${saved.title}" dimuat instan dari cache & disimpan ke AlbetLearnDB.`
+        : `Modul "${saved.title}" berhasil diproses & disimpan ke AlbetLearnDB.`
+    );
   };
 
   const handleExtractFile = async () => {
@@ -278,16 +418,15 @@ export function UploadHub({
       setProgressPercent(15);
       setStatusMessage(`Membaca ${selectedFile.name} secara lokal di browser...`);
 
-      const pdfRange =
-        pdfInspection
-          ? {
-              startPage: Math.max(1, Math.min(pdfInspection.numPages, pdfStartPage)),
-              endPage: Math.max(
-                Math.max(1, pdfStartPage),
-                Math.min(pdfInspection.numPages, pdfEndPage)
-              ),
-            }
-          : undefined;
+      const pdfRange = pdfInspection
+        ? {
+            startPage: Math.max(1, Math.min(pdfInspection.numPages, pdfStartPage)),
+            endPage: Math.max(
+              Math.max(1, pdfStartPage),
+              Math.min(pdfInspection.numPages, pdfEndPage)
+            ),
+          }
+        : undefined;
 
       const parsed = await parseDocumentFile(selectedFile, pdfRange, (pct) => {
         setProgressPercent(Math.min(45, Math.round(pct * 0.45)));
@@ -299,6 +438,7 @@ export function UploadHub({
           sourceName: parsed.fileName,
           imageDataUrl: parsed.base64DataUrl,
           imageMimeType: parsed.mimeType,
+          originalFile: selectedFile,
         });
       } else {
         await runAiIngest({
@@ -306,6 +446,7 @@ export function UploadHub({
           sourceName: parsed.fileName,
           textContent: parsed.text,
           pageRangeLabel: parsed.pageRangeLabel,
+          originalFile: selectedFile,
         });
       }
     } catch (err) {
@@ -336,7 +477,7 @@ export function UploadHub({
     } catch (err) {
       setStage("error");
       setErrorMessage(
-        err instanceof Error ? err.message : "Gagal mengekstrak teks materi."
+        err instanceof Error ? err.message : "Gagal memproses teks materi."
       );
     }
   };
@@ -352,11 +493,12 @@ export function UploadHub({
         imageDataUrl: parsedImage.base64DataUrl,
         imageMimeType: parsedImage.mimeType,
         textContent: imageNote.trim() || undefined,
+        originalFile: selectedImageFile,
       });
     } catch (err) {
       setStage("error");
       setErrorMessage(
-        err instanceof Error ? err.message : "Gagal mengekstrak gambar catatan."
+        err instanceof Error ? err.message : "Gagal memproses gambar catatan."
       );
     }
   };
@@ -368,11 +510,12 @@ export function UploadHub({
     try {
       setStage("saving");
       setProgressPercent(60);
-      setStatusMessage("Menyiapkan Modul Demo Instan offline ke AlbetLearnDB...");
+      setStatusMessage("Menyiapkan Modul Demo Instan ke AlbetLearnDB...");
 
       const saved = await saveModuleOutputToDb(DEMO_MODULE_OUTPUT, {
         sourceType: "text",
-        sourceName: "Modul Demo Instan (Offline)",
+        sourceName: "Modul Demo Instan",
+        subjectDomain: selectedDomain === "auto" ? "conceptual" : selectedDomain,
         aiProvider: "demo-offline",
         language: "id",
         depth: extraction.depth,
@@ -384,9 +527,7 @@ export function UploadHub({
       setLastCreatedModule(saved);
       setStage("done");
       setProgressPercent(100);
-      setStatusMessage(
-        `Modul Demo "${saved.title}" siap digunakan tanpa API key!`
-      );
+      setStatusMessage(`Modul Demo "${saved.title}" siap digunakan!`);
     } catch (err) {
       setStage("error");
       setErrorMessage(
@@ -404,7 +545,7 @@ export function UploadHub({
 
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-6 px-4 py-6 sm:px-8 sm:py-8">
-      {/* Header + Instant Demo CTA */}
+      {/* Header + Calm Zero-Config AI Status + Instant Demo CTA */}
       <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-5 sm:p-6">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div className="flex items-start gap-3.5">
@@ -416,17 +557,15 @@ export function UploadHub({
                 <h1 className="text-xl font-bold tracking-tight text-[var(--text-primary)] sm:text-2xl">
                   Upload Hub & Ingesti AI
                 </h1>
-                {providerStatus && (
-                  <span className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                {aiStatus && (
+                  <span className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-2.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--text-secondary)]">
                     <span
                       className="h-1.5 w-1.5 rounded-full"
-                      style={{
-                        backgroundColor: providerStatus.configured
-                          ? "var(--status-ok)"
-                          : "var(--status-warn)",
-                      }}
+                      style={{ backgroundColor: "var(--status-ok)" }}
                     />
-                    {providerStatus.provider} · {providerStatus.modelId}
+                    {aiStatus.isGuest
+                      ? `Mode Tamu · Sisa ${aiStatus.quotaRemaining}/${aiStatus.quotaLimit}`
+                      : `AI Siap Digunakan · Sisa ${aiStatus.quotaRemaining}/${aiStatus.quotaLimit}`}
                   </span>
                 )}
               </div>
@@ -435,6 +574,20 @@ export function UploadHub({
                 dipecah otomatis menjadi DAG konsep, flashcard FSRS, kuis, dan
                 ringkasan Cram H-1.
               </p>
+
+              {!user && (
+                <button
+                  type="button"
+                  onClick={() => openAuthModal("login")}
+                  className="mt-2 inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)] hover:underline"
+                >
+                  <LogIn className="h-3.5 w-3.5" />
+                  <span>
+                    Login Google untuk kuota AI lebih besar (40/hari) &
+                    sinkronisasi cloud
+                  </span>
+                </button>
+              )}
             </div>
           </div>
 
@@ -494,6 +647,56 @@ export function UploadHub({
           </button>
         </div>
       </section>
+
+      {/* Subject Domain Quick Selector */}
+      <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-4 sm:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="font-mono text-[10px] font-bold uppercase tracking-widest text-[var(--text-muted)]">
+            Profil Materi Adaptif
+          </span>
+          <span className="text-[11px] text-[var(--text-secondary)]">
+            {SUBJECT_PROFILES[selectedDomain].description}
+          </span>
+        </div>
+        <div className="mt-2.5 flex gap-2 overflow-x-auto pb-1">
+          {SUBJECT_DOMAIN_ORDER.map((domainId) => {
+            const prof = SUBJECT_PROFILES[domainId];
+            const active = selectedDomain === domainId;
+            return (
+              <button
+                key={domainId}
+                type="button"
+                onClick={() => setSelectedDomain(domainId)}
+                className={`shrink-0 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                  active
+                    ? "border-[var(--accent-bg)] bg-[var(--accent-bg)] text-[var(--accent-fg)]"
+                    : "border-[var(--border-subtle)] bg-[var(--surface-bg)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                {prof.shortLabel}
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Inline Diagnostic Test when chosen after module creation */}
+      {diagnosticModule && (
+        <DiagnosticTest
+          studyModule={diagnosticModule}
+          onComplete={async () => {
+            const modId = diagnosticModule.id;
+            setDiagnosticModule(null);
+            await onModulesChanged(modId);
+            onSelectModule(modId, true);
+          }}
+          onSkip={() => {
+            const modId = diagnosticModule.id;
+            setDiagnosticModule(null);
+            onSelectModule(modId, true);
+          }}
+        />
+      )}
 
       {/* Input Tabs + Ingestion Form */}
       <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-5 sm:p-6">
@@ -589,7 +792,9 @@ export function UploadHub({
                       </div>
                       <div className="font-mono text-[11px] text-[var(--text-secondary)]">
                         {(selectedFile.size / 1024).toFixed(1)} KB
-                        {pdfInspection ? ` · ${pdfInspection.numPages} halaman` : ""}
+                        {pdfInspection
+                          ? ` · ${pdfInspection.numPages} halaman`
+                          : ""}
                       </div>
                     </div>
                   </div>
@@ -609,20 +814,17 @@ export function UploadHub({
                 {/* PDF > 15 pages range / chapter picker */}
                 {pdfInspection && pdfInspection.requiresPageSelection && (
                   <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] p-4 space-y-3">
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <div className="text-xs font-bold uppercase tracking-wider text-[var(--text-primary)]">
-                          PDF Besar ({pdfInspection.numPages} Halaman &gt;{" "}
-                          {PDF_PAGE_PICKER_THRESHOLD})
-                        </div>
-                        <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-                          Pilih bab atau rentang halaman yang ingin diekstrak agar
-                          hasil AI tajam dan hemat token.
-                        </p>
+                    <div>
+                      <div className="text-xs font-bold uppercase tracking-wider text-[var(--text-primary)]">
+                        PDF Besar ({pdfInspection.numPages} Halaman &gt;{" "}
+                        {PDF_PAGE_PICKER_THRESHOLD})
                       </div>
+                      <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+                        Pilih bab atau rentang halaman yang ingin diekstrak agar
+                        hasil materi lebih fokus dan tajam.
+                      </p>
                     </div>
 
-                    {/* Chapters / Chunks chips */}
                     <div className="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto pr-1">
                       {pdfInspection.chapters.map((ch) => {
                         const isSelected =
@@ -651,7 +853,6 @@ export function UploadHub({
                       })}
                     </div>
 
-                    {/* Manual Start / End Page inputs */}
                     <div className="grid grid-cols-2 gap-3 pt-1">
                       <label className="block">
                         <span className="text-[11px] font-medium text-[var(--text-secondary)]">
@@ -837,13 +1038,17 @@ export function UploadHub({
                       </div>
                       <div className="font-mono text-[11px] text-[var(--text-secondary)]">
                         {parsedImage.mimeType} ·{" "}
-                        {(parsedImage.sizeBytes / 1024).toFixed(1)} KB (Base64 siap)
+                        {(parsedImage.sizeBytes / 1024).toFixed(1)} KB (Siap
+                        ekstrak)
                       </div>
                     </div>
                   </div>
                   <button
                     type="button"
-                    onClick={() => setParsedImage(null)}
+                    onClick={() => {
+                      setParsedImage(null);
+                      setSelectedImageFile(null);
+                    }}
                     aria-label="Hapus foto terpilih"
                     className="rounded-lg border border-[var(--border-subtle)] p-1.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                   >
@@ -919,60 +1124,58 @@ export function UploadHub({
                 </p>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => onSelectModule(lastCreatedModule.id, true)}
-              className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl border border-[var(--accent-bg)] bg-[var(--accent-bg)] px-3.5 py-2 text-xs font-bold text-[var(--accent-fg)]"
-            >
-              <BookOpen className="h-3.5 w-3.5" />
-              <span>Buka Modul</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {lastCreatedModule.quizCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setDiagnosticModule(lastCreatedModule)}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3.5 py-2 text-xs font-bold text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  <span>Tes Diagnostik Cepat (5 Soal)</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => onSelectModule(lastCreatedModule.id, true)}
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--accent-bg)] bg-[var(--accent-bg)] px-3.5 py-2 text-xs font-bold text-[var(--accent-fg)]"
+              >
+                <BookOpen className="h-3.5 w-3.5" />
+                <span>Buka Modul</span>
+              </button>
+            </div>
           </div>
         )}
 
-        {/* Friendly Error Banner */}
+        {/* Calm Friendly Error Banner (Zero technical jargon) */}
         {stage === "error" && errorMessage && (
-          <div className="mt-5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-bg)] p-4 space-y-3">
+          <div className="mt-5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-bg)] p-4">
             <div className="flex items-start gap-2.5">
               <AlertCircle
                 className="mt-0.5 h-5 w-5 shrink-0"
                 style={{ color: "var(--status-warn)" }}
               />
               <div className="text-xs leading-relaxed text-[var(--text-primary)]">
-                <div className="font-bold">Ekstraksi Belum Dapat Dilanjutkan</div>
-                <p className="mt-1 text-[var(--text-secondary)]">{errorMessage}</p>
+                <div className="font-bold">Belum Dapat Memproses Materi</div>
+                <p className="mt-1 text-[var(--text-secondary)]">
+                  {errorMessage}
+                </p>
               </div>
             </div>
-            {(errorCode === "API_KEY_MISSING" ||
-              errorCode === "API_AUTH_ERROR" ||
-              errorCode === "AI_NETWORK_ERROR") && (
-              <div className="flex flex-wrap items-center gap-2 pl-7">
-                <button
-                  type="button"
-                  onClick={() => void handleLoadDemoModule()}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--accent-bg)] bg-[var(--accent-bg)] px-3 py-1.5 text-xs font-bold text-[var(--accent-fg)]"
-                >
-                  <Sparkles className="h-3.5 w-3.5" />
-                  <span>Muat Modul Demo Instan (Tanpa API Key)</span>
-                </button>
-              </div>
-            )}
           </div>
         )}
       </section>
 
       {/* Saved Modules List (AlbetLearnDB) */}
       <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-5 sm:p-6">
-        <div className="flex items-center justify-between gap-3">
-          <div>
-            <h2 className="text-base font-bold tracking-tight text-[var(--text-primary)]">
-              Modul Tersimpan di AlbetLearnDB ({modules.length})
-            </h2>
-            <p className="text-xs text-[var(--text-secondary)]">
-              Seluruh modul tersimpan lokal di browser Anda dan siap dipakai
-              offline.
-            </p>
-          </div>
+        <div>
+          <h2 className="text-base font-bold tracking-tight text-[var(--text-primary)]">
+            Modul Tersimpan di AlbetLearnDB ({modules.length})
+          </h2>
+          <p className="text-xs text-[var(--text-secondary)]">
+            Seluruh modul tersimpan lokal di perangkat Anda dan siap dipakai
+            offline kapan saja.
+          </p>
         </div>
 
         {modules.length === 0 ? (
@@ -982,7 +1185,7 @@ export function UploadHub({
             </p>
             <p className="mt-1 text-xs text-[var(--text-muted)]">
               Unggah materi di atas atau klik &ldquo;Muat Modul Demo Instan&rdquo;
-              untuk mengisi AlbetLearnDB sekarang.
+              untuk mulai belajar sekarang.
             </p>
           </div>
         ) : (
@@ -1004,9 +1207,13 @@ export function UploadHub({
                         <span className="rounded-md border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase text-[var(--text-secondary)]">
                           {mod.sourceType}
                         </span>
-                        {mod.aiProvider && (
-                          <span className="rounded-md border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-muted)]">
-                            {mod.aiProvider}
+                        {mod.storagePath && (
+                          <span
+                            title="File asli tersimpan di cloud"
+                            className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-secondary)]"
+                          >
+                            <Cloud className="h-2.5 w-2.5" />
+                            <span>Cloud</span>
                           </span>
                         )}
                         {isSelected && (

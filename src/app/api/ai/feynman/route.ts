@@ -1,10 +1,27 @@
 import { NextResponse } from "next/server";
 import { generateObject } from "ai";
 import { z } from "zod";
-import { AIProviderConfigError, resolveAIModel } from "@/lib/ai/provider";
+import { executeWithAutoConnectAI } from "@/lib/ai/provider";
+import {
+  evaluateOfflineFeynman,
+  type SubjectDomainHint,
+} from "@/lib/ai/offlineFallback";
+import {
+  computeAiCacheKey,
+  readAiCache,
+  recordAiUsage,
+  resolveActorQuota,
+  writeAiCache,
+} from "@/lib/ai/supabaseGuard";
+
+export const maxDuration = 60;
 
 const FeynmanRequestSchema = z.object({
   moduleTitle: z.string().min(1),
+  subjectDomain: z
+    .enum(["auto", "stem", "programming", "conceptual", "language", "humanities"])
+    .optional(),
+  subjectInstruction: z.string().optional(),
   node: z.object({
     id: z.string().min(1),
     title: z.string().min(1),
@@ -24,7 +41,10 @@ const FeynmanRequestSchema = z.object({
   explanation: z
     .string()
     .trim()
-    .min(10, "Jelaskan minimal 10 karakter agar tutor dapat mengevaluasi pemahaman Anda."),
+    .min(
+      10,
+      "Jelaskan minimal 10 karakter agar tutor dapat mengevaluasi pemahaman Anda."
+    ),
   conversationHistory: z
     .array(
       z.object({
@@ -89,7 +109,9 @@ export const FeynmanEvaluationSchema = z.object({
 
 export type FeynmanEvaluation = z.infer<typeof FeynmanEvaluationSchema>;
 
-function passScoreForStrictness(strictness: "longgar" | "standar" | "ketat"): number {
+function passScoreForStrictness(
+  strictness: "longgar" | "standar" | "ketat"
+): number {
   if (strictness === "longgar") return 65;
   if (strictness === "ketat") return 85;
   return 75;
@@ -119,10 +141,41 @@ export async function POST(req: Request) {
       explanation,
       conversationHistory,
       settings,
+      subjectDomain = "auto",
+      subjectInstruction,
     } = parsed.data;
 
-    const resolved = resolveAIModel({ hasImage: false });
     const passCutoff = passScoreForStrictness(settings.rubricStrictness);
+    const actor = await resolveActorQuota(req);
+
+    const cacheKey = computeAiCacheKey([
+      "feynman",
+      actor.userId || "guest",
+      node.id,
+      explanation,
+      settings.rubricStrictness,
+      settings.tutorStyle,
+      settings.language,
+      subjectDomain,
+    ]);
+
+    const cachedEval = await readAiCache<FeynmanEvaluation>(cacheKey);
+    if (cachedEval) {
+      const valid = FeynmanEvaluationSchema.safeParse(cachedEval);
+      if (valid.success) {
+        return NextResponse.json({
+          evaluation: valid.data,
+          meta: {
+            engineUsed: "cache",
+            cached: true,
+            quotaRemaining: actor.remaining,
+            quotaLimit: actor.limit,
+            isGuest: actor.isGuest,
+            passCutoff,
+          },
+        });
+      }
+    }
 
     const languageRule =
       settings.language === "id"
@@ -169,13 +222,16 @@ export async function POST(req: Request) {
       languageRule,
       styleRule,
       strictnessRule,
+      subjectInstruction ? `Adaptasi Profil Materi:\n${subjectInstruction}` : "",
       "",
       "ATURAN KERAS PEDAGOGI:",
       "- Nilai penjelasan pengguna dibandingkan referensi materi inti di bawah.",
       "- JANGAN PERNAH langsung membocorkan penjelasan/jawaban lengkap pada `feedbackSummary` maupun `socraticQuestion`.",
       "- Berikan TEPAT 1 `socraticQuestion` yang memicu pelajar berpikir dan memperbaiki celah logikanya sendiri.",
       `- Tetapkan passed=true hanya jika score >= ${passCutoff}. Jika sudah lulus, jadikan socraticQuestion sebagai pertanyaan pendalaman/transfer ke kasus baru.`,
-    ].join("\n");
+    ]
+      .filter(Boolean)
+      .join("\n");
 
     const prompt = [
       `Modul: ${moduleTitle}`,
@@ -189,81 +245,81 @@ export async function POST(req: Request) {
       .filter(Boolean)
       .join("\n\n");
 
-    const { object } = await generateObject({
-      model: resolved.model,
-      schema: FeynmanEvaluationSchema,
-      schemaName: "AlbetLearnFeynmanEvaluation",
-      schemaDescription:
-        "Evaluasi rubrik Feynman & 1 pertanyaan Socratic tanpa membocorkan jawaban.",
-      system: systemPrompt,
-      prompt,
+    const routed = await executeWithAutoConnectAI<FeynmanEvaluation>({
+      hasImage: false,
+      quotaAllowed: actor.allowed,
+      task: async (candidate) => {
+        const { object } = await generateObject({
+          model: candidate.model,
+          schema: FeynmanEvaluationSchema,
+          schemaName: "AlbetLearnFeynmanEvaluation",
+          schemaDescription:
+            "Evaluasi rubrik Feynman & 1 pertanyaan Socratic tanpa membocorkan jawaban.",
+          system: systemPrompt,
+          prompt,
+        });
+
+        const normalizedScore = Math.min(100, Math.max(0, Math.round(object.score)));
+        const normalizedAccuracy = Math.min(
+          100,
+          Math.max(0, Math.round(object.accuracy))
+        );
+        return {
+          ...object,
+          score: normalizedScore,
+          accuracy: normalizedAccuracy,
+          passed: normalizedScore >= passCutoff,
+          strengths: object.strengths ?? [],
+          logicGaps: object.logicGaps ?? [],
+          missingPrerequisites: object.missingPrerequisites ?? [],
+        };
+      },
+      offlineFallback: () =>
+        evaluateOfflineFeynman({
+          node,
+          prerequisites,
+          explanation,
+          rubricStrictness: settings.rubricStrictness,
+          tutorStyle: settings.tutorStyle,
+          language: settings.language,
+          subjectDomain: subjectDomain as SubjectDomainHint,
+        }),
     });
 
-    const normalizedScore = Math.min(100, Math.max(0, Math.round(object.score)));
-    const normalizedAccuracy = Math.min(
-      100,
-      Math.max(0, Math.round(object.accuracy))
-    );
-    const passed = normalizedScore >= passCutoff;
+    const quotaRemaining =
+      routed.tier <= 3
+        ? await recordAiUsage({
+            actor,
+            endpoint: "feynman",
+            engineUsed: routed.engineUsed,
+          })
+        : actor.remaining;
+
+    if (routed.tier <= 3) {
+      void writeAiCache({
+        cacheKey,
+        endpoint: "feynman",
+        payload: routed.data,
+      });
+    }
 
     return NextResponse.json({
-      evaluation: {
-        ...object,
-        score: normalizedScore,
-        accuracy: normalizedAccuracy,
-        passed,
-        strengths: object.strengths ?? [],
-        logicGaps: object.logicGaps ?? [],
-        missingPrerequisites: object.missingPrerequisites ?? [],
-      },
+      evaluation: routed.data,
       meta: {
-        provider: resolved.provider,
-        modelId: resolved.modelId,
+        engineUsed: routed.engineUsed,
+        cached: false,
+        quotaRemaining,
+        quotaLimit: actor.limit,
+        isGuest: actor.isGuest,
         passCutoff,
       },
     });
-  } catch (err) {
-    if (err instanceof AIProviderConfigError) {
-      return NextResponse.json(
-        {
-          error: err.message,
-          code: "API_KEY_MISSING",
-        },
-        { status: 503 }
-      );
-    }
-
-    const message =
-      err instanceof Error ? err.message : "Gagal mengevaluasi penjelasan Feynman.";
-    const isAuthError = /api[_\s-]?key|unauthorized|401|403/i.test(message);
-    const isNetworkError = /ECONNREFUSED|fetch failed|ENOTFOUND|ETIMEDOUT/i.test(
-      message
-    );
-
-    if (isAuthError) {
-      return NextResponse.json(
-        {
-          error:
-            "Autentikasi API key AI ditolak. Periksa konfigurasi di .env.local.",
-          code: "API_AUTH_ERROR",
-        },
-        { status: 401 }
-      );
-    }
-
-    if (isNetworkError) {
-      return NextResponse.json(
-        {
-          error:
-            "Tidak dapat terhubung ke layanan AI. Periksa koneksi internet atau server Ollama lokal.",
-          code: "AI_NETWORK_ERROR",
-        },
-        { status: 503 }
-      );
-    }
-
+  } catch {
     return NextResponse.json(
-      { error: `Gagal mengevaluasi Feynman: ${message}`, code: "FEYNMAN_FAILED" },
+      {
+        error: "Evaluasi Feynman belum dapat diproses. Silakan coba lagi.",
+        code: "FEYNMAN_FAILED",
+      },
       { status: 500 }
     );
   }

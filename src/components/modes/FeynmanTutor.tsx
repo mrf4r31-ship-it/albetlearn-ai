@@ -34,6 +34,8 @@ import {
   syncModuleMasteryGating,
 } from "@/lib/cognitive/bkt";
 import { propagateFireCredit } from "@/lib/cognitive/fire";
+import { getSubjectPromptInstruction } from "@/lib/ai/subjectProfiles";
+import { RichContent } from "@/components/common/RichContent";
 import type { FeynmanEvaluation } from "@/app/api/ai/feynman/route";
 import { useSettingsStore } from "@/store/useSettingsStore";
 
@@ -316,6 +318,11 @@ export function FeynmanTutor({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           moduleTitle: activeModule.title,
+          subjectDomain: activeModule.subjectDomain ?? "auto",
+          subjectInstruction: getSubjectPromptInstruction(
+            activeModule.subjectDomain ?? "auto",
+            "feynman"
+          ),
           node: {
             id: selectedNode.id,
             title: selectedNode.title,
@@ -568,6 +575,18 @@ export function FeynmanTutor({
                     Tutor AI akan menilai rubrik dan memberi 1 pertanyaan Socratic
                     pemandu.
                   </p>
+                  {activeModule.subjectDomain === "humanities" && (
+                    <div className="mt-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-3.5 py-2.5 text-xs text-[var(--text-secondary)]">
+                      <strong className="text-[var(--text-primary)]">
+                        Rubrik Sosial & Esai:{" "}
+                      </strong>
+                      Susun argumen Anda dengan urutan{" "}
+                      <span className="font-mono font-semibold text-[var(--text-primary)]">
+                        Klaim → Bukti → Penalaran
+                      </span>
+                      .
+                    </div>
+                  )}
                 </div>
 
                 {turns.length > 0 && (
@@ -690,9 +709,9 @@ export function FeynmanTutor({
                     <HelpCircle className="h-3.5 w-3.5" />
                     <span>Pertanyaan Pemandu Socratic</span>
                   </div>
-                  <p className="mt-1.5 text-sm font-semibold leading-relaxed text-[var(--text-primary)]">
-                    {latestEvaluation.socraticQuestion}
-                  </p>
+                  <div className="mt-1.5 text-sm font-semibold leading-relaxed text-[var(--text-primary)]">
+                    <RichContent content={latestEvaluation.socraticQuestion} />
+                  </div>
                 </div>
               </section>
             )}

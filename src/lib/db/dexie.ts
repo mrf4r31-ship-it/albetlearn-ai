@@ -15,6 +15,14 @@ export type QuizItemFormat =
   | "benar_salah"
   | "studi_kasus";
 
+export type SubjectDomain =
+  | "auto"
+  | "stem"
+  | "programming"
+  | "conceptual"
+  | "language"
+  | "humanities";
+
 export interface ModuleMnemonic {
   concept: string;
   mnemonic: string;
@@ -29,6 +37,8 @@ export interface StudyModule {
   mnemonics?: ModuleMnemonic[];
   sourceType: ModuleSourceType;
   sourceName?: string;
+  storagePath?: string;
+  subjectDomain?: SubjectDomain;
   aiProvider?: string;
   language: ContentLanguage;
   depth: ContentDepth;
@@ -158,6 +168,15 @@ export class AlbetLearnDB extends Dexie {
 
     this.version(1).stores({
       modules: "id, title, sourceType, createdAt, updatedAt",
+      nodes: "id, moduleId, masteryScore, unlocked, updatedAt",
+      edges: "id, moduleId, sourceNodeId, targetNodeId, weight",
+      flashcards: "id, moduleId, nodeId, due, state, stability, difficulty",
+      quizzes: "id, moduleId, nodeId, format, difficulty, misconceptionCount",
+      studyLogs: "id, moduleId, nodeId, mode, rating, confidence, createdAt",
+    });
+
+    this.version(2).stores({
+      modules: "id, title, sourceType, subjectDomain, createdAt, updatedAt",
       nodes: "id, moduleId, masteryScore, unlocked, updatedAt",
       edges: "id, moduleId, sourceNodeId, targetNodeId, weight",
       flashcards: "id, moduleId, nodeId, due, state, stability, difficulty",

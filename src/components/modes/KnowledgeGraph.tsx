@@ -42,6 +42,8 @@ import {
   propagateFireCredit,
   type FirePropagationResult,
 } from "@/lib/cognitive/fire";
+import { RichContent } from "@/components/common/RichContent";
+import { SpeakButton } from "@/components/common/SpeakButton";
 import { useSettingsStore } from "@/store/useSettingsStore";
 
 interface GraphNodeData extends Record<string, unknown> {
@@ -660,13 +662,27 @@ export function KnowledgeGraph({
 
                 {/* Micro-Lesson */}
                 <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] p-4">
-                  <div className="flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase tracking-widest text-[var(--text-muted)]">
-                    <BookOpen className="h-3.5 w-3.5" />
-                    <span>Micro-Lesson</span>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase tracking-widest text-[var(--text-muted)]">
+                      <BookOpen className="h-3.5 w-3.5" />
+                      <span>Micro-Lesson</span>
+                    </div>
+                    <SpeakButton
+                      text={`${selectedNode.title}. ${
+                        selectedNode.microLesson || selectedNode.summary
+                      }`}
+                      defaultLang={
+                        activeModule.language === "en" ? "en-US" : "id-ID"
+                      }
+                      showLangPicker={activeModule.subjectDomain === "language"}
+                      compact
+                    />
                   </div>
-                  <p className="mt-2.5 whitespace-pre-line text-sm leading-relaxed text-[var(--text-primary)]">
-                    {selectedNode.microLesson || selectedNode.summary}
-                  </p>
+                  <div className="mt-2.5 text-sm leading-relaxed text-[var(--text-primary)]">
+                    <RichContent
+                      content={selectedNode.microLesson || selectedNode.summary}
+                    />
+                  </div>
                 </div>
 
                 {/* Worked Example */}
@@ -676,9 +692,13 @@ export function KnowledgeGraph({
                       <Sparkles className="h-3.5 w-3.5" />
                       <span>Worked Example</span>
                     </div>
-                    <p className="mt-2.5 whitespace-pre-line text-sm leading-relaxed text-[var(--text-secondary)]">
-                      {selectedNode.workedExample || selectedNode.keyPoints[0]}
-                    </p>
+                    <div className="mt-2.5 text-sm leading-relaxed text-[var(--text-secondary)]">
+                      <RichContent
+                        content={
+                          selectedNode.workedExample || selectedNode.keyPoints[0]
+                        }
+                      />
+                    </div>
                   </div>
                 )}
 

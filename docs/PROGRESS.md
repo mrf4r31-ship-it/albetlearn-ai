@@ -48,3 +48,31 @@ Pelacakan progres pengembangan aplikasi web belajar adaptif offline-first **Albe
 - [x] Rapikan tampilan mobile (bottom nav safe-area & touch target, drawer Settings `h-dvh`, serta kontrol zoom React Flow)
 - [x] Instal `@playwright/test` dan bangun skrip E2E `tests/e2e/albetlearn.spec.ts` (Muat Modul Demo Instan, persistensi Preset & Tema pasca reload, 2 kartu Active Recall termasuk Salah + Yakin, 1 sesi Kuis & grafik diagnosis, Export JSON tanpa console error)
 - [x] Verifikasi produksi akhir (`npx tsc --noEmit`, `npm run lint`, `npm run build`, dan `npx playwright test` — seluruh tes lulus)
+
+---
+
+## Milestone 6 (v2.0 Fase A): Unified Auth (Supabase + Google OAuth) & Cloud Sync
+- [x] Instal `@supabase/supabase-js` dan `@supabase/ssr`
+- [x] Implementasi utilitas Supabase App Router (`src/lib/supabase/client.ts`, `server.ts`, `admin.ts`, `src/middleware.ts`) yang aman (return `null` tanpa crash) bila env belum diset dan tidak memblokir Mode Tamu
+- [x] Buat `src/app/auth/callback/route.ts` untuk `exchangeCodeForSession(code)` dengan penanganan error ramah
+- [x] Bangun `AuthProvider.tsx`, `AuthModal.tsx` (Google OAuth, Email/Password Masuk & Daftar, Atur Password via `updateUser`, Lanjut sebagai Tamu), serta `AccountMenu.tsx` di `AppShell.tsx` dengan auto-upsert profil ke `profiles`
+- [x] Implementasi `src/lib/db/cloudSync.ts` untuk sinkronisasi otomatis `AlbetLearnDB` + `useSettingsStore` ke `user_sync_state` berbasis perbandingan `updated_at`
+
+---
+
+## Milestone 7 (v2.0 Fase B): Zero-Config Auto-Connect AI via Supabase
+- [x] Upgrade `src/lib/ai/provider.ts` menjadi Auto-Connect Multi-Tier Router (Tier 1 Supabase Key Pool + rotasi cooldown 15 menit, Tier 2 Server Env Fallback, Tier 3 Ollama Lokal probe 1500ms, Tier 4 Offline Smart Engine)
+- [x] Bangun `src/lib/ai/offlineFallback.ts` deterministik dan lolos validasi Zod untuk `ingest`, `quiz-gen`, dan `feynman`
+- [x] Implementasi `src/lib/ai/supabaseGuard.ts` untuk kuota persisten (`ai_usage_logs`: 40/24j login, 10/24j tamu via SHA-256 IP) dan cache SHA-256 (`ai_cache`)
+- [x] Perbarui `/api/ai/ingest`, `/api/ai/quiz-gen`, `/api/ai/feynman` dengan `maxDuration = 60` + metadata `{ engineUsed, cached, quotaRemaining }`, serta buat `/api/ai/status`
+- [x] Integrasikan unggah file asli ke Supabase Storage (`module-files`, maks 10MB) di latar belakang dan bersihkan seluruh UI dari peringatan/input API key
+
+---
+
+## Milestone 8 (v2.0 Fase C): Multi-Subject Engine, Rich Content, Focus Home, Diagnostik & Analitik
+- [x] Bangun Adaptive Multi-Subject Engine (`src/lib/ai/subjectProfiles.ts`: `auto`, `stem`, `programming`, `conceptual`, `language`, `humanities`) + Dexie schema v2 (`subjectDomain`) terintegrasi ke `backup.ts` & `cloudSync.ts`
+- [x] Instal `react-markdown`, `remark-math`, `rehype-katex`, `katex`, `rehype-highlight` dan bangun `RichContent.tsx` (LaTeX, syntax highlight, salin kode, Cloze Deletion `{{...}}`) serta `SpeakButton.tsx` (Web Speech Synthesis TTS) di seluruh mode belajar
+- [x] Bangun `FocusHome.tsx` sebagai beranda utama dengan tombol **"Mulai Sesi Hari Ini"** (lintas seluruh modul), metrik jatuh tempo, *Memory Stability*, streak harian, dan pustaka modul
+- [x] Bangun `DiagnosticTest.tsx` (Tes Diagnostik Cepat 5 Soal) pasca-ekstraksi modul dengan auto-mastered untuk jawaban Benar + Yakin
+- [x] Bangun `StudyAnalytics.tsx` (heatmap aktivitas 30 hari, penguasaan per modul, daftar Topik Rawan Lupa + 1-klik "Latih Sekarang", dan akurasi kalibrasi keyakinan)
+- [x] Verifikasi final penuh (`npm run lint`, `npx tsc --noEmit`, `npm run build`, dan `npx playwright test` — 100% lulus tanpa console error)

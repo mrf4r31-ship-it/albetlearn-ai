@@ -39,6 +39,12 @@ import {
   scheduleFlashcardReview,
   type Grade,
 } from "@/lib/cognitive/fsrs";
+import {
+  RichContent,
+  extractClozeAnswers,
+  hasClozeSyntax,
+} from "@/components/common/RichContent";
+import { SpeakButton } from "@/components/common/SpeakButton";
 import { useSettingsStore } from "@/store/useSettingsStore";
 
 interface QueueItem {
@@ -48,9 +54,11 @@ interface QueueItem {
 }
 
 interface ActiveRecallProps {
-  activeModule: StudyModule;
+  activeModule: StudyModule | null;
+  allModulesMode?: boolean;
   focusNodeId: string | null;
   onClearFocusNode: () => void;
+  onExitAllModulesMode?: () => void;
   onOpenGraph: () => void;
   onDataUpdated: () => Promise<void>;
 }
@@ -83,8 +91,10 @@ function stateLabel(state: State): string {
 
 export function ActiveRecall({
   activeModule,
+  allModulesMode = false,
   focusNodeId,
   onClearFocusNode,
+  onExitAllModulesMode,
   onOpenGraph,
   onDataUpdated,
 }: ActiveRecallProps) {
@@ -116,17 +126,29 @@ export function ActiveRecall({
 
   const cardShownAtRef = useRef<number>(0);
 
+  const activeModuleId = activeModule?.id ?? null;
+
   const buildQueue = useCallback(async () => {
-    const [modCards, modNodes, modEdges] = await Promise.all([
-      db.flashcards.where("moduleId").equals(activeModule.id).toArray(),
-      db.nodes.where("moduleId").equals(activeModule.id).toArray(),
-      db.edges.where("moduleId").equals(activeModule.id).toArray(),
-    ]);
+    const [modCards, modNodes, modEdges] = allModulesMode
+      ? await Promise.all([
+          db.flashcards.toArray(),
+          db.nodes.toArray(),
+          db.edges.toArray(),
+        ])
+      : activeModuleId
+        ? await Promise.all([
+            db.flashcards.where("moduleId").equals(activeModuleId).toArray(),
+            db.nodes.where("moduleId").equals(activeModuleId).toArray(),
+            db.edges.where("moduleId").equals(activeModuleId).toArray(),
+          ])
+        : [[], [], []];
 
     const gatingConfig = {
       masteryGating: cognitive.masteryGating,
       bktThreshold: cognitive.bktThreshold,
     };
+
+    const nodeLookup = new Map(modNodes.map((n) => [n.id, n]));
 
     const unlockedNodeIds = new Set(
       modNodes
@@ -140,15 +162,19 @@ export function ActiveRecall({
 
     let locked = 0;
     const eligible = filteredByFocus.filter((card) => {
-      if (!cognitive.masteryGating || focusNodeId) return true;
+      if (!cognitive.masteryGating || focusNodeId || allModulesMode) return true;
       const ok = unlockedNodeIds.has(card.nodeId);
       if (!ok) locked += 1;
       return ok;
     });
 
-    // Prioritize due cards first, then New cards, then earliest scheduled
+    // Prioritize misconception nodes & overdue/due cards first
     const nowMs = Date.now();
     eligible.sort((a, b) => {
+      const aMisc = nodeLookup.get(a.nodeId)?.hasMisconception ? 0 : 1;
+      const bMisc = nodeLookup.get(b.nodeId)?.hasMisconception ? 0 : 1;
+      if (aMisc !== bMisc) return aMisc - bMisc;
+
       const aDue = new Date(a.due).getTime();
       const bDue = new Date(b.due).getTime();
       const aOverdue = aDue <= nowMs ? 0 : 1;
@@ -160,12 +186,15 @@ export function ActiveRecall({
     const items: QueueItem[] = eligible.map((card, i) => ({
       queueKey: `${card.id}__init_${i}`,
       card,
-      isMisconceptionRetry: false,
+      isMisconceptionRetry: Boolean(
+        allModulesMode && nodeLookup.get(card.nodeId)?.hasMisconception
+      ),
     }));
 
     return { modNodes, modEdges, items, locked };
   }, [
-    activeModule.id,
+    activeModuleId,
+    allModulesMode,
     focusNodeId,
     cognitive.masteryGating,
     cognitive.bktThreshold,
@@ -263,6 +292,8 @@ export function ActiveRecall({
       let bktAfter = bktBefore;
       let fireCreditApplied = 0;
 
+      const cardModuleId = currentItem.card.moduleId;
+
       if (latestNode) {
         bktBefore = latestNode.masteryScore;
         bktAfter = updateBktMastery(bktBefore, isCorrect, { confidence });
@@ -286,7 +317,7 @@ export function ActiveRecall({
         // 3. Propagate FIRe credit upstream on mastery gain
         if (isCorrect && bktAfter > bktBefore) {
           const fireRes = await propagateFireCredit({
-            moduleId: activeModule.id,
+            moduleId: cardModuleId,
             completedNodeId: latestNode.id,
             baseDelta: bktAfter - bktBefore,
             fireEnabled: cognitive.fireEnabled,
@@ -301,14 +332,14 @@ export function ActiveRecall({
             );
           } else {
             setFireNotice(null);
-            await syncModuleMasteryGating(activeModule.id, {
+            await syncModuleMasteryGating(cardModuleId, {
               masteryGating: cognitive.masteryGating,
               bktThreshold: cognitive.bktThreshold,
             });
           }
         } else {
           setFireNotice(null);
-          await syncModuleMasteryGating(activeModule.id, {
+          await syncModuleMasteryGating(cardModuleId, {
             masteryGating: cognitive.masteryGating,
             bktThreshold: cognitive.bktThreshold,
           });
@@ -318,7 +349,7 @@ export function ActiveRecall({
       // 4. Write StudyLog to AlbetLearnDB
       await db.studyLogs.put({
         id: `log_${nowMs}_${Math.random().toString(36).slice(2, 7)}`,
-        moduleId: activeModule.id,
+        moduleId: cardModuleId,
         nodeId: currentItem.card.nodeId,
         itemId: currentItem.card.id,
         mode: "recall",
@@ -373,10 +404,11 @@ export function ActiveRecall({
       if (isCorrect) setCorrectCount((c) => c + 1);
 
       // Refresh local nodes & global DB counters
-      const refreshedNodes = await db.nodes
-        .where("moduleId")
-        .equals(activeModule.id)
-        .toArray();
+      const refreshedNodes = allModulesMode
+        ? await db.nodes.toArray()
+        : activeModule
+          ? await db.nodes.where("moduleId").equals(activeModule.id).toArray()
+          : [];
       setNodes(refreshedNodes);
       await onDataUpdated();
 
@@ -426,6 +458,21 @@ export function ActiveRecall({
         </div>
 
         <div className="flex items-center gap-2">
+          {allModulesMode && (
+            <span className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--accent-bg)] bg-[var(--surface-bg)] px-2.5 py-1 text-[11px] font-bold text-[var(--text-primary)]">
+              <span>Sesi Hari Ini (Semua Modul)</span>
+              {onExitAllModulesMode && (
+                <button
+                  type="button"
+                  onClick={onExitAllModulesMode}
+                  aria-label="Kembali ke satu modul"
+                  className="rounded p-0.5 hover:bg-[var(--surface-hover)]"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
+            </span>
+          )}
           {focusedNode && (
             <span className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--accent-bg)] bg-[var(--surface-bg)] px-2.5 py-1 text-[11px] font-semibold text-[var(--text-primary)]">
               <span className="max-w-[160px] truncate">
@@ -584,18 +631,36 @@ export function ActiveRecall({
                   )}
                 </div>
 
-                <span className="font-mono text-[10px] uppercase tracking-widest text-[var(--text-muted)]">
-                  {isFlipped ? "Jawaban" : "Pertanyaan"}
-                </span>
+                <div className="flex items-center gap-2">
+                  <SpeakButton
+                    text={isFlipped ? currentItem.card.back : currentItem.card.front}
+                    defaultLang={
+                      activeModule?.language === "en" ? "en-US" : "id-ID"
+                    }
+                    showLangPicker={activeModule?.subjectDomain === "language"}
+                    compact
+                  />
+                  <span className="font-mono text-[10px] uppercase tracking-widest text-[var(--text-muted)]">
+                    {isFlipped ? "Jawaban" : "Pertanyaan"}
+                  </span>
+                </div>
               </div>
 
-              {/* Card Body */}
+              {/* Card Body (Supports Markdown, KaTeX, Code Blocks & Cloze Deletion {{...}}) */}
               <div className="my-6">
                 {!isFlipped ? (
                   <>
-                    <h2 className="text-lg font-bold leading-snug text-[var(--text-primary)] sm:text-xl">
-                      {currentItem.card.front}
-                    </h2>
+                    {hasClozeSyntax(currentItem.card.front) && (
+                      <span className="mb-2 inline-block rounded-md border border-[var(--border-strong)] bg-[var(--surface-bg)] px-2 py-0.5 font-mono text-[10px] font-bold uppercase text-[var(--text-secondary)]">
+                        Cloze Deletion
+                      </span>
+                    )}
+                    <div className="text-lg font-bold leading-snug text-[var(--text-primary)] sm:text-xl">
+                      <RichContent
+                        content={currentItem.card.front}
+                        clozeMode="hide"
+                      />
+                    </div>
 
                     {currentItem.card.hint && (
                       <div className="mt-4">
@@ -622,10 +687,30 @@ export function ActiveRecall({
                 ) : (
                   <div className="space-y-4">
                     <div className="text-xs text-[var(--text-muted)]">
-                      {currentItem.card.front}
+                      <RichContent
+                        content={currentItem.card.front}
+                        clozeMode="reveal"
+                      />
                     </div>
+                    {hasClozeSyntax(currentItem.card.front) && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {extractClozeAnswers(currentItem.card.front).map(
+                          (ans, idx) => (
+                            <span
+                              key={`${ans}_${idx}`}
+                              className="rounded-lg border border-[#22c55e] bg-[rgba(34,197,94,0.14)] px-2.5 py-1 font-mono text-xs font-bold text-[#22c55e]"
+                            >
+                              {ans}
+                            </span>
+                          )
+                        )}
+                      </div>
+                    )}
                     <div className="border-t border-[var(--border-subtle)] pt-4 text-base font-semibold leading-relaxed text-[var(--text-primary)] sm:text-lg">
-                      {currentItem.card.back}
+                      <RichContent
+                        content={currentItem.card.back}
+                        clozeMode="reveal"
+                      />
                     </div>
                   </div>
                 )}

@@ -9,12 +9,15 @@ import {
   type ModuleSourceType,
   type QuizItem,
   type StudyModule,
+  type SubjectDomain,
 } from "@/lib/db/dexie";
 import { sanitizeModuleOutput, type ModuleOutput } from "@/lib/ai/schemas";
 
 export interface SaveModuleOptions {
   sourceType: ModuleSourceType;
   sourceName?: string;
+  storagePath?: string;
+  subjectDomain?: SubjectDomain;
   aiProvider: string;
   language: ContentLanguage;
   depth: ContentDepth;
@@ -120,6 +123,8 @@ export async function saveModuleOutputToDb(
     mnemonics: output.mnemonics,
     sourceType: options.sourceType,
     sourceName: options.sourceName,
+    storagePath: options.storagePath,
+    subjectDomain: options.subjectDomain ?? "conceptual",
     aiProvider: options.aiProvider,
     language: options.language,
     depth: options.depth,

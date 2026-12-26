@@ -1,11 +1,29 @@
 import { NextResponse } from "next/server";
 import { generateObject } from "ai";
 import { z } from "zod";
-import { AIProviderConfigError, resolveAIModel } from "@/lib/ai/provider";
+import { executeWithAutoConnectAI } from "@/lib/ai/provider";
+import {
+  generateOfflineQuizBatch,
+  type OfflineQuizItem,
+  type SubjectDomainHint,
+} from "@/lib/ai/offlineFallback";
+import {
+  computeAiCacheKey,
+  readAiCache,
+  recordAiUsage,
+  resolveActorQuota,
+  writeAiCache,
+} from "@/lib/ai/supabaseGuard";
 import { ModuleQuizSchema } from "@/lib/ai/schemas";
+
+export const maxDuration = 60;
 
 const QuizGenRequestSchema = z.object({
   moduleTitle: z.string().min(1),
+  subjectDomain: z
+    .enum(["auto", "stem", "programming", "conceptual", "language", "humanities"])
+    .optional(),
+  subjectInstruction: z.string().optional(),
   weakNodes: z
     .array(
       z.object({
@@ -27,7 +45,7 @@ const QuizGenRequestSchema = z.object({
   }),
 });
 
-const QuizBatchOutputSchema = z.object({
+export const QuizBatchOutputSchema = z.object({
   quizzes: z
     .array(ModuleQuizSchema)
     .min(1)
@@ -54,8 +72,40 @@ export async function POST(req: Request) {
       );
     }
 
-    const { moduleTitle, weakNodes, existingQuestions, settings } = parsed.data;
-    const resolved = resolveAIModel({ hasImage: false });
+    const {
+      moduleTitle,
+      weakNodes,
+      existingQuestions,
+      settings,
+      subjectDomain = "auto",
+      subjectInstruction,
+    } = parsed.data;
+
+    const actor = await resolveActorQuota(req);
+    const cacheKey = computeAiCacheKey([
+      "quiz-gen",
+      actor.userId || "guest",
+      moduleTitle,
+      weakNodes.map((n) => n.id).join(","),
+      String(existingQuestions?.length ?? 0),
+      settings.language,
+      settings.quizFormat,
+      subjectDomain,
+    ]);
+
+    const cachedBatch = await readAiCache<OfflineQuizItem[]>(cacheKey);
+    if (cachedBatch && Array.isArray(cachedBatch) && cachedBatch.length > 0) {
+      return NextResponse.json({
+        quizzes: cachedBatch,
+        meta: {
+          engineUsed: "cache",
+          cached: true,
+          quotaRemaining: actor.remaining,
+          quotaLimit: actor.limit,
+          isGuest: actor.isGuest,
+        },
+      });
+    }
 
     const languageRule =
       settings.language === "id"
@@ -94,6 +144,7 @@ export async function POST(req: Request) {
       "Anda adalah pembuat soal diagnosis kognitif AlbetLearn.ai.",
       languageRule,
       formatRule,
+      subjectInstruction ? `Profil materi:\n${subjectInstruction}` : "",
       "ATURAN WAJIB:",
       "- Hasilkan TEPAT 5 soal tambahan yang menargetkan node-node terlemah berikut.",
       "- Setiap soal WAJIB menggunakan field `nodeId` persis seperti yang tertulis di [nodeId: ...].",
@@ -102,77 +153,77 @@ export async function POST(req: Request) {
       "- Untuk benar_salah: options ['Benar', 'Salah'] (atau ['True', 'False'] jika English) dan correctAnswer persis cocok.",
       "- Untuk esai/studi_kasus: options [].",
       "- Sertakan explanation mendalam untuk mengoreksi kesalahan berpikir.",
-    ].join("\n");
-
-    const { object } = await generateObject({
-      model: resolved.model,
-      schema: QuizBatchOutputSchema,
-      schemaName: "AlbetLearnWeakNodeQuizBatch",
-      schemaDescription:
-        "5 soal diagnosis tambahan untuk memperbaiki node terlemah pada modul AlbetLearn.ai.",
-      system: systemPrompt,
-      prompt: `Modul: ${moduleTitle}\n\nDaftar Node Terlemah:\n${nodesContext}${avoidList}\n\nHasilkan tepat 5 soal diagnosis baru sekarang.`,
-    });
+    ]
+      .filter(Boolean)
+      .join("\n");
 
     const validNodeIds = new Set(weakNodes.map((n) => n.id));
     const fallbackId = weakNodes[0].id;
 
-    const normalized = object.quizzes.slice(0, 5).map((q, idx) => ({
-      ...q,
-      id: q.id.trim() || `ai-quiz-${Date.now()}-${idx + 1}`,
-      nodeId: validNodeIds.has(q.nodeId) ? q.nodeId : fallbackId,
-      options: Array.isArray(q.options) ? q.options : [],
-    }));
+    const routed = await executeWithAutoConnectAI<OfflineQuizItem[]>({
+      hasImage: false,
+      quotaAllowed: actor.allowed,
+      task: async (candidate) => {
+        const { object } = await generateObject({
+          model: candidate.model,
+          schema: QuizBatchOutputSchema,
+          schemaName: "AlbetLearnWeakNodeQuizBatch",
+          schemaDescription:
+            "5 soal diagnosis tambahan untuk memperbaiki node terlemah pada modul AlbetLearn.ai.",
+          system: systemPrompt,
+          prompt: `Modul: ${moduleTitle}\n\nDaftar Node Terlemah:\n${nodesContext}${avoidList}\n\nHasilkan tepat 5 soal diagnosis baru sekarang.`,
+        });
+
+        return object.quizzes.slice(0, 5).map((q, idx) => ({
+          ...q,
+          id: q.id.trim() || `ai-quiz-${Date.now()}-${idx + 1}`,
+          nodeId: validNodeIds.has(q.nodeId) ? q.nodeId : fallbackId,
+          options: Array.isArray(q.options) ? q.options : [],
+        }));
+      },
+      offlineFallback: () =>
+        generateOfflineQuizBatch({
+          weakNodes,
+          count: 5,
+          language: settings.language,
+          quizFormat: settings.quizFormat,
+          subjectDomain: subjectDomain as SubjectDomainHint,
+        }),
+    });
+
+    const quotaRemaining =
+      routed.tier <= 3
+        ? await recordAiUsage({
+            actor,
+            endpoint: "quiz-gen",
+            engineUsed: routed.engineUsed,
+          })
+        : actor.remaining;
+
+    if (routed.tier <= 3) {
+      void writeAiCache({
+        cacheKey,
+        endpoint: "quiz-gen",
+        payload: routed.data,
+      });
+    }
 
     return NextResponse.json({
-      quizzes: normalized,
+      quizzes: routed.data,
       meta: {
-        provider: resolved.provider,
-        modelId: resolved.modelId,
+        engineUsed: routed.engineUsed,
+        cached: false,
+        quotaRemaining,
+        quotaLimit: actor.limit,
+        isGuest: actor.isGuest,
       },
     });
-  } catch (err) {
-    if (err instanceof AIProviderConfigError) {
-      return NextResponse.json(
-        {
-          error: err.message,
-          code: "API_KEY_MISSING",
-        },
-        { status: 503 }
-      );
-    }
-
-    const message =
-      err instanceof Error ? err.message : "Gagal membuat soal tambahan AI.";
-    const isAuthError = /api[_\s-]?key|unauthorized|401|403/i.test(message);
-    const isNetworkError = /ECONNREFUSED|fetch failed|ENOTFOUND|ETIMEDOUT/i.test(
-      message
-    );
-
-    if (isAuthError) {
-      return NextResponse.json(
-        {
-          error:
-            "Autentikasi API key AI ditolak. Periksa konfigurasi di .env.local.",
-          code: "API_AUTH_ERROR",
-        },
-        { status: 401 }
-      );
-    }
-
-    if (isNetworkError) {
-      return NextResponse.json(
-        {
-          error:
-            "Tidak dapat terhubung ke layanan AI. Periksa koneksi internet atau server Ollama lokal.",
-          code: "AI_NETWORK_ERROR",
-        },
-        { status: 503 }
-      );
-    }
-
+  } catch {
     return NextResponse.json(
-      { error: `Gagal menghasilkan soal tambahan: ${message}`, code: "QUIZ_GEN_FAILED" },
+      {
+        error: "Gagal menyiapkan soal tambahan saat ini. Silakan coba lagi.",
+        code: "QUIZ_GEN_FAILED",
+      },
       { status: 500 }
     );
   }

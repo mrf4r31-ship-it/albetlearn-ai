@@ -25,6 +25,7 @@ import {
 } from "@/lib/db/dexie";
 import { updateBktMastery } from "@/lib/cognitive/bkt";
 import { Rating, scheduleFlashcardReview } from "@/lib/cognitive/fsrs";
+import { RichContent } from "@/components/common/RichContent";
 import { useSettingsStore } from "@/store/useSettingsStore";
 
 type CramSubTab = "priority" | "mnemonics" | "drill";
@@ -391,9 +392,9 @@ export function CramMode({ activeModule, onDataUpdated }: CramModeProps) {
                 <Sparkles className="h-3.5 w-3.5 text-[var(--text-primary)]" />
                 <span>Lembar Contekan Kilat H-1</span>
               </div>
-              <pre className="mt-3 whitespace-pre-wrap font-sans text-sm leading-relaxed text-[var(--text-primary)]">
-                {activeModule.cramSummary}
-              </pre>
+              <div className="mt-3 text-sm leading-relaxed text-[var(--text-primary)]">
+                <RichContent content={activeModule.cramSummary} />
+              </div>
             </section>
           )}
 
@@ -461,16 +462,18 @@ export function CramMode({ activeModule, onDataUpdated }: CramModeProps) {
                     </div>
                   </div>
 
-                  <p className="mt-3 text-sm leading-relaxed text-[var(--text-secondary)]">
-                    {node.microLesson || node.summary}
-                  </p>
+                  <div className="mt-3 text-sm leading-relaxed text-[var(--text-secondary)]">
+                    <RichContent
+                      content={node.microLesson || node.summary}
+                    />
+                  </div>
 
                   {node.workedExample && (
                     <div className="mt-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-3.5 py-2.5 text-xs leading-relaxed text-[var(--text-secondary)]">
                       <strong className="text-[var(--text-primary)]">
                         Contoh Cepat:{" "}
                       </strong>
-                      {node.workedExample}
+                      <RichContent content={node.workedExample} className="mt-1" />
                     </div>
                   )}
                 </article>
@@ -638,13 +641,19 @@ export function CramMode({ activeModule, onDataUpdated }: CramModeProps) {
                 </div>
 
                 <div className="my-5 space-y-4">
-                  <h3 className="text-lg font-bold leading-snug text-[var(--text-primary)]">
-                    {currentDrillItem.prompt}
-                  </h3>
+                  <div className="text-lg font-bold leading-snug text-[var(--text-primary)]">
+                    <RichContent
+                      content={currentDrillItem.prompt}
+                      clozeMode={showAnswer ? "reveal" : "hide"}
+                    />
+                  </div>
 
                   {showAnswer && (
                     <div className="rounded-xl border border-[var(--border-strong)] bg-[var(--surface-bg)] p-4 text-sm font-semibold leading-relaxed text-[var(--text-primary)]">
-                      {currentDrillItem.answer}
+                      <RichContent
+                        content={currentDrillItem.answer}
+                        clozeMode="reveal"
+                      />
                     </div>
                   )}
                 </div>

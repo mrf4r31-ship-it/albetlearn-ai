@@ -24,6 +24,10 @@ const StudyModuleBackupSchema = z.object({
   mnemonics: z.array(ModuleMnemonicBackupSchema).optional(),
   sourceType: z.enum(["pdf", "docx", "txt", "md", "text", "image"]),
   sourceName: z.string().optional(),
+  storagePath: z.string().optional(),
+  subjectDomain: z
+    .enum(["auto", "stem", "programming", "conceptual", "language", "humanities"])
+    .optional(),
   aiProvider: z.string().optional(),
   language: z.enum(["id", "en", "bilingual"]),
   depth: z.enum(["ringkas", "seimbang", "mendalam"]),

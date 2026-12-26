@@ -24,6 +24,8 @@ import {
 } from "@/lib/db/dexie";
 import { syncModuleMasteryGating, updateBktMastery } from "@/lib/cognitive/bkt";
 import { propagateFireCredit } from "@/lib/cognitive/fire";
+import { getSubjectPromptInstruction } from "@/lib/ai/subjectProfiles";
+import { RichContent } from "@/components/common/RichContent";
 import { useSettingsStore } from "@/store/useSettingsStore";
 
 interface QuizAnswerRecord {
@@ -501,6 +503,11 @@ export function InterleavedQuiz({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           moduleTitle: activeModule.title,
+          subjectDomain: activeModule.subjectDomain ?? "auto",
+          subjectInstruction: getSubjectPromptInstruction(
+            activeModule.subjectDomain ?? "auto",
+            "quiz"
+          ),
           weakNodes: targetNodes.map((n) => ({
             id: n.id,
             title: n.title,
@@ -871,9 +878,25 @@ export function InterleavedQuiz({
           )}
         </div>
 
-        <h2 className="text-base font-bold leading-relaxed text-[var(--text-primary)] sm:text-lg">
-          {currentQuiz.question}
-        </h2>
+        {(activeModule.subjectDomain === "humanities" ||
+          currentQuiz.format === "studi_kasus") && (
+          <div className="rounded-xl border border-[var(--border-strong)] bg-[var(--surface-bg)] px-4 py-3 text-xs text-[var(--text-secondary)]">
+            <div className="font-mono text-[10px] font-bold uppercase tracking-wider text-[var(--text-primary)]">
+              Panduan Skenario & Studi Kasus
+            </div>
+            <p className="mt-1">
+              Analisis konteks kasus dengan alur{" "}
+              <strong className="text-[var(--text-primary)]">
+                Klaim → Bukti → Penalaran
+              </strong>{" "}
+              sebelum memilih atau menuliskan jawaban.
+            </p>
+          </div>
+        )}
+
+        <div className="text-base font-bold leading-relaxed text-[var(--text-primary)] sm:text-lg">
+          <RichContent content={currentQuiz.question} />
+        </div>
 
         {/* Answer Input: Choice vs Essay */}
         {isChoiceType && currentQuiz.options ? (
@@ -1046,9 +1069,9 @@ export function InterleavedQuiz({
                 )}
               </span>
             </div>
-            <p className="text-xs leading-relaxed text-[var(--text-primary)]">
-              {currentQuiz.explanation}
-            </p>
+            <div className="text-xs leading-relaxed text-[var(--text-primary)]">
+              <RichContent content={currentQuiz.explanation} />
+            </div>
             <button
               type="button"
               onClick={() => advanceOrFinish(currentIndex + 1)}
