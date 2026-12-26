@@ -1,0 +1,741 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  AlertTriangle,
+  Brain,
+  Check,
+  Clock,
+  Eye,
+  Flame,
+  Play,
+  RotateCcw,
+  Sparkles,
+  Square,
+  Trophy,
+  X,
+  Zap,
+} from "lucide-react";
+import {
+  db,
+  type ConceptNode,
+  type Flashcard,
+  type QuizItem,
+  type StudyModule,
+} from "@/lib/db/dexie";
+import { updateBktMastery } from "@/lib/cognitive/bkt";
+import { Rating, scheduleFlashcardReview } from "@/lib/cognitive/fsrs";
+import { useSettingsStore } from "@/store/useSettingsStore";
+
+type CramSubTab = "priority" | "mnemonics" | "drill";
+
+interface DrillCardItem {
+  id: string;
+  nodeId: string;
+  nodeTitle: string;
+  examWeight: number;
+  prompt: string;
+  answer: string;
+  flashcard?: Flashcard;
+}
+
+interface CramModeProps {
+  activeModule: StudyModule;
+  onDataUpdated: () => Promise<void>;
+}
+
+function formatClock(totalSeconds: number): string {
+  const safe = Math.max(0, totalSeconds);
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+}
+
+export function CramMode({ activeModule, onDataUpdated }: CramModeProps) {
+  const { session, cognitive } = useSettingsStore();
+
+  const [subTab, setSubTab] = useState<CramSubTab>("priority");
+  const [nodes, setNodes] = useState<ConceptNode[]>([]);
+  const [flashcards, setFlashcards] = useState<Flashcard[]>([]);
+  const [quizzes, setQuizzes] = useState<QuizItem[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  // Mnemonics reveal toggle state
+  const [revealedMnemonics, setRevealedMnemonics] = useState<
+    Record<number, boolean>
+  >({});
+
+  // Drill Kilat state
+  const totalDrillSeconds = Math.max(1, session.drillDurationMinutes) * 60;
+  const [drillState, setDrillState] = useState<"ready" | "running" | "finished">(
+    "ready"
+  );
+  const [secondsLeft, setSecondsLeft] = useState(totalDrillSeconds);
+  const [drillDeck, setDrillDeck] = useState<DrillCardItem[]>([]);
+  const [drillIdx, setDrillIdx] = useState(0);
+  const [showAnswer, setShowAnswer] = useState(false);
+
+  const [combo, setCombo] = useState(0);
+  const [bestCombo, setBestCombo] = useState(0);
+  const [score, setScore] = useState(0);
+  const [answeredCount, setAnsweredCount] = useState(0);
+  const [correctCount, setCorrectCount] = useState(0);
+
+  const itemStartRef = useRef<number>(0);
+
+  const loadData = useCallback(async () => {
+    const [modNodes, modCards, modQuizzes] = await Promise.all([
+      db.nodes.where("moduleId").equals(activeModule.id).toArray(),
+      db.flashcards.where("moduleId").equals(activeModule.id).toArray(),
+      db.quizzes.where("moduleId").equals(activeModule.id).toArray(),
+    ]);
+    return { modNodes, modCards, modQuizzes };
+  }, [activeModule.id]);
+
+  useEffect(() => {
+    let active = true;
+    loadData()
+      .then(({ modNodes, modCards, modQuizzes }) => {
+        if (!active) return;
+        setNodes(modNodes);
+        setFlashcards(modCards);
+        setQuizzes(modQuizzes);
+        setLoading(false);
+      })
+      .catch(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [loadData]);
+
+  const displaySeconds = drillState === "ready" ? totalDrillSeconds : secondsLeft;
+
+  // Drill countdown interval
+  useEffect(() => {
+    if (drillState !== "running") return;
+    const interval = window.setInterval(() => {
+      setSecondsLeft((prev) => {
+        if (prev <= 1) {
+          window.clearInterval(interval);
+          setDrillState("finished");
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(interval);
+  }, [drillState]);
+
+  // Priority-sorted nodes: highest examWeight first, then lowest masteryScore first
+  const priorityNodes = useMemo(() => {
+    return [...nodes].sort((a, b) => {
+      const wa = a.examWeight ?? a.difficulty;
+      const wb = b.examWeight ?? b.difficulty;
+      if (wb !== wa) return wb - wa;
+      if (Boolean(b.hasMisconception) !== Boolean(a.hasMisconception)) {
+        return b.hasMisconception ? 1 : -1;
+      }
+      return a.masteryScore - b.masteryScore;
+    });
+  }, [nodes]);
+
+  const nodeMap = useMemo(
+    () => new Map<string, ConceptNode>(nodes.map((n) => [n.id, n])),
+    [nodes]
+  );
+
+  // Build prioritized Drill Kilat deck
+  const buildDrillDeck = useCallback((): DrillCardItem[] => {
+    const items: DrillCardItem[] = [];
+
+    for (const card of flashcards) {
+      const node = nodeMap.get(card.nodeId);
+      items.push({
+        id: card.id,
+        nodeId: card.nodeId,
+        nodeTitle: node?.title ?? "Konsep",
+        examWeight: node?.examWeight ?? node?.difficulty ?? 3,
+        prompt: card.front,
+        answer: card.back,
+        flashcard: card,
+      });
+    }
+
+    if (items.length < 5) {
+      for (const q of quizzes) {
+        const node = nodeMap.get(q.nodeId);
+        items.push({
+          id: q.id,
+          nodeId: q.nodeId,
+          nodeTitle: node?.title ?? "Konsep",
+          examWeight: node?.examWeight ?? node?.difficulty ?? 3,
+          prompt: q.question,
+          answer: q.correctAnswer,
+        });
+      }
+    }
+
+    // Sort by highest examWeight, active misconception, lowest node mastery
+    items.sort((a, b) => {
+      const na = nodeMap.get(a.nodeId);
+      const nb = nodeMap.get(b.nodeId);
+      if (b.examWeight !== a.examWeight) return b.examWeight - a.examWeight;
+      if (Boolean(nb?.hasMisconception) !== Boolean(na?.hasMisconception)) {
+        return nb?.hasMisconception ? 1 : -1;
+      }
+      return (na?.masteryScore ?? 0) - (nb?.masteryScore ?? 0);
+    });
+
+    return items;
+  }, [flashcards, quizzes, nodeMap]);
+
+  const startDrill = () => {
+    const prepared = buildDrillDeck();
+    if (prepared.length === 0) return;
+    setDrillDeck(prepared);
+    setDrillIdx(0);
+    setShowAnswer(false);
+    setCombo(0);
+    setBestCombo(0);
+    setScore(0);
+    setAnsweredCount(0);
+    setCorrectCount(0);
+    setSecondsLeft(totalDrillSeconds);
+    setDrillState("running");
+    itemStartRef.current = Date.now();
+  };
+
+  const currentDrillItem =
+    drillDeck.length > 0 ? drillDeck[drillIdx % drillDeck.length] : null;
+
+  const handleDrillAnswer = useCallback(
+    async (isCorrect: boolean) => {
+      if (drillState !== "running" || !currentDrillItem) return;
+
+      const now = new Date();
+      const nowMs = now.getTime();
+      const durationMs = Math.max(0, nowMs - (itemStartRef.current || nowMs));
+
+      const nextCombo = isCorrect ? combo + 1 : 0;
+      const pointsGained = isCorrect ? 100 + Math.min(nextCombo, 10) * 20 : 0;
+
+      setCombo(nextCombo);
+      setBestCombo((prev) => Math.max(prev, nextCombo));
+      setScore((prev) => prev + pointsGained);
+      setAnsweredCount((prev) => prev + 1);
+      if (isCorrect) setCorrectCount((prev) => prev + 1);
+
+      // Advance smoothly (looping deck continuously until timer finishes)
+      setDrillIdx((prev) => prev + 1);
+      setShowAnswer(false);
+      itemStartRef.current = nowMs;
+
+      // Persist lightweight updates to AlbetLearnDB in background
+      try {
+        if (currentDrillItem.flashcard) {
+          const scheduled = scheduleFlashcardReview(
+            currentDrillItem.flashcard,
+            isCorrect ? Rating.Good : Rating.Again,
+            cognitive.fsrsTargetRetention,
+            now
+          );
+          await db.flashcards.update(
+            currentDrillItem.flashcard.id,
+            scheduled.updatedFields
+          );
+        }
+
+        const node = await db.nodes.get(currentDrillItem.nodeId);
+        let bktBefore = node?.masteryScore ?? 0;
+        let bktAfter = bktBefore;
+        if (node) {
+          bktBefore = node.masteryScore;
+          bktAfter = updateBktMastery(bktBefore, isCorrect, {
+            confidence: isCorrect ? "ragu" : "tebak",
+          });
+          await db.nodes.update(node.id, {
+            masteryScore: bktAfter,
+            lastReviewedAt: nowMs,
+            updatedAt: nowMs,
+          });
+        }
+
+        await db.studyLogs.put({
+          id: `log_${nowMs}_${Math.random().toString(36).slice(2, 7)}`,
+          moduleId: activeModule.id,
+          nodeId: currentDrillItem.nodeId,
+          itemId: currentDrillItem.id,
+          mode: "cram",
+          isCorrect,
+          rating: isCorrect ? Rating.Good : Rating.Again,
+          bktBefore,
+          bktAfter,
+          durationMs,
+          notes: `Drill Kilat combo x${nextCombo}`,
+          createdAt: nowMs,
+        });
+
+        await onDataUpdated();
+      } catch {
+        // Keep drill responsive even if background write hiccups
+      }
+    },
+    [
+      activeModule.id,
+      cognitive.fsrsTargetRetention,
+      combo,
+      currentDrillItem,
+      drillState,
+      onDataUpdated,
+    ]
+  );
+
+  // Keyboard shortcuts during Drill Kilat (Space to reveal, 1=Salah, 2=Benar)
+  useEffect(() => {
+    if (subTab !== "drill" || drillState !== "running") return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code === "Space" && !showAnswer) {
+        e.preventDefault();
+        setShowAnswer(true);
+      } else if (showAnswer && (e.key === "1" || e.key === "ArrowLeft")) {
+        e.preventDefault();
+        void handleDrillAnswer(false);
+      } else if (showAnswer && (e.key === "2" || e.key === "ArrowRight")) {
+        e.preventDefault();
+        void handleDrillAnswer(true);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [subTab, drillState, showAnswer, handleDrillAnswer]);
+
+  if (loading) {
+    return (
+      <div className="flex h-[420px] items-center justify-center rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] text-xs text-[var(--text-secondary)]">
+        Menyiapkan paket Fast-Recall Cram H-1...
+      </div>
+    );
+  }
+
+  const mnemonics = activeModule.mnemonics ?? [];
+
+  return (
+    <div className="space-y-5">
+      {/* 3 Sub-Tabs Switcher */}
+      <div
+        role="tablist"
+        aria-label="Sub-mode Cram H-1"
+        className="grid grid-cols-3 gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-1.5"
+      >
+        {(
+          [
+            {
+              id: "priority",
+              label: "Intisari Prioritas",
+              icon: Flame,
+              count: priorityNodes.length,
+            },
+            {
+              id: "mnemonics",
+              label: "Kartu Mnemonics",
+              icon: Brain,
+              count: mnemonics.length,
+            },
+            {
+              id: "drill",
+              label: "Drill Kilat",
+              icon: Zap,
+              count: `${session.drillDurationMinutes}m`,
+            },
+          ] as const
+        ).map((tab) => {
+          const Icon = tab.icon;
+          const active = subTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setSubTab(tab.id)}
+              className={`flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-2.5 text-xs font-bold transition-colors ${
+                active
+                  ? "bg-[var(--accent-bg)] text-[var(--accent-fg)]"
+                  : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              }`}
+            >
+              <Icon className="h-4 w-4 shrink-0" />
+              <span className="truncate">{tab.label}</span>
+              <span
+                className={`hidden sm:inline rounded px-1.5 py-0.5 font-mono text-[10px] ${
+                  active
+                    ? "bg-[var(--accent-fg)]/15"
+                    : "bg-[var(--surface-bg)] text-[var(--text-muted)]"
+                }`}
+              >
+                {tab.count}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* SUB-TAB 1: INTISARI PRIORITAS UJIAN */}
+      {subTab === "priority" && (
+        <div className="space-y-4">
+          {activeModule.cramSummary && (
+            <section className="rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-panel)] p-5">
+              <div className="flex items-center gap-2 font-mono text-[10px] font-bold uppercase tracking-widest text-[var(--text-muted)]">
+                <Sparkles className="h-3.5 w-3.5 text-[var(--text-primary)]" />
+                <span>Lembar Contekan Kilat H-1</span>
+              </div>
+              <pre className="mt-3 whitespace-pre-wrap font-sans text-sm leading-relaxed text-[var(--text-primary)]">
+                {activeModule.cramSummary}
+              </pre>
+            </section>
+          )}
+
+          <section className="space-y-3">
+            <div className="flex items-center justify-between px-1">
+              <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--text-muted)]">
+                Urutan Prioritas Ujian (Bobot Tertinggi → Mastery Terendah)
+              </h2>
+            </div>
+
+            {priorityNodes.map((node, index) => {
+              const weight = node.examWeight ?? node.difficulty;
+              const masteryPct = Math.round(node.masteryScore * 100);
+              const urgent =
+                weight >= 4 &&
+                (masteryPct < Math.round(cognitive.bktThreshold * 100) ||
+                  node.hasMisconception);
+
+              return (
+                <article
+                  key={node.id}
+                  className={`rounded-2xl border p-5 ${
+                    node.hasMisconception
+                      ? "border-[#ef4444] bg-[var(--surface-panel)]"
+                      : urgent
+                        ? "border-[var(--border-strong)] bg-[var(--surface-panel)]"
+                        : "border-[var(--border-subtle)] bg-[var(--surface-panel)]"
+                  }`}
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="flex items-center gap-2.5">
+                      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[var(--border-strong)] bg-[var(--surface-bg)] font-mono text-xs font-bold text-[var(--text-primary)]">
+                        #{index + 1}
+                      </span>
+                      <h3 className="text-sm font-bold text-[var(--text-primary)] sm:text-base">
+                        {node.title}
+                      </h3>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px] font-bold">
+                      <span className="rounded-md border border-[var(--border-strong)] bg-[var(--surface-bg)] px-2 py-0.5 text-[var(--text-primary)]">
+                        BOBOT {weight}/5
+                      </span>
+                      <span
+                        className="rounded-md px-2 py-0.5"
+                        style={{
+                          backgroundColor:
+                            masteryPct >= Math.round(cognitive.bktThreshold * 100)
+                              ? "rgba(34, 197, 94, 0.16)"
+                              : "rgba(234, 179, 8, 0.16)",
+                          color:
+                            masteryPct >= Math.round(cognitive.bktThreshold * 100)
+                              ? "#22c55e"
+                              : "#eab308",
+                        }}
+                      >
+                        MASTERY {masteryPct}%
+                      </span>
+                      {node.hasMisconception && (
+                        <span className="inline-flex items-center gap-1 rounded-md bg-[rgba(239,68,68,0.18)] px-2 py-0.5 text-[#ef4444]">
+                          <AlertTriangle className="h-3 w-3" />
+                          MISKONSEPSI
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <p className="mt-3 text-sm leading-relaxed text-[var(--text-secondary)]">
+                    {node.microLesson || node.summary}
+                  </p>
+
+                  {node.workedExample && (
+                    <div className="mt-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-3.5 py-2.5 text-xs leading-relaxed text-[var(--text-secondary)]">
+                      <strong className="text-[var(--text-primary)]">
+                        Contoh Cepat:{" "}
+                      </strong>
+                      {node.workedExample}
+                    </div>
+                  )}
+                </article>
+              );
+            })}
+          </section>
+        </div>
+      )}
+
+      {/* SUB-TAB 2: KARTU MNEMONICS */}
+      {subTab === "mnemonics" && (
+        <div>
+          {mnemonics.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-[var(--border-strong)] bg-[var(--surface-panel)] p-8 text-center text-xs text-[var(--text-secondary)]">
+              Modul ini belum memiliki kartu mnemonik.
+            </div>
+          ) : (
+            <div className="grid gap-4 sm:grid-cols-2">
+              {mnemonics.map((item, idx) => {
+                const revealed = Boolean(revealedMnemonics[idx]);
+                return (
+                  <button
+                    key={`${item.concept}_${idx}`}
+                    type="button"
+                    onClick={() =>
+                      setRevealedMnemonics((prev) => ({
+                        ...prev,
+                        [idx]: !prev[idx],
+                      }))
+                    }
+                    className="flex flex-col justify-between rounded-2xl border-2 border-[var(--border-strong)] bg-[var(--surface-panel)] p-5 text-left transition-colors hover:bg-[var(--surface-elevated)]"
+                  >
+                    <div>
+                      <span className="font-mono text-[10px] font-bold uppercase tracking-widest text-[var(--text-muted)]">
+                        {item.concept}
+                      </span>
+                      <div className="mt-2 text-xl font-black tracking-tight text-[var(--text-primary)]">
+                        {item.mnemonic}
+                      </div>
+                    </div>
+
+                    <div className="mt-4 border-t border-[var(--border-subtle)] pt-3">
+                      {revealed ? (
+                        <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
+                          {item.explanation}
+                        </p>
+                      ) : (
+                        <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold text-[var(--text-muted)]">
+                          <Eye className="h-3.5 w-3.5" />
+                          <span>Ketuk untuk buka penjabaran mnemonik</span>
+                        </span>
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* SUB-TAB 3: DRILL KILAT */}
+      {subTab === "drill" && (
+        <div className="mx-auto w-full max-w-3xl space-y-4">
+          {drillState === "ready" && (
+            <section className="rounded-2xl border-2 border-[var(--border-strong)] bg-[var(--surface-panel)] p-7 text-center">
+              <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-[var(--border-strong)] bg-[var(--accent-bg)] text-[var(--accent-fg)]">
+                <Zap className="h-7 w-7" />
+              </div>
+              <h2 className="mt-4 text-xl font-bold text-[var(--text-primary)]">
+                Drill Kilat H-1 ({session.drillDurationMinutes} Menit)
+              </h2>
+              <p className="mx-auto mt-2 max-w-md text-xs leading-relaxed text-[var(--text-secondary)]">
+                Putaran cepat memprioritaskan konsep berbobot ujian tertinggi &
+                mastery terendah. Bangun <strong>Combo</strong> beruntun untuk
+                skor maksimal! (Pintasan: <kbd className="font-mono">Space</kbd>{" "}
+                buka jawaban, <kbd className="font-mono">1</kbd> Salah,{" "}
+                <kbd className="font-mono">2</kbd> Benar).
+              </p>
+
+              <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+                <button
+                  type="button"
+                  disabled={flashcards.length === 0 && quizzes.length === 0}
+                  onClick={startDrill}
+                  className="inline-flex items-center gap-2 rounded-xl border border-[var(--accent-bg)] bg-[var(--accent-bg)] px-6 py-3 text-sm font-bold text-[var(--accent-fg)] transition-opacity hover:opacity-90 disabled:opacity-45"
+                >
+                  <Play className="h-4 w-4" />
+                  <span>Mulai Drill Kilat</span>
+                </button>
+              </div>
+            </section>
+          )}
+
+          {drillState === "running" && currentDrillItem && (
+            <>
+              {/* Live Drill HUD */}
+              <div className="grid grid-cols-4 gap-2">
+                <div
+                  className={`rounded-xl border px-3 py-2.5 text-center ${
+                    secondsLeft <= 30
+                      ? "border-[#ef4444] bg-[rgba(239,68,68,0.14)]"
+                      : "border-[var(--border-strong)] bg-[var(--surface-panel)]"
+                  }`}
+                >
+                  <div className="flex items-center justify-center gap-1 font-mono text-[10px] text-[var(--text-muted)]">
+                    <Clock className="h-3 w-3" />
+                    <span>WAKTU</span>
+                  </div>
+                  <div
+                    className={`mt-0.5 font-mono text-base font-black ${
+                      secondsLeft <= 30
+                        ? "text-[#ef4444]"
+                        : "text-[var(--text-primary)]"
+                    }`}
+                  >
+                    {formatClock(displaySeconds)}
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-3 py-2.5 text-center">
+                  <div className="font-mono text-[10px] text-[var(--text-muted)]">
+                    COMBO
+                  </div>
+                  <div
+                    className="mt-0.5 font-mono text-base font-black"
+                    style={{
+                      color: combo >= 3 ? "#f59e0b" : "var(--text-primary)",
+                    }}
+                  >
+                    x{combo}
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-3 py-2.5 text-center">
+                  <div className="font-mono text-[10px] text-[var(--text-muted)]">
+                    SKOR
+                  </div>
+                  <div className="mt-0.5 font-mono text-base font-black text-[var(--text-primary)]">
+                    {score}
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setDrillState("finished")}
+                  className="flex flex-col items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-3 py-2 text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                >
+                  <Square className="h-3.5 w-3.5" />
+                  <span className="mt-0.5 font-mono text-[10px] font-bold">
+                    AKHIRI
+                  </span>
+                </button>
+              </div>
+
+              {/* Rapid Drill Card */}
+              <div className="min-h-[260px] flex flex-col justify-between rounded-2xl border-2 border-[var(--border-strong)] bg-[var(--surface-panel)] p-6">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="rounded-md border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--text-primary)]">
+                    {currentDrillItem.nodeTitle}
+                  </span>
+                  <span className="font-mono text-[10px] font-bold text-[var(--text-muted)]">
+                    BOBOT {currentDrillItem.examWeight}/5 · #{answeredCount + 1}
+                  </span>
+                </div>
+
+                <div className="my-5 space-y-4">
+                  <h3 className="text-lg font-bold leading-snug text-[var(--text-primary)]">
+                    {currentDrillItem.prompt}
+                  </h3>
+
+                  {showAnswer && (
+                    <div className="rounded-xl border border-[var(--border-strong)] bg-[var(--surface-bg)] p-4 text-sm font-semibold leading-relaxed text-[var(--text-primary)]">
+                      {currentDrillItem.answer}
+                    </div>
+                  )}
+                </div>
+
+                {!showAnswer ? (
+                  <button
+                    type="button"
+                    onClick={() => setShowAnswer(true)}
+                    className="flex w-full items-center justify-center gap-2 rounded-xl border border-[var(--accent-bg)] bg-[var(--accent-bg)] px-4 py-3 text-sm font-bold text-[var(--accent-fg)]"
+                  >
+                    <Eye className="h-4 w-4" />
+                    <span>Buka Jawaban (Space)</span>
+                  </button>
+                ) : (
+                  <div className="grid grid-cols-2 gap-3">
+                    <button
+                      type="button"
+                      onClick={() => void handleDrillAnswer(false)}
+                      className="inline-flex items-center justify-center gap-2 rounded-xl border-2 border-[#ef4444] bg-[rgba(239,68,68,0.14)] px-4 py-3.5 text-sm font-bold text-[#ef4444] hover:bg-[rgba(239,68,68,0.22)]"
+                    >
+                      <X className="h-4 w-4" />
+                      <span>Salah (1)</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleDrillAnswer(true)}
+                      className="inline-flex items-center justify-center gap-2 rounded-xl border-2 border-[#22c55e] bg-[rgba(34,197,94,0.14)] px-4 py-3.5 text-sm font-bold text-[#22c55e] hover:bg-[rgba(34,197,94,0.22)]"
+                    >
+                      <Check className="h-4 w-4" />
+                      <span>Benar (2)</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+
+          {drillState === "finished" && (
+            <section className="rounded-2xl border-2 border-[var(--border-strong)] bg-[var(--surface-panel)] p-7 text-center">
+              <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-[var(--border-strong)] bg-[var(--accent-bg)] text-[var(--accent-fg)]">
+                <Trophy className="h-7 w-7" />
+              </div>
+              <h2 className="mt-4 text-xl font-bold text-[var(--text-primary)]">
+                Skor Akhir Drill Kilat
+              </h2>
+              <div className="mt-2 font-mono text-4xl font-black text-[var(--text-primary)]">
+                {score}
+              </div>
+
+              <div className="mt-5 grid grid-cols-3 gap-2.5">
+                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] p-3">
+                  <div className="font-mono text-[10px] text-[var(--text-muted)]">
+                    AKURASI
+                  </div>
+                  <div className="mt-1 font-mono text-lg font-bold text-[var(--text-primary)]">
+                    {answeredCount > 0
+                      ? Math.round((correctCount / answeredCount) * 100)
+                      : 0}
+                    %
+                  </div>
+                </div>
+                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] p-3">
+                  <div className="font-mono text-[10px] text-[var(--text-muted)]">
+                    BEST COMBO
+                  </div>
+                  <div className="mt-1 font-mono text-lg font-bold text-[#f59e0b]">
+                    x{bestCombo}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] p-3">
+                  <div className="font-mono text-[10px] text-[var(--text-muted)]">
+                    DIJAWAB
+                  </div>
+                  <div className="mt-1 font-mono text-lg font-bold text-[var(--text-primary)]">
+                    {answeredCount}
+                  </div>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={startDrill}
+                className="mt-6 inline-flex items-center gap-2 rounded-xl border border-[var(--accent-bg)] bg-[var(--accent-bg)] px-5 py-2.5 text-xs font-bold text-[var(--accent-fg)]"
+              >
+                <RotateCcw className="h-4 w-4" />
+                <span>Mulai Drill Baru</span>
+              </button>
+            </section>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

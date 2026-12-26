@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <rect width="512" height="512" rx="112" fill="#0c0c0e"/>
+  <rect x="20" y="20" width="472" height="472" rx="96" stroke="#fafafa" stroke-width="14" stroke-opacity="0.18"/>
+  <!-- Minimalist high-contrast DAG / Neural Node Emblem -->
+  <path d="M256 126L154 256L256 386L358 256L256 126Z" stroke="#fafafa" stroke-width="20" stroke-linejoin="round" stroke-opacity="0.35"/>
+  <line x1="154" y1="256" x2="358" y2="256" stroke="#fafafa" stroke-width="20" stroke-linecap="round"/>
+  <circle cx="256" cy="126" r="34" fill="#fafafa"/>
+  <circle cx="154" cy="256" r="30" fill="#fafafa"/>
+  <circle cx="358" cy="256" r="30" fill="#fafafa"/>
+  <circle cx="256" cy="386" r="34" fill="#fafafa"/>
+  <circle cx="256" cy="256" r="22" fill="#0c0c0e" stroke="#fafafa" stroke-width="14"/>
+</svg>

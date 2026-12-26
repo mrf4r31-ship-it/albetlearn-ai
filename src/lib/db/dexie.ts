@@ -1,0 +1,177 @@
+import { Dexie, type EntityTable } from "dexie";
+import type { Rating, State } from "ts-fsrs";
+
+export type LearningModeId = "graph" | "recall" | "quiz" | "feynman" | "cram";
+
+export type ModuleSourceType = "pdf" | "docx" | "txt" | "md" | "text" | "image";
+
+export type ContentLanguage = "id" | "en" | "bilingual";
+
+export type ContentDepth = "ringkas" | "seimbang" | "mendalam";
+
+export type QuizItemFormat =
+  | "pilihan_ganda"
+  | "esai"
+  | "benar_salah"
+  | "studi_kasus";
+
+export interface ModuleMnemonic {
+  concept: string;
+  mnemonic: string;
+  explanation: string;
+}
+
+export interface StudyModule {
+  id: string;
+  title: string;
+  summary: string;
+  cramSummary?: string;
+  mnemonics?: ModuleMnemonic[];
+  sourceType: ModuleSourceType;
+  sourceName?: string;
+  aiProvider?: string;
+  language: ContentLanguage;
+  depth: ContentDepth;
+  rawContentLength: number;
+  nodeCount: number;
+  flashcardCount: number;
+  quizCount: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface ConceptNode {
+  id: string;
+  moduleId: string;
+  title: string;
+  summary: string;
+  microLesson?: string;
+  workedExample?: string;
+  examWeight?: number;
+  keyPoints: string[];
+  difficulty: 1 | 2 | 3 | 4 | 5;
+  masteryScore: number;
+  unlocked: boolean;
+  fireCredit: number;
+  hasMisconception?: boolean;
+  misconceptionCount?: number;
+  position?: {
+    x: number;
+    y: number;
+  };
+  lastReviewedAt?: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface ConceptEdge {
+  id: string;
+  moduleId: string;
+  sourceNodeId: string;
+  targetNodeId: string;
+  relation: "prerequisite" | "related" | "builds_on";
+  weight: number;
+  createdAt: number;
+}
+
+export interface Flashcard {
+  id: string;
+  moduleId: string;
+  nodeId: string;
+  front: string;
+  back: string;
+  hint?: string;
+  tags: string[];
+  due: Date;
+  stability: number;
+  difficulty: number;
+  scheduled_days: number;
+  learning_steps: number;
+  reps: number;
+  lapses: number;
+  state: State;
+  last_review?: Date;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface QuizItem {
+  id: string;
+  moduleId: string;
+  nodeId: string;
+  format: QuizItemFormat;
+  question: string;
+  options?: string[];
+  correctAnswer: string;
+  explanation: string;
+  rubricCriteria?: string[];
+  difficulty: 1 | 2 | 3 | 4 | 5;
+  attempts: number;
+  correctCount: number;
+  misconceptionCount: number;
+  lastMisconception?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface StudyLog {
+  id: string;
+  moduleId: string;
+  nodeId?: string;
+  itemId?: string;
+  mode: LearningModeId;
+  isCorrect?: boolean;
+  rating?: Rating;
+  confidence?: 1 | 2 | 3 | 4 | 5;
+  bktBefore?: number;
+  bktAfter?: number;
+  fireCreditApplied?: number;
+  durationMs: number;
+  notes?: string;
+  createdAt: number;
+}
+
+export interface AlbetLearnBackupPayload {
+  schemaVersion: number;
+  exportedAt: string;
+  app: "AlbetLearn.ai";
+  data: {
+    modules: StudyModule[];
+    nodes: ConceptNode[];
+    edges: ConceptEdge[];
+    flashcards: Flashcard[];
+    quizzes: QuizItem[];
+    studyLogs: StudyLog[];
+  };
+}
+
+export class AlbetLearnDB extends Dexie {
+  modules!: EntityTable<StudyModule, "id">;
+  nodes!: EntityTable<ConceptNode, "id">;
+  edges!: EntityTable<ConceptEdge, "id">;
+  flashcards!: EntityTable<Flashcard, "id">;
+  quizzes!: EntityTable<QuizItem, "id">;
+  studyLogs!: EntityTable<StudyLog, "id">;
+
+  constructor() {
+    super("AlbetLearnDB");
+
+    this.version(1).stores({
+      modules: "id, title, sourceType, createdAt, updatedAt",
+      nodes: "id, moduleId, masteryScore, unlocked, updatedAt",
+      edges: "id, moduleId, sourceNodeId, targetNodeId, weight",
+      flashcards: "id, moduleId, nodeId, due, state, stability, difficulty",
+      quizzes: "id, moduleId, nodeId, format, difficulty, misconceptionCount",
+      studyLogs: "id, moduleId, nodeId, mode, rating, confidence, createdAt",
+    });
+  }
+}
+
+export const db = new AlbetLearnDB();
+
+export function getBackupFilename(date: Date = new Date()): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `albetlearn-backup-${year}-${month}-${day}.json`;
+}

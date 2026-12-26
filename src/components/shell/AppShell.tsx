@@ -1,0 +1,488 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { MotionConfig } from "framer-motion";
+import {
+  BrainCircuit,
+  FileUp,
+  Maximize2,
+  Minimize2,
+  SlidersHorizontal,
+  WifiOff,
+} from "lucide-react";
+import { db, type LearningModeId, type StudyModule } from "@/lib/db/dexie";
+import { LEARNING_MODES, type SettingsTabId } from "@/lib/modes";
+import { PRESET_DEFINITIONS, useSettingsStore } from "@/store/useSettingsStore";
+import { ModeIcon } from "@/components/shell/ModeIcon";
+import { ModeWorkspace, type DbSnapshot } from "@/components/shell/ModeWorkspace";
+import { SettingsStudio } from "@/components/settings/SettingsStudio";
+import { UploadHub } from "@/components/ingest/UploadHub";
+
+type ShellView = "upload" | "mode";
+
+const INITIAL_DB_SNAPSHOT: DbSnapshot = {
+  ready: false,
+  modules: 0,
+  nodes: 0,
+  edges: 0,
+  flashcards: 0,
+  quizzes: 0,
+  studyLogs: 0,
+};
+
+export function AppShell() {
+  const { activePreset, learningModes, appearance, updateAppearance } =
+    useSettingsStore();
+
+  const [activeView, setActiveView] = useState<ShellView>("upload");
+  const [selectedMode, setSelectedMode] = useState<LearningModeId>("graph");
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<SettingsTabId>("modes");
+
+  const [dbSnapshot, setDbSnapshot] = useState<DbSnapshot>(INITIAL_DB_SNAPSHOT);
+  const [modules, setModules] = useState<StudyModule[]>([]);
+  const [activeModuleId, setActiveModuleId] = useState<string | null>(null);
+  const [focusNodeId, setFocusNodeId] = useState<string | null>(null);
+
+  // Rehydrate Zustand persisted settings safely on client mount (avoids SSR mismatch)
+  useEffect(() => {
+    void useSettingsStore.persist.rehydrate();
+  }, []);
+
+  // Apply appearance settings (theme, textSize, reducedMotion) directly to <html>
+  useEffect(() => {
+    const root = document.documentElement;
+    root.dataset.theme = appearance.theme;
+    root.dataset.textSize = appearance.textSize;
+    root.dataset.reducedMotion = String(appearance.reducedMotion);
+  }, [appearance.theme, appearance.textSize, appearance.reducedMotion]);
+
+  const readDbState = useCallback(async () => {
+    await db.open();
+    const [allModules, nodes, edges, flashcards, quizzes, studyLogs] =
+      await Promise.all([
+        db.modules.orderBy("createdAt").reverse().toArray(),
+        db.nodes.count(),
+        db.edges.count(),
+        db.flashcards.count(),
+        db.quizzes.count(),
+        db.studyLogs.count(),
+      ]);
+    return {
+      allModules,
+      snapshot: {
+        ready: true,
+        modules: allModules.length,
+        nodes,
+        edges,
+        flashcards,
+        quizzes,
+        studyLogs,
+      } satisfies DbSnapshot,
+    };
+  }, []);
+
+  const refreshDatabase = useCallback(
+    async (preferredModuleId?: string) => {
+      try {
+        const { allModules, snapshot } = await readDbState();
+        setModules(allModules);
+        setDbSnapshot(snapshot);
+        setActiveModuleId((prev) => {
+          if (
+            preferredModuleId &&
+            allModules.some((m) => m.id === preferredModuleId)
+          ) {
+            return preferredModuleId;
+          }
+          if (prev && allModules.some((m) => m.id === prev)) {
+            return prev;
+          }
+          return allModules[0]?.id ?? null;
+        });
+      } catch {
+        setDbSnapshot((prev) => ({ ...prev, ready: false }));
+      }
+    },
+    [readDbState]
+  );
+
+  useEffect(() => {
+    let active = true;
+    readDbState()
+      .then(({ allModules, snapshot }) => {
+        if (!active) return;
+        setModules(allModules);
+        setDbSnapshot(snapshot);
+        setActiveModuleId((prev) => {
+          if (prev && allModules.some((m) => m.id === prev)) return prev;
+          return allModules[0]?.id ?? null;
+        });
+      })
+      .catch(() => {
+        if (!active) return;
+        setDbSnapshot((prev) => ({ ...prev, ready: false }));
+      });
+    return () => {
+      active = false;
+    };
+  }, [readDbState]);
+
+  const enabledModes = useMemo(
+    () => LEARNING_MODES.filter((mode) => learningModes[mode.id]),
+    [learningModes]
+  );
+
+  // If the selected mode was turned off in Settings Studio, fall back cleanly
+  const activeMode: LearningModeId | null = useMemo(() => {
+    if (enabledModes.length === 0) return null;
+    if (learningModes[selectedMode]) return selectedMode;
+    return enabledModes[0].id;
+  }, [enabledModes, learningModes, selectedMode]);
+
+  const activeModule = useMemo(
+    () => modules.find((m) => m.id === activeModuleId) ?? null,
+    [modules, activeModuleId]
+  );
+
+  const handleOpenSettings = (tab?: SettingsTabId) => {
+    if (tab) setSettingsTab(tab);
+    setSettingsOpen(true);
+  };
+
+  const handleSelectMode = (mode: LearningModeId) => {
+    setSelectedMode(mode);
+    if (mode !== "recall") setFocusNodeId(null);
+    setActiveView("mode");
+  };
+
+  const handlePracticeNode = (nodeId: string) => {
+    setFocusNodeId(nodeId);
+    if (!learningModes.recall) {
+      useSettingsStore.getState().setLearningModes({ recall: true });
+    }
+    setSelectedMode("recall");
+    setActiveView("mode");
+  };
+
+  const handleSelectModule = (moduleId: string, navigateToWorkspace = false) => {
+    setActiveModuleId(moduleId);
+    setFocusNodeId(null);
+    if (navigateToWorkspace) {
+      setActiveView("mode");
+    }
+  };
+
+  return (
+    <MotionConfig reducedMotion={appearance.reducedMotion ? "always" : "user"}>
+      <div className="flex min-h-dvh w-full bg-[var(--surface-bg)] text-[var(--text-primary)]">
+        {/* Desktop Sidebar (hidden in Mode Zen) */}
+        {!appearance.zenMode && (
+          <aside className="hidden md:flex md:w-64 md:shrink-0 md:flex-col border-r border-[var(--border-subtle)] bg-[var(--surface-panel)]">
+            {/* Brand */}
+            <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-4">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--border-strong)] bg-[var(--accent-bg)] text-[var(--accent-fg)]">
+                  <BrainCircuit className="h-5 w-5" />
+                </div>
+                <div className="min-w-0">
+                  <div className="truncate text-sm font-bold tracking-tight text-[var(--text-primary)]">
+                    AlbetLearn.ai
+                  </div>
+                  <div className="flex items-center gap-1 font-mono text-[10px] text-[var(--text-muted)]">
+                    <WifiOff className="h-2.5 w-2.5" />
+                    <span>OFFLINE-FIRST</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Upload Hub primary entry + Dynamic 5-Mode Navigation */}
+            <nav
+              aria-label="Navigasi Utama"
+              className="flex-1 space-y-4 overflow-y-auto px-3 py-4"
+            >
+              <div>
+                <button
+                  type="button"
+                  onClick={() => setActiveView("upload")}
+                  className={`flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-left transition-colors ${
+                    activeView === "upload"
+                      ? "border-[var(--accent-bg)] bg-[var(--accent-bg)] text-[var(--accent-fg)]"
+                      : "border-[var(--border-strong)] bg-[var(--surface-elevated)] text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-2.5 min-w-0">
+                    <FileUp className="h-4 w-4 shrink-0" />
+                    <span className="truncate text-xs font-bold">Upload Hub</span>
+                  </span>
+                  <span
+                    className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] font-bold ${
+                      activeView === "upload"
+                        ? "bg-[var(--accent-fg)]/15 text-[var(--accent-fg)]"
+                        : "bg-[var(--surface-bg)] text-[var(--text-secondary)]"
+                    }`}
+                  >
+                    {modules.length}
+                  </span>
+                </button>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="px-2 pb-1 font-mono text-[10px] font-semibold uppercase tracking-widest text-[var(--text-muted)]">
+                  Mode Belajar ({enabledModes.length}/5)
+                </div>
+
+                {enabledModes.length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-[var(--border-subtle)] px-3 py-4 text-xs text-[var(--text-muted)]">
+                    Tidak ada mode aktif. Aktifkan di Settings Studio.
+                  </div>
+                ) : (
+                  enabledModes.map((mode) => {
+                    const isActive =
+                      activeView === "mode" && activeMode === mode.id;
+                    return (
+                      <button
+                        key={mode.id}
+                        type="button"
+                        onClick={() => handleSelectMode(mode.id)}
+                        className={`group flex w-full items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition-colors ${
+                          isActive
+                            ? "border-[var(--accent-bg)] bg-[var(--accent-bg)] text-[var(--accent-fg)]"
+                            : "border-transparent bg-transparent text-[var(--text-secondary)] hover:border-[var(--border-subtle)] hover:bg-[var(--surface-elevated)] hover:text-[var(--text-primary)]"
+                        }`}
+                      >
+                        <ModeIcon
+                          mode={mode.id}
+                          className="h-4 w-4 shrink-0"
+                          strokeWidth={isActive ? 2.25 : 1.9}
+                        />
+                        <span className="truncate text-xs font-semibold">
+                          {mode.label}
+                        </span>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </nav>
+
+            {/* Sidebar Footer */}
+            <div className="space-y-2 border-t border-[var(--border-subtle)] p-3">
+              <div className="flex items-center justify-between rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-2.5 py-2 text-[11px]">
+                <span className="text-[var(--text-muted)]">Preset</span>
+                <span className="truncate max-w-[130px] font-semibold text-[var(--text-primary)]">
+                  {PRESET_DEFINITIONS[activePreset].label}
+                </span>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => handleOpenSettings()}
+                className="flex w-full items-center justify-between rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3 py-2.5 text-xs font-semibold text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-hover)]"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <SlidersHorizontal className="h-4 w-4" />
+                  <span>Settings Studio</span>
+                </span>
+                <span className="font-mono text-[10px] text-[var(--text-muted)]">
+                  5 Tab
+                </span>
+              </button>
+            </div>
+          </aside>
+        )}
+
+        {/* Main Column */}
+        <div className="flex min-w-0 flex-1 flex-col">
+          {/* Top Bar */}
+          <header className="sticky top-0 z-30 flex items-center justify-between gap-3 border-b border-[var(--border-subtle)] bg-[var(--surface-bg)]/90 px-4 py-3 backdrop-blur-md sm:px-6">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div
+                className={`flex items-center gap-2 ${
+                  appearance.zenMode ? "flex" : "flex md:hidden"
+                }`}
+              >
+                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--border-strong)] bg-[var(--accent-bg)] text-[var(--accent-fg)]">
+                  <BrainCircuit className="h-4 w-4" />
+                </div>
+                <span className="truncate text-sm font-bold tracking-tight text-[var(--text-primary)]">
+                  AlbetLearn.ai
+                </span>
+              </div>
+
+              {!appearance.zenMode && (
+                <div className="hidden md:flex items-center gap-2 text-xs text-[var(--text-secondary)] min-w-0">
+                  <span className="font-mono text-[10px] uppercase tracking-widest text-[var(--text-muted)]">
+                    Modul
+                  </span>
+                  <span className="truncate max-w-[240px] rounded-md border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2 py-0.5 font-semibold text-[var(--text-primary)]">
+                    {activeModule ? activeModule.title : "Belum dipilih"}
+                  </span>
+                </div>
+              )}
+
+              {appearance.zenMode && (
+                <div className="hidden sm:flex items-center gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-1">
+                  <button
+                    type="button"
+                    onClick={() => setActiveView("upload")}
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors ${
+                      activeView === "upload"
+                        ? "bg-[var(--accent-bg)] text-[var(--accent-fg)]"
+                        : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    }`}
+                  >
+                    <FileUp className="h-3.5 w-3.5" />
+                    <span>Upload</span>
+                  </button>
+                  {enabledModes.map((mode) => {
+                    const isActive =
+                      activeView === "mode" && activeMode === mode.id;
+                    return (
+                      <button
+                        key={mode.id}
+                        type="button"
+                        onClick={() => handleSelectMode(mode.id)}
+                        title={mode.label}
+                        className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors ${
+                          isActive
+                            ? "bg-[var(--accent-bg)] text-[var(--accent-fg)]"
+                            : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                        }`}
+                      >
+                        <ModeIcon mode={mode.id} className="h-3.5 w-3.5" />
+                        <span>{mode.shortLabel}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Right Controls */}
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setActiveView("upload")}
+                aria-label="Buka Upload Hub"
+                className={`inline-flex md:hidden items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                  activeView === "upload"
+                    ? "border-[var(--accent-bg)] bg-[var(--accent-bg)] text-[var(--accent-fg)]"
+                    : "border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--text-primary)]"
+                }`}
+              >
+                <FileUp className="h-3.5 w-3.5" />
+                <span>Upload</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => updateAppearance({ zenMode: !appearance.zenMode })}
+                title={appearance.zenMode ? "Keluar Mode Zen" : "Aktifkan Mode Zen"}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                  appearance.zenMode
+                    ? "border-[var(--accent-bg)] bg-[var(--accent-bg)] text-[var(--accent-fg)]"
+                    : "border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                {appearance.zenMode ? (
+                  <Minimize2 className="h-3.5 w-3.5" />
+                ) : (
+                  <Maximize2 className="h-3.5 w-3.5" />
+                )}
+                <span className="hidden sm:inline">
+                  {appearance.zenMode ? "Zen Aktif" : "Mode Zen"}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleOpenSettings()}
+                aria-label="Buka Settings Studio"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-panel)] px-3 py-1.5 text-xs font-semibold text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-hover)]"
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Settings</span>
+              </button>
+            </div>
+          </header>
+
+          {/* Main Workspace */}
+          <main
+            className={`flex flex-1 flex-col ${
+              !appearance.zenMode && enabledModes.length > 0
+                ? "pb-24 md:pb-0"
+                : ""
+            }`}
+          >
+            {activeView === "upload" ? (
+              <UploadHub
+                modules={modules}
+                activeModuleId={activeModuleId}
+                onSelectModule={handleSelectModule}
+                onModulesChanged={refreshDatabase}
+                onOpenSettings={handleOpenSettings}
+              />
+            ) : (
+              <ModeWorkspace
+                activeMode={activeMode}
+                activeModule={activeModule}
+                focusNodeId={focusNodeId}
+                dbSnapshot={dbSnapshot}
+                onClearFocusNode={() => setFocusNodeId(null)}
+                onPracticeNode={handlePracticeNode}
+                onSwitchMode={handleSelectMode}
+                onDataUpdated={() => refreshDatabase()}
+                onOpenSettings={handleOpenSettings}
+                onOpenUploadHub={() => setActiveView("upload")}
+              />
+            )}
+          </main>
+        </div>
+
+        {/* Mobile Bottom Navigation Bar (only renders enabled modes, hidden in Mode Zen) */}
+        {!appearance.zenMode && enabledModes.length > 0 && (
+          <nav
+            aria-label="Navigasi Mode Mobile"
+            className="fixed inset-x-0 bottom-0 z-30 flex items-center justify-around gap-1 border-t border-[var(--border-subtle)] bg-[var(--surface-panel)]/95 px-2 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] backdrop-blur-md md:hidden"
+          >
+            {enabledModes.map((mode) => {
+              const isActive = activeView === "mode" && activeMode === mode.id;
+              return (
+                <button
+                  key={mode.id}
+                  type="button"
+                  onClick={() => handleSelectMode(mode.id)}
+                  className={`flex min-h-[46px] min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-xl px-1 py-1.5 transition-colors ${
+                    isActive
+                      ? "bg-[var(--accent-bg)] text-[var(--accent-fg)]"
+                      : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  <ModeIcon
+                    mode={mode.id}
+                    className="h-4 w-4 shrink-0"
+                    strokeWidth={isActive ? 2.25 : 1.9}
+                  />
+                  <span className="truncate max-w-full text-[10px] font-semibold leading-none">
+                    {mode.shortLabel}
+                  </span>
+                </button>
+              );
+            })}
+          </nav>
+        )}
+
+        {/* Settings Studio Slide-Over */}
+        <SettingsStudio
+          open={settingsOpen}
+          activeTab={settingsTab}
+          onTabChange={setSettingsTab}
+          onDataChanged={() => refreshDatabase()}
+          onClose={() => setSettingsOpen(false)}
+        />
+      </div>
+    </MotionConfig>
+  );
+}
