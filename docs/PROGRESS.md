@@ -85,3 +85,21 @@ Pelacakan progres pengembangan aplikasi web belajar adaptif offline-first **Albe
 - [x] Bangun Panel Pengaturan Kuis Cepat di `InterleavedQuiz.tsx` (tombol cepat `5/10/15/20` + slider/input `3–30`, pill kesulitan, fokus topik, tombol "Mulai Kuis" dengan auto top-up, tombol "Generate Soal Baru (AI)", dan badge kesulitan di setiap soal)
 - [x] Hardening koneksi AI otomatis di `provider.ts` (multi-key `GOOGLE_GENERATIVE_AI_API_KEYS`, `GEMINI_API_KEY`, server-side `console.warn` aman tanpa ekspos key) & indikator status ringkas `/api/ai/status` di Header, Upload Hub, dan Kuis
 - [x] Perbarui `.env.example`, tambahkan tes Playwright Milestone 9, dan verifikasi lulus 100% (`npm run lint`, `npx tsc --noEmit`, `npm run build`, `npx playwright test`)
+
+---
+
+## Milestone 10 (Daily Usability Upgrade): UX Polish, CRUD Editor + Catatan, Tanya AI Kontekstual & Keyboard Shortcuts
+- [x] Satukan sumber kebenaran jumlah soal (`quizQuestionCount` di `useSettingsStore.ts` & `SettingsStudio.tsx` dengan migrasi mundur), ubah modul header `AppShell.tsx` menjadi dropdown switcher cepat, tambahkan bahasa awam di tab Kognitif, dan bangun `QuickOnboardingModal.tsx` (skippable, flag `localStorage`)
+- [x] Tambahkan field `personalNotes?: string` pada `ConceptNode` (Dexie v3 aman, `backup.ts`, `cloudSync.ts`) beserta CRUD Editor & Catatan Pribadi auto-save di `KnowledgeGraph.tsx`, Edit/Hapus/Tambah Flashcard Manual (dukung Cloze) di `ActiveRecall.tsx`, serta Edit/Hapus Soal di review `InterleavedQuiz.tsx`
+- [x] Bangun API Route `/api/ai/explain` (`maxDuration = 60`, `provider.ts` + `supabaseGuard.ts` + `offlineFallback.ts`) dan komponen `ContextualExplain.tsx` ("Bingung? Jelaskan Lebih Sederhana") di Knowledge Graph, Active Recall, dan pembahasan salah Interleaved Quiz
+- [x] Implementasikan Keyboard Shortcuts dengan hint desktop halus di `ActiveRecall.tsx` (`Space`, `1/2/3`, `←`/`→`) dan `InterleavedQuiz.tsx` (`A–D`/`1–4`, `Enter`), nonaktif otomatis saat mengetik di input/textarea
+- [x] Tambahkan tes E2E Milestone 10 di `tests/e2e/albetlearn.spec.ts` dan verifikasi 100% lulus (`npm run lint`, `npx tsc --noEmit`, `npm run build`, `npx playwright test`)
+
+---
+
+## Milestone 11 (Deep Navy Brand Identity & Landing Showcase `#fitur` via `craft-anything`)
+- [x] Audit clean-room referensi `https://pelajarin.ai/#fitur` (desktop & mobile) via Playwright dan dokumentasikan pola UX/UI ke `docs/UX_BLUEPRINT.md`
+- [x] Terapkan sistem desain **Biru Tua (Deep Navy)** di seluruh aplikasi (`globals.css`, `layout.tsx`, `manifest.json`, `SettingsStudio.tsx`: `#060D1F`, `#0C1730`, `#132347`, `#1E3460`, `#2563EB`, `#38BDF8`, serta opsi AMOLED & Light Navy `#F4F8FF` / `#0F2A6B`)
+- [x] Bangun `LandingShowcase.tsx` dengan section `#fitur` interaktif (5 tab/kartu fitur + live interactive preview), strip format input, 3 langkah kerja, FAQ, serta jalur masuk 1-klik "Mulai Belajar Gratis" tanpa memutus Google Login maupun Mode Tamu
+- [x] Tambahkan bar **Ringkasan Instan & Daftar Konsep** di `ModeWorkspace.tsx` untuk melengkapi rangkaian fitur harian (AI Explain `/api/ai/explain`, CRUD + Catatan Pribadi, Module Switcher, & Keyboard Shortcuts)
+- [x] Verifikasi final penuh (`npm run lint`, `npx tsc --noEmit`, `npm run build`, dan `npx playwright test` 5/5 lulus tanpa console error)

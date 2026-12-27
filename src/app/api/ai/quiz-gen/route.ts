@@ -288,6 +288,7 @@ export async function POST(req: Request) {
 
           const { object } = await generateObject({
             model: candidate.model,
+            maxRetries: 0,
             schema: QuizBatchOutputSchema,
             schemaName: "AlbetLearnQuizBatch",
             schemaDescription: `Tepat ${batchCount} soal diagnosis baru dengan field difficulty ('easy' | 'medium' | 'hard').`,

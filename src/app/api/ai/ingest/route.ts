@@ -69,7 +69,7 @@ function buildSystemPrompt(
   const targetCards =
     learningModes.recall || learningModes.cram ? extraction.targetCardCount : 0;
   const targetQuizzes = learningModes.quiz
-    ? settings.session?.quizQuestionCount ?? extraction.targetQuizCount
+    ? settings.session?.quizQuestionCount ?? extraction.targetQuizCount ?? 10
     : 0;
   const quizDifficulty = settings.session?.quizDifficulty ?? "medium";
   const quizDifficultyNote =
@@ -245,6 +245,7 @@ export async function POST(req: Request) {
       task: async (candidate) => {
         const { object } = await generateObject({
           model: candidate.model,
+          maxRetries: 0,
           schema: ModuleOutputSchema,
           schemaName: "AlbetLearnModuleOutput",
           schemaDescription:

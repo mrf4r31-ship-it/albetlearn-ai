@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
+import { createEmptyCard } from "ts-fsrs";
 import {
   AlertCircle,
   AlertTriangle,
@@ -13,8 +14,12 @@ import {
   Layers,
   Lightbulb,
   Network,
+  Pencil,
+  Plus,
   RotateCcw,
+  Save,
   ShieldCheck,
+  Trash2,
   X,
 } from "lucide-react";
 import {
@@ -45,6 +50,7 @@ import {
   hasClozeSyntax,
 } from "@/components/common/RichContent";
 import { SpeakButton } from "@/components/common/SpeakButton";
+import { ContextualExplain } from "@/components/common/ContextualExplain";
 import { useSettingsStore } from "@/store/useSettingsStore";
 
 interface QueueItem {
@@ -67,11 +73,30 @@ const CONFIDENCE_OPTIONS: {
   id: ConfidenceLevel;
   label: string;
   hint: string;
+  shortcut: string;
   icon: typeof HelpCircle;
 }[] = [
-  { id: "tebak", label: "Tebak", hint: "Ragu berat / menebak", icon: HelpCircle },
-  { id: "ragu", label: "Ragu", hint: "Ingat sebagian", icon: AlertCircle },
-  { id: "yakin", label: "Yakin", hint: "Mantap & pasti", icon: ShieldCheck },
+  {
+    id: "tebak",
+    label: "Tebak",
+    hint: "Ragu berat / menebak",
+    shortcut: "1",
+    icon: HelpCircle,
+  },
+  {
+    id: "ragu",
+    label: "Ragu",
+    hint: "Ingat sebagian",
+    shortcut: "2",
+    icon: AlertCircle,
+  },
+  {
+    id: "yakin",
+    label: "Yakin",
+    hint: "Mantap & pasti",
+    shortcut: "3",
+    icon: ShieldCheck,
+  },
 ];
 
 function stateLabel(state: State): string {
@@ -87,6 +112,17 @@ function stateLabel(state: State): string {
     default:
       return "Kartu";
   }
+}
+
+function isEditableElement(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  return (
+    tag === "INPUT" ||
+    tag === "TEXTAREA" ||
+    tag === "SELECT" ||
+    target.isContentEditable
+  );
 }
 
 export function ActiveRecall({
@@ -123,6 +159,23 @@ export function ActiveRecall({
   const [correctCount, setCorrectCount] = useState(0);
   const [misconceptionsCaught, setMisconceptionsCaught] = useState(0);
   const [sessionId, setSessionId] = useState(0);
+
+  // CRUD Modal & Inline Edit state
+  const [addModalOpen, setAddModalOpen] = useState(false);
+  const [newNodeId, setNewNodeId] = useState("");
+  const [newFront, setNewFront] = useState("");
+  const [newBack, setNewBack] = useState("");
+  const [newHint, setNewHint] = useState("");
+  const [creatingCard, setCreatingCard] = useState(false);
+
+  const [editModalOpen, setEditModalOpen] = useState(false);
+  const [editFront, setEditFront] = useState("");
+  const [editBack, setEditBack] = useState("");
+  const [editHint, setEditHint] = useState("");
+  const [savingCardEdit, setSavingCardEdit] = useState(false);
+  const [confirmDeleteCardId, setConfirmDeleteCardId] = useState<string | null>(
+    null
+  );
 
   const cardShownAtRef = useRef<number>(0);
 
@@ -169,7 +222,7 @@ export function ActiveRecall({
     });
 
     // Prioritize misconception nodes & overdue/due cards first
-    const nowMs = Date.now();
+    const nowMs = new Date().getTime();
     eligible.sort((a, b) => {
       const aMisc = nodeLookup.get(a.nodeId)?.hasMisconception ? 0 : 1;
       const bMisc = nodeLookup.get(b.nodeId)?.hasMisconception ? 0 : 1;
@@ -217,8 +270,9 @@ export function ActiveRecall({
         setReviewedCount(0);
         setCorrectCount(0);
         setMisconceptionsCaught(0);
+        setConfirmDeleteCardId(null);
         setLoading(false);
-        cardShownAtRef.current = Date.now();
+        cardShownAtRef.current = new Date().getTime();
       })
       .catch(() => {
         if (active) setLoading(false);
@@ -241,7 +295,6 @@ export function ActiveRecall({
 
   const focusedNode = focusNodeId ? nodeMap.get(focusNodeId) ?? null : null;
 
-  // Live interval preview for the active card based on Settings targetRetention
   const intervalPreview = useMemo(() => {
     if (!currentItem) return null;
     return previewFlashcardIntervals(
@@ -253,83 +306,88 @@ export function ActiveRecall({
   const calibrationRequired = cognitive.confidenceCalibration;
   const canReveal = !calibrationRequired || selectedConfidence !== null;
 
-  const handleReveal = () => {
+  const handleReveal = useCallback(() => {
     if (!canReveal) return;
     setIsFlipped(true);
-  };
+  }, [canReveal]);
 
-  const commitReview = async (
-    isCorrect: boolean,
-    explicitGrade?: Grade
-  ) => {
-    if (!currentItem || submitting) return;
-    setSubmitting(true);
+  const commitReview = useCallback(
+    async (isCorrect: boolean, explicitGrade?: Grade) => {
+      if (!currentItem || submitting) return;
+      setSubmitting(true);
 
-    try {
-      const now = new Date();
-      const nowMs = now.getTime();
-      const durationMs = Math.max(0, nowMs - (cardShownAtRef.current || nowMs));
-      const confidence = calibrationRequired ? selectedConfidence : null;
+      try {
+        const now = new Date();
+        const nowMs = now.getTime();
+        const durationMs = Math.max(0, nowMs - (cardShownAtRef.current || nowMs));
+        const confidence = calibrationRequired ? selectedConfidence : null;
 
-      const mapping = mapOutcomeToFsrsGrade(isCorrect, confidence);
-      const grade: Grade = explicitGrade ?? mapping.grade;
-      const isActiveMisconception =
-        !isCorrect && confidence === "yakin";
+        const mapping = mapOutcomeToFsrsGrade(isCorrect, confidence);
+        const grade: Grade = explicitGrade ?? mapping.grade;
+        const isActiveMisconception = !isCorrect && confidence === "yakin";
 
-      // 1. Update FSRS card schedule in AlbetLearnDB
-      const scheduled = scheduleFlashcardReview(
-        currentItem.card,
-        grade,
-        cognitive.fsrsTargetRetention,
-        now
-      );
+        // 1. Update FSRS card schedule in AlbetLearnDB
+        const scheduled = scheduleFlashcardReview(
+          currentItem.card,
+          grade,
+          cognitive.fsrsTargetRetention,
+          now
+        );
 
-      await db.flashcards.update(currentItem.card.id, scheduled.updatedFields);
+        await db.flashcards.update(currentItem.card.id, scheduled.updatedFields);
 
-      // 2. Update BKT Mastery & Misconception flag on ConceptNode
-      const latestNode = await db.nodes.get(currentItem.card.nodeId);
-      let bktBefore = latestNode?.masteryScore ?? 0;
-      let bktAfter = bktBefore;
-      let fireCreditApplied = 0;
+        // 2. Update BKT Mastery & Misconception flag on ConceptNode
+        const latestNode = await db.nodes.get(currentItem.card.nodeId);
+        let bktBefore = latestNode?.masteryScore ?? 0;
+        let bktAfter = bktBefore;
+        let fireCreditApplied = 0;
 
-      const cardModuleId = currentItem.card.moduleId;
+        const cardModuleId = currentItem.card.moduleId;
 
-      if (latestNode) {
-        bktBefore = latestNode.masteryScore;
-        bktAfter = updateBktMastery(bktBefore, isCorrect, { confidence });
+        if (latestNode) {
+          bktBefore = latestNode.masteryScore;
+          bktAfter = updateBktMastery(bktBefore, isCorrect, { confidence });
 
-        const nextHasMisconception = isActiveMisconception
-          ? true
-          : isCorrect && (confidence !== "tebak" || bktAfter >= cognitive.bktThreshold)
-            ? false
-            : latestNode.hasMisconception;
+          const nextHasMisconception = isActiveMisconception
+            ? true
+            : isCorrect &&
+                (confidence !== "tebak" || bktAfter >= cognitive.bktThreshold)
+              ? false
+              : latestNode.hasMisconception;
 
-        await db.nodes.update(latestNode.id, {
-          masteryScore: bktAfter,
-          hasMisconception: nextHasMisconception,
-          misconceptionCount: isActiveMisconception
-            ? (latestNode.misconceptionCount ?? 0) + 1
-            : latestNode.misconceptionCount ?? 0,
-          lastReviewedAt: nowMs,
-          updatedAt: nowMs,
-        });
-
-        // 3. Propagate FIRe credit upstream on mastery gain
-        if (isCorrect && bktAfter > bktBefore) {
-          const fireRes = await propagateFireCredit({
-            moduleId: cardModuleId,
-            completedNodeId: latestNode.id,
-            baseDelta: bktAfter - bktBefore,
-            fireEnabled: cognitive.fireEnabled,
-            fireCreditWeightPercent: cognitive.fireCreditWeight,
-            bktThreshold: cognitive.bktThreshold,
-            masteryGating: cognitive.masteryGating,
+          await db.nodes.update(latestNode.id, {
+            masteryScore: bktAfter,
+            hasMisconception: nextHasMisconception,
+            misconceptionCount: isActiveMisconception
+              ? (latestNode.misconceptionCount ?? 0) + 1
+              : latestNode.misconceptionCount ?? 0,
+            lastReviewedAt: nowMs,
+            updatedAt: nowMs,
           });
-          fireCreditApplied = fireRes.totalCredit;
-          if (fireRes.applied) {
-            setFireNotice(
-              `FIRe +${Math.round(fireRes.totalCredit * 100)}% mengalir ke ${fireRes.affectedNodes.length} prasyarat`
-            );
+
+          // 3. Propagate FIRe credit upstream on mastery gain
+          if (isCorrect && bktAfter > bktBefore) {
+            const fireRes = await propagateFireCredit({
+              moduleId: cardModuleId,
+              completedNodeId: latestNode.id,
+              baseDelta: bktAfter - bktBefore,
+              fireEnabled: cognitive.fireEnabled,
+              fireCreditWeightPercent: cognitive.fireCreditWeight,
+              bktThreshold: cognitive.bktThreshold,
+              masteryGating: cognitive.masteryGating,
+            });
+            fireCreditApplied = fireRes.totalCredit;
+            if (fireRes.applied) {
+              setFireNotice(
+                `FIRe +${Math.round(fireRes.totalCredit * 100)}% mengalir ke ${fireRes.affectedNodes.length} prasyarat`
+              );
+            } else {
+              setFireNotice(null);
+              await syncModuleMasteryGating(cardModuleId, {
+                masteryGating: cognitive.masteryGating,
+                bktThreshold: cognitive.bktThreshold,
+              });
+            }
           } else {
             setFireNotice(null);
             await syncModuleMasteryGating(cardModuleId, {
@@ -337,89 +395,279 @@ export function ActiveRecall({
               bktThreshold: cognitive.bktThreshold,
             });
           }
+        }
+
+        // 4. Write StudyLog to AlbetLearnDB
+        await db.studyLogs.put({
+          id: `log_${nowMs}_${Math.random().toString(36).slice(2, 7)}`,
+          moduleId: cardModuleId,
+          nodeId: currentItem.card.nodeId,
+          itemId: currentItem.card.id,
+          mode: "recall",
+          isCorrect,
+          rating: grade,
+          confidence: confidenceToNumeric(confidence),
+          bktBefore,
+          bktAfter,
+          fireCreditApplied,
+          durationMs,
+          notes: mapping.diagnosisLabel,
+          createdAt: nowMs,
+        });
+
+        // 5. Update session queue — Misconception Loop re-inserts 2 steps ahead
+        const updatedCard: Flashcard = {
+          ...currentItem.card,
+          ...scheduled.updatedFields,
+        };
+
+        setQueue((prev) => {
+          const remaining = prev.slice(1);
+          if (isActiveMisconception && cognitive.misconceptionLoop) {
+            const insertIndex = Math.min(remaining.length, 2);
+            const reinserted: QueueItem = {
+              queueKey: `${updatedCard.id}__misc_${nowMs}`,
+              card: updatedCard,
+              isMisconceptionRetry: true,
+            };
+            const nextQueue = [...remaining];
+            nextQueue.splice(insertIndex, 0, reinserted);
+            return nextQueue;
+          }
+          return remaining;
+        });
+
+        if (isActiveMisconception) {
+          setMisconceptionsCaught((c) => c + 1);
+          setMisconceptionAlert(
+            cognitive.misconceptionLoop
+              ? "Miskonsepsi Aktif (Salah + Yakin)! Node ditandai merah dan kartu disisipkan ulang 2 langkah lagi."
+              : "Miskonsepsi Aktif (Salah + Yakin)! Node ditandai merah di Knowledge Graph."
+          );
         } else {
-          setFireNotice(null);
-          await syncModuleMasteryGating(cardModuleId, {
-            masteryGating: cognitive.masteryGating,
-            bktThreshold: cognitive.bktThreshold,
-          });
+          setMisconceptionAlert(null);
+        }
+
+        setLastOutcomeBadge(
+          `${mapping.diagnosisLabel} → ${mapping.ratingLabel} (${scheduled.intervalLabel})`
+        );
+        setReviewedCount((c) => c + 1);
+        if (isCorrect) setCorrectCount((c) => c + 1);
+
+        const refreshedNodes = allModulesMode
+          ? await db.nodes.toArray()
+          : activeModuleId
+            ? await db.nodes.where("moduleId").equals(activeModuleId).toArray()
+            : [];
+        setNodes(refreshedNodes);
+        await onDataUpdated();
+
+        setIsFlipped(false);
+        setShowHint(false);
+        setSelectedConfidence(null);
+        setConfirmDeleteCardId(null);
+        cardShownAtRef.current = new Date().getTime();
+      } finally {
+        setSubmitting(false);
+      }
+    },
+    [
+      activeModuleId,
+      allModulesMode,
+      calibrationRequired,
+      cognitive.bktThreshold,
+      cognitive.fireCreditWeight,
+      cognitive.fireEnabled,
+      cognitive.fsrsTargetRetention,
+      cognitive.masteryGating,
+      cognitive.misconceptionLoop,
+      currentItem,
+      onDataUpdated,
+      selectedConfidence,
+      submitting,
+    ]
+  );
+
+  // Keyboard shortcuts: Space (flip), 1/2/3 (confidence), ArrowLeft/ArrowRight (Salah/Benar)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (addModalOpen || editModalOpen || !currentItem) return;
+      if (isEditableElement(e.target)) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+      if (!isFlipped) {
+        if (calibrationRequired) {
+          if (e.key === "1") {
+            e.preventDefault();
+            setSelectedConfidence("tebak");
+            return;
+          }
+          if (e.key === "2") {
+            e.preventDefault();
+            setSelectedConfidence("ragu");
+            return;
+          }
+          if (e.key === "3") {
+            e.preventDefault();
+            setSelectedConfidence("yakin");
+            return;
+          }
+        }
+        if (e.code === "Space" && canReveal) {
+          e.preventDefault();
+          handleReveal();
+        }
+      } else if (!submitting) {
+        if (e.key === "ArrowLeft") {
+          e.preventDefault();
+          void commitReview(false, calibrationRequired ? undefined : Rating.Again);
+        } else if (e.key === "ArrowRight") {
+          e.preventDefault();
+          void commitReview(true, calibrationRequired ? undefined : Rating.Good);
         }
       }
+    };
 
-      // 4. Write StudyLog to AlbetLearnDB
-      await db.studyLogs.put({
-        id: `log_${nowMs}_${Math.random().toString(36).slice(2, 7)}`,
-        moduleId: cardModuleId,
-        nodeId: currentItem.card.nodeId,
-        itemId: currentItem.card.id,
-        mode: "recall",
-        isCorrect,
-        rating: grade,
-        confidence: confidenceToNumeric(confidence),
-        bktBefore,
-        bktAfter,
-        fireCreditApplied,
-        durationMs,
-        notes: mapping.diagnosisLabel,
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [
+    addModalOpen,
+    editModalOpen,
+    currentItem,
+    isFlipped,
+    calibrationRequired,
+    canReveal,
+    handleReveal,
+    submitting,
+    commitReview,
+  ]);
+
+  const openAddCardModal = () => {
+    setNewNodeId(focusNodeId || currentNode?.id || nodes[0]?.id || "");
+    setNewFront("");
+    setNewBack("");
+    setNewHint("");
+    setAddModalOpen(true);
+  };
+
+  const handleCreateManualCard = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newFront.trim() || !newBack.trim() || creatingCard) return;
+    const chosenNode = nodeMap.get(newNodeId) ?? nodes[0];
+    if (!chosenNode) return;
+
+    setCreatingCard(true);
+    try {
+      const now = new Date();
+      const nowMs = now.getTime();
+      const empty = createEmptyCard(now);
+      const created: Flashcard = {
+        id: `${chosenNode.moduleId}__card_manual_${nowMs}`,
+        moduleId: chosenNode.moduleId,
+        nodeId: chosenNode.id,
+        front: newFront.trim(),
+        back: newBack.trim(),
+        hint: newHint.trim() || undefined,
+        tags: hasClozeSyntax(newFront) ? ["manual", "cloze"] : ["manual"],
+        due: empty.due,
+        stability: empty.stability,
+        difficulty: empty.difficulty,
+        scheduled_days: empty.scheduled_days,
+        learning_steps: empty.learning_steps,
+        reps: empty.reps,
+        lapses: empty.lapses,
+        state: empty.state,
         createdAt: nowMs,
-      });
-
-      // 5. Update session queue — Misconception Loop re-inserts 2 steps ahead
-      const updatedCard: Flashcard = {
-        ...currentItem.card,
-        ...scheduled.updatedFields,
+        updatedAt: nowMs,
       };
 
-      setQueue((prev) => {
-        const remaining = prev.slice(1);
-        if (isActiveMisconception && cognitive.misconceptionLoop) {
-          const insertIndex = Math.min(remaining.length, 2);
-          const reinserted: QueueItem = {
-            queueKey: `${updatedCard.id}__misc_${nowMs}`,
-            card: updatedCard,
-            isMisconceptionRetry: true,
-          };
-          const nextQueue = [...remaining];
-          nextQueue.splice(insertIndex, 0, reinserted);
-          return nextQueue;
-        }
-        return remaining;
+      await db.transaction("rw", [db.flashcards, db.modules], async () => {
+        await db.flashcards.put(created);
+        const total = await db.flashcards
+          .where("moduleId")
+          .equals(chosenNode.moduleId)
+          .count();
+        await db.modules.update(chosenNode.moduleId, {
+          flashcardCount: total,
+          updatedAt: nowMs,
+        });
       });
 
-      if (isActiveMisconception) {
-        setMisconceptionsCaught((c) => c + 1);
-        setMisconceptionAlert(
-          cognitive.misconceptionLoop
-            ? "Miskonsepsi Aktif (Salah + Yakin)! Node ditandai merah dan kartu disisipkan ulang 2 langkah lagi."
-            : "Miskonsepsi Aktif (Salah + Yakin)! Node ditandai merah di Knowledge Graph."
-        );
-      } else {
-        setMisconceptionAlert(null);
-      }
-
-      setLastOutcomeBadge(
-        `${mapping.diagnosisLabel} → ${mapping.ratingLabel} (${scheduled.intervalLabel})`
-      );
-      setReviewedCount((c) => c + 1);
-      if (isCorrect) setCorrectCount((c) => c + 1);
-
-      // Refresh local nodes & global DB counters
-      const refreshedNodes = allModulesMode
-        ? await db.nodes.toArray()
-        : activeModule
-          ? await db.nodes.where("moduleId").equals(activeModule.id).toArray()
-          : [];
-      setNodes(refreshedNodes);
-      await onDataUpdated();
-
-      // Reset card UI state for next item
+      setQueue((prev) => [
+        {
+          queueKey: `${created.id}__manual_${nowMs}`,
+          card: created,
+          isMisconceptionRetry: false,
+        },
+        ...prev,
+      ]);
       setIsFlipped(false);
       setShowHint(false);
       setSelectedConfidence(null);
-      cardShownAtRef.current = Date.now();
+      setAddModalOpen(false);
+      await onDataUpdated();
     } finally {
-      setSubmitting(false);
+      setCreatingCard(false);
     }
+  };
+
+  const openEditCurrentCard = () => {
+    if (!currentItem) return;
+    setEditFront(currentItem.card.front);
+    setEditBack(currentItem.card.back);
+    setEditHint(currentItem.card.hint ?? "");
+    setEditModalOpen(true);
+  };
+
+  const handleSaveCardEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentItem || !editFront.trim() || !editBack.trim() || savingCardEdit) {
+      return;
+    }
+    setSavingCardEdit(true);
+    try {
+      const nowMs = new Date().getTime();
+      const patch = {
+        front: editFront.trim(),
+        back: editBack.trim(),
+        hint: editHint.trim() || undefined,
+        updatedAt: nowMs,
+      };
+      await db.flashcards.update(currentItem.card.id, patch);
+      setQueue((prev) =>
+        prev.map((item) =>
+          item.card.id === currentItem.card.id
+            ? { ...item, card: { ...item.card, ...patch } }
+            : item
+        )
+      );
+      setEditModalOpen(false);
+      await onDataUpdated();
+    } finally {
+      setSavingCardEdit(false);
+    }
+  };
+
+  const handleDeleteCurrentCard = async (card: Flashcard) => {
+    const nowMs = new Date().getTime();
+    await db.transaction("rw", [db.flashcards, db.modules], async () => {
+      await db.flashcards.delete(card.id);
+      const total = await db.flashcards
+        .where("moduleId")
+        .equals(card.moduleId)
+        .count();
+      await db.modules.update(card.moduleId, {
+        flashcardCount: total,
+        updatedAt: nowMs,
+      });
+    });
+
+    setQueue((prev) => prev.filter((item) => item.card.id !== card.id));
+    setIsFlipped(false);
+    setShowHint(false);
+    setSelectedConfidence(null);
+    setConfirmDeleteCardId(null);
+    await onDataUpdated();
   };
 
   if (loading) {
@@ -457,7 +705,7 @@ export function ActiveRecall({
           )}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {allModulesMode && (
             <span className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--accent-bg)] bg-[var(--surface-bg)] px-2.5 py-1 text-[11px] font-bold text-[var(--text-primary)]">
               <span>Sesi Hari Ini (Semua Modul)</span>
@@ -491,6 +739,16 @@ export function ActiveRecall({
           <span className="font-mono text-[11px] text-[var(--text-muted)]">
             Retensi {Math.round(cognitive.fsrsTargetRetention * 100)}%
           </span>
+          {nodes.length > 0 && (
+            <button
+              type="button"
+              onClick={openAddCardModal}
+              className="inline-flex items-center gap-1 rounded-lg border border-[var(--accent-bg)] bg-[var(--accent-bg)] px-2.5 py-1 text-[11px] font-bold text-[var(--accent-fg)] transition-opacity hover:opacity-90"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>Tambah Flashcard Manual</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -612,7 +870,7 @@ export function ActiveRecall({
                   : "border-[var(--border-strong)]"
               }`}
             >
-              {/* Card Header Meta */}
+              {/* Card Header Meta + Edit/Delete Actions */}
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
                   {currentNode && (
@@ -631,7 +889,7 @@ export function ActiveRecall({
                   )}
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1.5">
                   <SpeakButton
                     text={isFlipped ? currentItem.card.back : currentItem.card.front}
                     defaultLang={
@@ -640,13 +898,54 @@ export function ActiveRecall({
                     showLangPicker={activeModule?.subjectDomain === "language"}
                     compact
                   />
-                  <span className="font-mono text-[10px] uppercase tracking-widest text-[var(--text-muted)]">
+                  <button
+                    type="button"
+                    onClick={openEditCurrentCard}
+                    aria-label="Edit Kartu"
+                    title="Edit Kartu"
+                    className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-2 py-1 text-[11px] font-semibold text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                  >
+                    <Pencil className="h-3 w-3" />
+                    <span className="hidden sm:inline">Edit Kartu</span>
+                  </button>
+
+                  {confirmDeleteCardId === currentItem.card.id ? (
+                    <span className="inline-flex items-center gap-1 rounded-lg border border-[#ef4444] bg-[rgba(239,68,68,0.12)] px-2 py-1 text-[10px] font-bold text-[#ef4444]">
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteCurrentCard(currentItem.card)}
+                        className="hover:underline"
+                      >
+                        Hapus?
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteCardId(null)}
+                        aria-label="Batal hapus kartu"
+                        className="text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteCardId(currentItem.card.id)}
+                      aria-label="Hapus Kartu"
+                      title="Hapus Kartu"
+                      className="inline-flex items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-bg)] p-1.5 text-[var(--text-muted)] hover:border-[#ef4444] hover:text-[#ef4444]"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </button>
+                  )}
+
+                  <span className="ml-1 font-mono text-[10px] uppercase tracking-widest text-[var(--text-muted)]">
                     {isFlipped ? "Jawaban" : "Pertanyaan"}
                   </span>
                 </div>
               </div>
 
-              {/* Card Body (Supports Markdown, KaTeX, Code Blocks & Cloze Deletion {{...}}) */}
+              {/* Card Body */}
               <div className="my-6">
                 {!isFlipped ? (
                   <>
@@ -712,6 +1011,16 @@ export function ActiveRecall({
                         clozeMode="reveal"
                       />
                     </div>
+
+                    {/* Contextual AI Explain directly inside Answer panel */}
+                    <ContextualExplain
+                      key={`explain_${currentItem.queueKey}`}
+                      topicTitle={currentNode?.title ?? currentItem.card.front.slice(0, 80)}
+                      content={`Pertanyaan: ${currentItem.card.front}\nJawaban: ${currentItem.card.back}`}
+                      subjectDomain={activeModule?.subjectDomain}
+                      language={activeModule?.language}
+                      compact
+                    />
                   </div>
                 )}
               </div>
@@ -743,8 +1052,8 @@ export function ActiveRecall({
                     <span className="text-xs font-bold text-[var(--text-primary)]">
                       Pilih Tingkat Keyakinan Sebelum Membuka Jawaban *
                     </span>
-                    <span className="font-mono text-[10px] uppercase text-[var(--text-muted)]">
-                      Confidence Calibration
+                    <span className="hidden sm:inline font-mono text-[10px] uppercase text-[var(--text-muted)]">
+                      Shortcut: 1 · 2 · 3
                     </span>
                   </div>
                   <div className="grid grid-cols-3 gap-2">
@@ -756,12 +1065,18 @@ export function ActiveRecall({
                           key={opt.id}
                           type="button"
                           onClick={() => setSelectedConfidence(opt.id)}
-                          className={`flex flex-col items-center justify-center gap-1 rounded-xl border px-3 py-3 text-center transition-colors ${
+                          className={`relative flex flex-col items-center justify-center gap-1 rounded-xl border px-3 py-3 text-center transition-colors ${
                             active
                               ? "border-[var(--accent-bg)] bg-[var(--accent-bg)] text-[var(--accent-fg)]"
                               : "border-[var(--border-subtle)] bg-[var(--surface-bg)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
                           }`}
                         >
+                          <kbd
+                            aria-hidden="true"
+                            className="hidden sm:inline-flex absolute right-2 top-2 rounded border border-current/25 px-1.5 py-0.5 font-mono text-[9px] font-bold opacity-70"
+                          >
+                            {opt.shortcut}
+                          </kbd>
                           <Icon className="h-4 w-4" />
                           <span className="text-xs font-bold">{opt.label}</span>
                           <span className="hidden sm:block text-[10px] opacity-80">
@@ -786,6 +1101,14 @@ export function ActiveRecall({
                     ? "Buka Jawaban"
                     : "Pilih Tebak / Ragu / Yakin untuk Membuka Jawaban"}
                 </span>
+                {canReveal && (
+                  <kbd
+                    aria-hidden="true"
+                    className="hidden sm:inline-flex rounded border border-current/30 px-1.5 py-0.5 font-mono text-[10px] opacity-80"
+                  >
+                    Space
+                  </kbd>
+                )}
               </button>
             </div>
           ) : calibrationRequired ? (
@@ -795,8 +1118,8 @@ export function ActiveRecall({
                 <span className="font-bold text-[var(--text-primary)]">
                   Apakah ingatan Anda sesuai dengan jawaban di atas?
                 </span>
-                <span className="font-mono text-[10px] text-[var(--text-muted)]">
-                  Rating FSRS otomatis
+                <span className="hidden sm:inline font-mono text-[10px] text-[var(--text-muted)]">
+                  Shortcut: ← Salah · → Benar
                 </span>
               </div>
 
@@ -821,6 +1144,12 @@ export function ActiveRecall({
                           <span className="inline-flex items-center gap-1.5 text-sm font-bold text-[var(--text-primary)]">
                             <X className="h-4 w-4 text-[#ef4444]" />
                             <span>Salah</span>
+                            <kbd
+                              aria-hidden="true"
+                              className="hidden sm:inline-flex rounded border border-[var(--border-subtle)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-muted)]"
+                            >
+                              ←
+                            </kbd>
                           </span>
                           <span className="font-mono text-[11px] font-bold text-[var(--text-secondary)]">
                             {wrongMap.ratingLabel} ·{" "}
@@ -846,6 +1175,12 @@ export function ActiveRecall({
                           <span className="inline-flex items-center gap-1.5 text-sm font-bold text-[var(--text-primary)]">
                             <Check className="h-4 w-4 text-[#22c55e]" />
                             <span>Benar</span>
+                            <kbd
+                              aria-hidden="true"
+                              className="hidden sm:inline-flex rounded border border-[#22c55e]/40 px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-muted)]"
+                            >
+                              →
+                            </kbd>
                           </span>
                           <span className="font-mono text-[11px] font-bold text-[var(--text-secondary)]">
                             {rightMap.ratingLabel} ·{" "}
@@ -864,8 +1199,13 @@ export function ActiveRecall({
           ) : (
             /* Direct 4-Grade FSRS Controls when Confidence Calibration is OFF */
             <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-4 sm:p-5">
-              <div className="mb-3 text-xs font-bold text-[var(--text-primary)]">
-                Nilai Tingkat Kesulitan Recall (FSRS)
+              <div className="mb-3 flex items-center justify-between text-xs">
+                <span className="font-bold text-[var(--text-primary)]">
+                  Nilai Tingkat Kesulitan Recall (FSRS)
+                </span>
+                <span className="hidden sm:inline font-mono text-[10px] text-[var(--text-muted)]">
+                  Shortcut: ← Again · → Good
+                </span>
               </div>
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                 {(
@@ -917,6 +1257,214 @@ export function ActiveRecall({
               </div>
             </div>
           )}
+        </div>
+      )}
+
+      {/* Add Manual Flashcard Modal */}
+      {addModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Tambah Flashcard Manual"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+        >
+          <div
+            onClick={() => setAddModalOpen(false)}
+            className="fixed inset-0 bg-black/65 backdrop-blur-[2px]"
+          />
+          <form
+            onSubmit={(e) => void handleCreateManualCard(e)}
+            className="relative z-10 w-full max-w-lg rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-panel)] p-5 shadow-2xl space-y-4"
+          >
+            <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-3">
+              <h2 className="text-sm font-bold text-[var(--text-primary)]">
+                Tambah Flashcard Manual
+              </h2>
+              <button
+                type="button"
+                onClick={() => setAddModalOpen(false)}
+                aria-label="Tutup form tambah kartu"
+                className="rounded-lg p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <div>
+                <label className="text-xs font-bold text-[var(--text-primary)]">
+                  Node Konsep Terkait
+                </label>
+                <select
+                  value={newNodeId}
+                  onChange={(e) => setNewNodeId(e.target.value)}
+                  className="mt-1 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-3 py-2 text-xs text-[var(--text-primary)]"
+                >
+                  {nodes.map((n) => (
+                    <option key={n.id} value={n.id}>
+                      {n.title}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="text-xs font-bold text-[var(--text-primary)]">
+                  Sisi Depan / Pertanyaan *
+                </label>
+                <textarea
+                  rows={3}
+                  required
+                  value={newFront}
+                  onChange={(e) => setNewFront(e.target.value)}
+                  placeholder="Gunakan {{kata kunci}} untuk membuat kartu Cloze Deletion otomatis"
+                  className="mt-1 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] p-2.5 text-xs text-[var(--text-primary)] focus:border-[var(--accent-bg)] focus:outline-none"
+                />
+                <p className="mt-1 font-mono text-[10px] text-[var(--text-muted)]">
+                  Tip Cloze: contoh &quot;Proses penguatan sinapsis disebut {"{{LTP}}"}&quot;
+                </p>
+              </div>
+
+              <div>
+                <label className="text-xs font-bold text-[var(--text-primary)]">
+                  Sisi Belakang / Jawaban *
+                </label>
+                <textarea
+                  rows={3}
+                  required
+                  value={newBack}
+                  onChange={(e) => setNewBack(e.target.value)}
+                  placeholder="Jawaban ringkas & akurat (mendukung Markdown/LaTeX)"
+                  className="mt-1 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] p-2.5 text-xs text-[var(--text-primary)] focus:border-[var(--accent-bg)] focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="text-xs font-bold text-[var(--text-primary)]">
+                  Petunjuk / Hint (Opsional)
+                </label>
+                <input
+                  type="text"
+                  value={newHint}
+                  onChange={(e) => setNewHint(e.target.value)}
+                  placeholder="Petunjuk singkat tanpa membocorkan jawaban"
+                  className="mt-1 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent-bg)] focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setAddModalOpen(false)}
+                className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-3.5 py-2 text-xs font-semibold text-[var(--text-secondary)]"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={creatingCard || !newFront.trim() || !newBack.trim()}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--accent-bg)] bg-[var(--accent-bg)] px-4 py-2 text-xs font-bold text-[var(--accent-fg)] disabled:opacity-40"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>Simpan Kartu</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Edit Current Flashcard Modal */}
+      {editModalOpen && currentItem && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Edit Kartu Flashcard"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+        >
+          <div
+            onClick={() => setEditModalOpen(false)}
+            className="fixed inset-0 bg-black/65 backdrop-blur-[2px]"
+          />
+          <form
+            onSubmit={(e) => void handleSaveCardEdit(e)}
+            className="relative z-10 w-full max-w-lg rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-panel)] p-5 shadow-2xl space-y-4"
+          >
+            <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-3">
+              <h2 className="text-sm font-bold text-[var(--text-primary)]">
+                Edit Kartu Flashcard
+              </h2>
+              <button
+                type="button"
+                onClick={() => setEditModalOpen(false)}
+                aria-label="Tutup form edit kartu"
+                className="rounded-lg p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <div>
+                <label className="text-xs font-bold text-[var(--text-primary)]">
+                  Sisi Depan / Pertanyaan *
+                </label>
+                <textarea
+                  rows={3}
+                  required
+                  aria-label="Edit Sisi Depan Kartu"
+                  value={editFront}
+                  onChange={(e) => setEditFront(e.target.value)}
+                  className="mt-1 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] p-2.5 text-xs text-[var(--text-primary)] focus:border-[var(--accent-bg)] focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="text-xs font-bold text-[var(--text-primary)]">
+                  Sisi Belakang / Jawaban *
+                </label>
+                <textarea
+                  rows={3}
+                  required
+                  aria-label="Edit Sisi Belakang Kartu"
+                  value={editBack}
+                  onChange={(e) => setEditBack(e.target.value)}
+                  className="mt-1 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] p-2.5 text-xs text-[var(--text-primary)] focus:border-[var(--accent-bg)] focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="text-xs font-bold text-[var(--text-primary)]">
+                  Petunjuk / Hint
+                </label>
+                <input
+                  type="text"
+                  aria-label="Edit Petunjuk Kartu"
+                  value={editHint}
+                  onChange={(e) => setEditHint(e.target.value)}
+                  className="mt-1 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent-bg)] focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditModalOpen(false)}
+                className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-3.5 py-2 text-xs font-semibold text-[var(--text-secondary)]"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={savingCardEdit || !editFront.trim() || !editBack.trim()}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--accent-bg)] bg-[var(--accent-bg)] px-4 py-2 text-xs font-bold text-[var(--accent-fg)] disabled:opacity-40"
+              >
+                <Save className="h-3.5 w-3.5" />
+                <span>Simpan Perubahan</span>
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

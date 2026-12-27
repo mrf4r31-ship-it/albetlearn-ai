@@ -85,7 +85,7 @@ async function buildLocalSnapshot(): Promise<{
   const hasLocalData = modules.length > 0 || studyLogs.length > 0;
 
   const payload: CloudSyncPayload = {
-    schemaVersion: 2,
+    schemaVersion: 3,
     exportedAt: new Date(latestLocalMs || Date.now()).toISOString(),
     app: "AlbetLearn.ai",
     data: {

@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Background,
   BackgroundVariant,
@@ -19,11 +19,16 @@ import {
   AlertTriangle,
   ArrowRight,
   BookOpen,
+  Check,
   CheckCircle2,
   Flame,
   Layers,
   Lock,
+  Pencil,
+  Plus,
+  Save,
   Sparkles,
+  StickyNote,
   X,
 } from "lucide-react";
 import {
@@ -44,6 +49,7 @@ import {
 } from "@/lib/cognitive/fire";
 import { RichContent } from "@/components/common/RichContent";
 import { SpeakButton } from "@/components/common/SpeakButton";
+import { ContextualExplain } from "@/components/common/ContextualExplain";
 import { useSettingsStore } from "@/store/useSettingsStore";
 
 interface GraphNodeData extends Record<string, unknown> {
@@ -171,12 +177,22 @@ const ConceptGraphNode = memo(function ConceptGraphNode({
         </span>
       </div>
 
-      {concept.fireCredit > 0 && (
-        <div className="mt-1.5 flex items-center gap-1 font-mono text-[10px] text-[var(--text-muted)]">
-          <Flame className="h-2.5 w-2.5" style={{ color: "#f59e0b" }} />
-          <span>FIRe +{Math.round(concept.fireCredit * 100)}%</span>
-        </div>
-      )}
+      <div className="mt-1.5 flex items-center justify-between gap-1 font-mono text-[10px] text-[var(--text-muted)]">
+        {concept.fireCredit > 0 ? (
+          <span className="inline-flex items-center gap-1">
+            <Flame className="h-2.5 w-2.5" style={{ color: "#f59e0b" }} />
+            <span>FIRe +{Math.round(concept.fireCredit * 100)}%</span>
+          </span>
+        ) : (
+          <span />
+        )}
+        {concept.personalNotes?.trim() && (
+          <span className="inline-flex items-center gap-1 text-[var(--text-secondary)]">
+            <StickyNote className="h-2.5 w-2.5" />
+            <span>Catatan</span>
+          </span>
+        )}
+      </div>
 
       <Handle
         type="source"
@@ -195,6 +211,93 @@ const ConceptGraphNode = memo(function ConceptGraphNode({
 const NODE_TYPES = {
   conceptNode: ConceptGraphNode,
 };
+
+function NodePersonalNotesBox({
+  node,
+  onNotesSaved,
+}: {
+  node: ConceptNode;
+  onNotesSaved: (nodeId: string, notes: string) => void;
+}) {
+  const [notes, setNotes] = useState(node.personalNotes ?? "");
+  const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved">(
+    node.personalNotes ? "saved" : "idle"
+  );
+  const timerRef = useRef<number | null>(null);
+  const lastSavedRef = useRef<string>(node.personalNotes ?? "");
+
+  const flushSave = useCallback(
+    async (value: string) => {
+      if (value === lastSavedRef.current) return;
+      setSaveStatus("saving");
+      const now = new Date().getTime();
+      await db.nodes.update(node.id, {
+        personalNotes: value,
+        updatedAt: now,
+      });
+      lastSavedRef.current = value;
+      onNotesSaved(node.id, value);
+      setSaveStatus("saved");
+    },
+    [node.id, onNotesSaved]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+      }
+    };
+  }, []);
+
+  const handleChange = (nextVal: string) => {
+    setNotes(nextVal);
+    setSaveStatus("saving");
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+    }
+    timerRef.current = window.setTimeout(() => {
+      void flushSave(nextVal);
+    }, 450);
+  };
+
+  return (
+    <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] p-4 space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <label
+          htmlFor={`personal-notes-${node.id}`}
+          className="inline-flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase tracking-widest text-[var(--text-muted)]"
+        >
+          <StickyNote className="h-3.5 w-3.5" />
+          <span>Catatan Pribadi</span>
+        </label>
+        <span className="font-mono text-[10px] text-[var(--text-muted)]">
+          {saveStatus === "saving"
+            ? "Menyimpan..."
+            : saveStatus === "saved"
+              ? "Tersimpan otomatis"
+              : "Auto-save aktif"}
+        </span>
+      </div>
+      <textarea
+        id={`personal-notes-${node.id}`}
+        aria-label="Catatan Pribadi"
+        rows={3}
+        value={notes}
+        onChange={(e) => handleChange(e.target.value)}
+        onBlur={() => {
+          if (timerRef.current !== null) {
+            window.clearTimeout(timerRef.current);
+            timerRef.current = null;
+          }
+          void flushSave(notes);
+        }}
+        placeholder="Tulis pengingat, rumus pribadi, atau contoh dosen untuk konsep ini..."
+        className="w-full resize-y rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-2.5 text-xs leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-bg)] focus:outline-none"
+      />
+    </div>
+  );
+}
 
 interface KnowledgeGraphProps {
   activeModule: StudyModule;
@@ -216,13 +319,31 @@ export function KnowledgeGraph({
   const [markingId, setMarkingId] = useState<string | null>(null);
   const [fireToast, setFireToast] = useState<FirePropagationResult | null>(null);
 
+  // Edit Node inline state
+  const [editingNodeId, setEditingNodeId] = useState<string | null>(null);
+  const [editTitle, setEditTitle] = useState("");
+  const [editMicroLesson, setEditMicroLesson] = useState("");
+  const [editWorkedExample, setEditWorkedExample] = useState("");
+  const [savingEdit, setSavingEdit] = useState(false);
+
+  // Add Manual Node modal state
+  const [addModalOpen, setAddModalOpen] = useState(false);
+  const [newTitle, setNewTitle] = useState("");
+  const [newMicroLesson, setNewMicroLesson] = useState("");
+  const [newWorkedExample, setNewWorkedExample] = useState("");
+  const [newExamWeight, setNewExamWeight] = useState(3);
+  const [newPrereqId, setNewPrereqId] = useState("");
+  const [creatingNode, setCreatingNode] = useState(false);
+
+  const moduleId = activeModule.id;
+
   const loadGraphData = useCallback(async () => {
     const [modNodes, modEdges] = await Promise.all([
-      db.nodes.where("moduleId").equals(activeModule.id).toArray(),
-      db.edges.where("moduleId").equals(activeModule.id).toArray(),
+      db.nodes.where("moduleId").equals(moduleId).toArray(),
+      db.edges.where("moduleId").equals(moduleId).toArray(),
     ]);
     return { modNodes, modEdges };
-  }, [activeModule.id]);
+  }, [moduleId]);
 
   useEffect(() => {
     let active = true;
@@ -234,6 +355,7 @@ export function KnowledgeGraph({
         setSelectedNodeId((prev) =>
           prev && modNodes.some((n) => n.id === prev) ? prev : null
         );
+        setEditingNodeId(null);
         setLoading(false);
       })
       .catch(() => {
@@ -379,11 +501,131 @@ export function KnowledgeGraph({
     ? nodeMetaMap.get(selectedNode.id) ?? null
     : null;
 
+  const beginEditNode = (node: ConceptNode) => {
+    setEditingNodeId(node.id);
+    setEditTitle(node.title);
+    setEditMicroLesson(node.microLesson || node.summary);
+    setEditWorkedExample(node.workedExample || node.keyPoints[0] || "");
+  };
+
+  const handleSaveNodeEdit = async (node: ConceptNode) => {
+    if (!editTitle.trim() || !editMicroLesson.trim() || savingEdit) return;
+    setSavingEdit(true);
+    try {
+      const now = new Date().getTime();
+      const updatedFields = {
+        title: editTitle.trim(),
+        summary: editMicroLesson.trim().slice(0, 240),
+        microLesson: editMicroLesson.trim(),
+        workedExample: editWorkedExample.trim() || undefined,
+        updatedAt: now,
+      };
+      await db.nodes.update(node.id, updatedFields);
+      setNodes((prev) =>
+        prev.map((n) => (n.id === node.id ? { ...n, ...updatedFields } : n))
+      );
+      setEditingNodeId(null);
+      await onDataUpdated();
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  const handleNotesSaved = useCallback(
+    (nodeId: string, notesValue: string) => {
+      setNodes((prev) =>
+        prev.map((n) =>
+          n.id === nodeId ? { ...n, personalNotes: notesValue } : n
+        )
+      );
+      void onDataUpdated();
+    },
+    [onDataUpdated]
+  );
+
+  const handleCreateManualNode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newTitle.trim() || !newMicroLesson.trim() || creatingNode) return;
+    setCreatingNode(true);
+
+    try {
+      const now = new Date().getTime();
+      const newId = `${moduleId}__manual_${now}`;
+      const maxY = nodes.reduce(
+        (acc, n) => Math.max(acc, n.position?.y ?? 0),
+        0
+      );
+      const colX = (nodes.length % 3) * 280;
+
+      const createdNode: ConceptNode = {
+        id: newId,
+        moduleId,
+        title: newTitle.trim(),
+        summary: newMicroLesson.trim().slice(0, 240),
+        microLesson: newMicroLesson.trim(),
+        workedExample: newWorkedExample.trim() || undefined,
+        examWeight: Math.min(5, Math.max(1, newExamWeight)),
+        keyPoints: newWorkedExample.trim() ? [newWorkedExample.trim()] : [],
+        difficulty: Math.min(5, Math.max(1, newExamWeight)) as 1 | 2 | 3 | 4 | 5,
+        masteryScore: 0,
+        unlocked: !newPrereqId || !cognitive.masteryGating,
+        fireCredit: 0,
+        hasMisconception: false,
+        misconceptionCount: 0,
+        position: { x: colX, y: maxY + 190 },
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      const createdEdge: ConceptEdge | null = newPrereqId
+        ? {
+            id: `${moduleId}__edge_${now}`,
+            moduleId,
+            sourceNodeId: newPrereqId,
+            targetNodeId: newId,
+            relation: "prerequisite",
+            weight: Number((cognitive.fireCreditWeight / 100).toFixed(2)),
+            createdAt: now,
+          }
+        : null;
+
+      await db.transaction("rw", [db.nodes, db.edges, db.modules], async () => {
+        await db.nodes.put(createdNode);
+        if (createdEdge) {
+          await db.edges.put(createdEdge);
+        }
+        const totalNodes = await db.nodes
+          .where("moduleId")
+          .equals(moduleId)
+          .count();
+        await db.modules.update(moduleId, {
+          nodeCount: totalNodes,
+          updatedAt: now,
+        });
+      });
+
+      await syncModuleMasteryGating(moduleId, gatingConfig);
+      const { modNodes, modEdges } = await loadGraphData();
+      setNodes(modNodes);
+      setEdges(modEdges);
+      setSelectedNodeId(newId);
+      setAddModalOpen(false);
+      setNewTitle("");
+      setNewMicroLesson("");
+      setNewWorkedExample("");
+      setNewExamWeight(3);
+      setNewPrereqId("");
+      await onDataUpdated();
+    } finally {
+      setCreatingNode(false);
+    }
+  };
+
   const handleMarkNodeComplete = async (node: ConceptNode) => {
     if (markingId) return;
     setMarkingId(node.id);
     try {
-      const now = Date.now();
+      const now = new Date().getTime();
       const targetMastery = Math.max(
         node.masteryScore,
         Math.min(1, Math.max(cognitive.bktThreshold + 0.05, 0.92))
@@ -398,7 +640,7 @@ export function KnowledgeGraph({
       });
 
       const fireResult = await propagateFireCredit({
-        moduleId: activeModule.id,
+        moduleId,
         completedNodeId: node.id,
         baseDelta: delta,
         fireEnabled: cognitive.fireEnabled,
@@ -408,12 +650,12 @@ export function KnowledgeGraph({
       });
 
       if (!fireResult.applied) {
-        await syncModuleMasteryGating(activeModule.id, gatingConfig);
+        await syncModuleMasteryGating(moduleId, gatingConfig);
       }
 
       await db.studyLogs.put({
         id: `log_${now}_${Math.random().toString(36).slice(2, 7)}`,
-        moduleId: activeModule.id,
+        moduleId,
         nodeId: node.id,
         mode: "graph",
         isCorrect: true,
@@ -446,22 +688,9 @@ export function KnowledgeGraph({
     );
   }
 
-  if (nodes.length === 0) {
-    return (
-      <div className="rounded-2xl border border-dashed border-[var(--border-strong)] bg-[var(--surface-panel)] p-8 text-center">
-        <p className="text-sm font-semibold text-[var(--text-primary)]">
-          Modul ini belum memiliki node konsep.
-        </p>
-        <p className="mt-1 text-xs text-[var(--text-secondary)]">
-          Ekstrak materi baru atau muat Modul Demo Instan di Upload Hub.
-        </p>
-      </div>
-    );
-  }
-
   return (
     <div className="relative space-y-3">
-      {/* Legend + Status Summary Bar */}
+      {/* Legend + Status Summary Bar + Manual Node CTA */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-4 py-2.5 text-xs">
         <div className="flex flex-wrap items-center gap-3">
           {(
@@ -484,9 +713,20 @@ export function KnowledgeGraph({
             );
           })}
         </div>
-        <span className="font-mono text-[11px] text-[var(--text-muted)]">
-          Klik node untuk membuka Micro-Lesson & aksi FIRe
-        </span>
+
+        <div className="flex items-center gap-2.5">
+          <span className="hidden lg:inline font-mono text-[11px] text-[var(--text-muted)]">
+            Klik node untuk Micro-Lesson & catatan
+          </span>
+          <button
+            type="button"
+            onClick={() => setAddModalOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--accent-bg)] bg-[var(--accent-bg)] px-2.5 py-1.5 text-[11px] font-bold text-[var(--accent-fg)] transition-opacity hover:opacity-90"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span>Tambah Node Manual</span>
+          </button>
+        </div>
       </div>
 
       {/* FIRe Notification Toast */}
@@ -535,30 +775,179 @@ export function KnowledgeGraph({
         )}
       </AnimatePresence>
 
-      {/* React Flow DAG Canvas */}
-      <div className="albet-flow relative h-[440px] sm:h-[540px] lg:h-[600px] w-full overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-bg)] touch-none">
-        <ReactFlow
-          nodes={flowNodes}
-          edges={flowEdges}
-          nodeTypes={NODE_TYPES}
-          onNodeClick={(_, clickedNode) => setSelectedNodeId(clickedNode.id)}
-          onPaneClick={() => setSelectedNodeId(null)}
-          fitView
-          fitViewOptions={{ padding: 0.22 }}
-          minZoom={0.3}
-          maxZoom={1.6}
-          nodesConnectable={false}
-          proOptions={{ hideAttribution: true }}
+      {/* React Flow DAG Canvas or Empty State */}
+      {nodes.length === 0 ? (
+        <div className="rounded-2xl border border-dashed border-[var(--border-strong)] bg-[var(--surface-panel)] p-8 text-center">
+          <p className="text-sm font-semibold text-[var(--text-primary)]">
+            Modul ini belum memiliki node konsep.
+          </p>
+          <p className="mt-1 text-xs text-[var(--text-secondary)]">
+            Klik &quot;Tambah Node Manual&quot; di atas atau ekstrak materi baru di
+            Upload Hub.
+          </p>
+        </div>
+      ) : (
+        <div className="albet-flow relative h-[440px] sm:h-[540px] lg:h-[600px] w-full overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-bg)] touch-none">
+          <ReactFlow
+            nodes={flowNodes}
+            edges={flowEdges}
+            nodeTypes={NODE_TYPES}
+            onNodeClick={(_, clickedNode) => {
+              setSelectedNodeId(clickedNode.id);
+              setEditingNodeId(null);
+            }}
+            onPaneClick={() => {
+              setSelectedNodeId(null);
+              setEditingNodeId(null);
+            }}
+            fitView
+            fitViewOptions={{ padding: 0.22 }}
+            minZoom={0.3}
+            maxZoom={1.6}
+            nodesConnectable={false}
+            proOptions={{ hideAttribution: true }}
+          >
+            <Background
+              variant={BackgroundVariant.Dots}
+              gap={20}
+              size={1.2}
+              color="var(--border-subtle)"
+            />
+            <Controls position="bottom-right" showInteractive={false} />
+          </ReactFlow>
+        </div>
+      )}
+
+      {/* Add Manual Node Modal */}
+      {addModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Tambah Node Konsep Manual"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
         >
-          <Background
-            variant={BackgroundVariant.Dots}
-            gap={20}
-            size={1.2}
-            color="var(--border-subtle)"
+          <div
+            onClick={() => setAddModalOpen(false)}
+            className="fixed inset-0 bg-black/65 backdrop-blur-[2px]"
           />
-          <Controls position="bottom-right" showInteractive={false} />
-        </ReactFlow>
-      </div>
+          <form
+            onSubmit={(e) => void handleCreateManualNode(e)}
+            className="relative z-10 w-full max-w-lg rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-panel)] p-5 shadow-2xl space-y-4"
+          >
+            <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-3">
+              <h2 className="text-sm font-bold text-[var(--text-primary)]">
+                Tambah Node Konsep Manual
+              </h2>
+              <button
+                type="button"
+                onClick={() => setAddModalOpen(false)}
+                aria-label="Tutup form node manual"
+                className="rounded-lg p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <div>
+                <label className="text-xs font-bold text-[var(--text-primary)]">
+                  Judul Konsep *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={newTitle}
+                  onChange={(e) => setNewTitle(e.target.value)}
+                  placeholder="Contoh: Hukum Kekekalan Momentum"
+                  className="mt-1 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent-bg)] focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="text-xs font-bold text-[var(--text-primary)]">
+                  Micro-Lesson (Penjelasan Inti) *
+                </label>
+                <textarea
+                  rows={3}
+                  required
+                  value={newMicroLesson}
+                  onChange={(e) => setNewMicroLesson(e.target.value)}
+                  placeholder="Mendukung Markdown & LaTeX ($F = ma$)"
+                  className="mt-1 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] p-2.5 text-xs text-[var(--text-primary)] focus:border-[var(--accent-bg)] focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="text-xs font-bold text-[var(--text-primary)]">
+                  Worked Example (Opsional)
+                </label>
+                <textarea
+                  rows={2}
+                  value={newWorkedExample}
+                  onChange={(e) => setNewWorkedExample(e.target.value)}
+                  placeholder="Contoh langkah demi langkah atau studi kasus singkat"
+                  className="mt-1 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] p-2.5 text-xs text-[var(--text-primary)] focus:border-[var(--accent-bg)] focus:outline-none"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-xs font-bold text-[var(--text-primary)]">
+                    Bobot Ujian (1–5)
+                  </label>
+                  <select
+                    value={newExamWeight}
+                    onChange={(e) => setNewExamWeight(Number(e.target.value))}
+                    className="mt-1 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-2.5 py-2 text-xs text-[var(--text-primary)]"
+                  >
+                    {[1, 2, 3, 4, 5].map((w) => (
+                      <option key={w} value={w}>
+                        Bobot {w}/5
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="text-xs font-bold text-[var(--text-primary)]">
+                    Node Prasyarat (Opsional)
+                  </label>
+                  <select
+                    value={newPrereqId}
+                    onChange={(e) => setNewPrereqId(e.target.value)}
+                    className="mt-1 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-2.5 py-2 text-xs text-[var(--text-primary)]"
+                  >
+                    <option value="">Tanpa prasyarat</option>
+                    {nodes.map((n) => (
+                      <option key={n.id} value={n.id}>
+                        {n.title}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setAddModalOpen(false)}
+                className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-3.5 py-2 text-xs font-semibold text-[var(--text-secondary)]"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={creatingNode || !newTitle.trim() || !newMicroLesson.trim()}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--accent-bg)] bg-[var(--accent-bg)] px-4 py-2 text-xs font-bold text-[var(--accent-fg)] disabled:opacity-40"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>Simpan Node</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* Node Inspector Drawer */}
       <AnimatePresence>
@@ -574,7 +963,10 @@ export function KnowledgeGraph({
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               transition={{ duration: appearance.reducedMotion ? 0 : 0.15 }}
-              onClick={() => setSelectedNodeId(null)}
+              onClick={() => {
+                setSelectedNodeId(null);
+                setEditingNodeId(null);
+              }}
               className="fixed inset-0 bg-black/60 backdrop-blur-[2px]"
             />
 
@@ -590,7 +982,7 @@ export function KnowledgeGraph({
             >
               {/* Drawer Header */}
               <div className="flex items-start justify-between gap-3 border-b border-[var(--border-subtle)] px-5 py-4">
-                <div className="min-w-0">
+                <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <span
                       className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wider"
@@ -615,92 +1007,201 @@ export function KnowledgeGraph({
                   </h2>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => setSelectedNodeId(null)}
-                  aria-label="Tutup panel konsep"
-                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-elevated)] text-[var(--text-primary)] hover:border-[var(--border-strong)]"
-                >
-                  <X className="h-4 w-4" />
-                </button>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      editingNodeId === selectedNode.id
+                        ? setEditingNodeId(null)
+                        : beginEditNode(selectedNode)
+                    }
+                    className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                      editingNodeId === selectedNode.id
+                        ? "border-[var(--accent-bg)] bg-[var(--accent-bg)] text-[var(--accent-fg)]"
+                        : "border-[var(--border-subtle)] bg-[var(--surface-elevated)] text-[var(--text-primary)] hover:border-[var(--border-strong)]"
+                    }`}
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                    <span>Edit Konsep</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedNodeId(null);
+                      setEditingNodeId(null);
+                    }}
+                    aria-label="Tutup panel konsep"
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-elevated)] text-[var(--text-primary)] hover:border-[var(--border-strong)]"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
               </div>
 
               {/* Drawer Body */}
-              <div className="flex-1 space-y-5 overflow-y-auto px-5 py-5">
-                {/* Locked Notice */}
-                {!selectedMeta.unlocked && (
-                  <div className="rounded-xl border border-[#71717a] bg-[var(--surface-bg)] p-3.5 text-xs">
-                    <div className="flex items-center gap-2 font-bold text-[var(--text-primary)]">
-                      <Lock className="h-4 w-4 text-[#a1a1aa]" />
-                      <span>Node Terkunci oleh Mastery Gating</span>
+              <div className="flex-1 space-y-4 overflow-y-auto px-5 py-5">
+                {/* Inline Edit Concept Form */}
+                {editingNodeId === selectedNode.id ? (
+                  <div className="rounded-xl border border-[var(--border-strong)] bg-[var(--surface-bg)] p-4 space-y-3">
+                    <div className="font-mono text-[10px] font-bold uppercase tracking-widest text-[var(--text-muted)]">
+                      Edit Konsep
                     </div>
-                    <p className="mt-1 text-[var(--text-secondary)]">
-                      Kuasai {selectedMeta.prereqs.unmetCount} node prasyarat di
-                      bawah hingga minimal{" "}
-                      <strong className="font-mono text-[var(--text-primary)]">
-                        {Math.round(cognitive.bktThreshold * 100)}%
-                      </strong>{" "}
-                      (atau matikan Mastery Gating di Settings Studio).
-                    </p>
-                  </div>
-                )}
-
-                {/* Active Misconception Warning */}
-                {selectedNode.hasMisconception && (
-                  <div className="rounded-xl border border-[#ef4444] bg-[rgba(239,68,68,0.1)] p-3.5 text-xs">
-                    <div className="flex items-center gap-2 font-bold text-[#ef4444]">
-                      <AlertTriangle className="h-4 w-4" />
-                      <span>Miskonsepsi Aktif Terdeteksi</span>
-                    </div>
-                    <p className="mt-1 text-[var(--text-secondary)]">
-                      Anda sempat menjawab salah dengan keyakinan tinggi pada
-                      konsep ini. Baca ulang Micro-Lesson lalu latih kembali di
-                      Active Recall.
-                    </p>
-                  </div>
-                )}
-
-                {/* Micro-Lesson */}
-                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] p-4">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase tracking-widest text-[var(--text-muted)]">
-                      <BookOpen className="h-3.5 w-3.5" />
-                      <span>Micro-Lesson</span>
-                    </div>
-                    <SpeakButton
-                      text={`${selectedNode.title}. ${
-                        selectedNode.microLesson || selectedNode.summary
-                      }`}
-                      defaultLang={
-                        activeModule.language === "en" ? "en-US" : "id-ID"
-                      }
-                      showLangPicker={activeModule.subjectDomain === "language"}
-                      compact
-                    />
-                  </div>
-                  <div className="mt-2.5 text-sm leading-relaxed text-[var(--text-primary)]">
-                    <RichContent
-                      content={selectedNode.microLesson || selectedNode.summary}
-                    />
-                  </div>
-                </div>
-
-                {/* Worked Example */}
-                {(selectedNode.workedExample || selectedNode.keyPoints[0]) && (
-                  <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-4">
-                    <div className="flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase tracking-widest text-[var(--text-muted)]">
-                      <Sparkles className="h-3.5 w-3.5" />
-                      <span>Worked Example</span>
-                    </div>
-                    <div className="mt-2.5 text-sm leading-relaxed text-[var(--text-secondary)]">
-                      <RichContent
-                        content={
-                          selectedNode.workedExample || selectedNode.keyPoints[0]
-                        }
+                    <div>
+                      <label className="text-xs font-bold text-[var(--text-primary)]">
+                        Judul Konsep
+                      </label>
+                      <input
+                        type="text"
+                        aria-label="Judul Konsep"
+                        value={editTitle}
+                        onChange={(e) => setEditTitle(e.target.value)}
+                        className="mt-1 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent-bg)] focus:outline-none"
                       />
                     </div>
+                    <div>
+                      <label className="text-xs font-bold text-[var(--text-primary)]">
+                        Micro-Lesson
+                      </label>
+                      <textarea
+                        rows={4}
+                        aria-label="Isi Micro-Lesson"
+                        value={editMicroLesson}
+                        onChange={(e) => setEditMicroLesson(e.target.value)}
+                        className="mt-1 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-2.5 text-xs text-[var(--text-primary)] focus:border-[var(--accent-bg)] focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs font-bold text-[var(--text-primary)]">
+                        Worked Example
+                      </label>
+                      <textarea
+                        rows={3}
+                        aria-label="Isi Worked Example"
+                        value={editWorkedExample}
+                        onChange={(e) => setEditWorkedExample(e.target.value)}
+                        className="mt-1 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-2.5 text-xs text-[var(--text-primary)] focus:border-[var(--accent-bg)] focus:outline-none"
+                      />
+                    </div>
+                    <div className="flex justify-end gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => setEditingNodeId(null)}
+                        className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-3 py-1.5 text-xs font-semibold text-[var(--text-secondary)]"
+                      >
+                        Batal
+                      </button>
+                      <button
+                        type="button"
+                        disabled={savingEdit || !editTitle.trim() || !editMicroLesson.trim()}
+                        onClick={() => void handleSaveNodeEdit(selectedNode)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--accent-bg)] bg-[var(--accent-bg)] px-3.5 py-1.5 text-xs font-bold text-[var(--accent-fg)] disabled:opacity-40"
+                      >
+                        {savingEdit ? (
+                          <Check className="h-3.5 w-3.5" />
+                        ) : (
+                          <Save className="h-3.5 w-3.5" />
+                        )}
+                        <span>Simpan Perubahan</span>
+                      </button>
+                    </div>
                   </div>
+                ) : (
+                  <>
+                    {/* Locked Notice */}
+                    {!selectedMeta.unlocked && (
+                      <div className="rounded-xl border border-[#71717a] bg-[var(--surface-bg)] p-3.5 text-xs">
+                        <div className="flex items-center gap-2 font-bold text-[var(--text-primary)]">
+                          <Lock className="h-4 w-4 text-[#a1a1aa]" />
+                          <span>Node Terkunci oleh Mastery Gating</span>
+                        </div>
+                        <p className="mt-1 text-[var(--text-secondary)]">
+                          Kuasai {selectedMeta.prereqs.unmetCount} node prasyarat di
+                          bawah hingga minimal{" "}
+                          <strong className="font-mono text-[var(--text-primary)]">
+                            {Math.round(cognitive.bktThreshold * 100)}%
+                          </strong>{" "}
+                          (atau matikan Mastery Gating di Settings Studio).
+                        </p>
+                      </div>
+                    )}
+
+                    {/* Active Misconception Warning */}
+                    {selectedNode.hasMisconception && (
+                      <div className="rounded-xl border border-[#ef4444] bg-[rgba(239,68,68,0.1)] p-3.5 text-xs">
+                        <div className="flex items-center gap-2 font-bold text-[#ef4444]">
+                          <AlertTriangle className="h-4 w-4" />
+                          <span>Miskonsepsi Aktif Terdeteksi</span>
+                        </div>
+                        <p className="mt-1 text-[var(--text-secondary)]">
+                          Anda sempat menjawab salah dengan keyakinan tinggi pada
+                          konsep ini. Baca ulang Micro-Lesson lalu latih kembali di
+                          Active Recall.
+                        </p>
+                      </div>
+                    )}
+
+                    {/* Micro-Lesson */}
+                    <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] p-4">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase tracking-widest text-[var(--text-muted)]">
+                          <BookOpen className="h-3.5 w-3.5" />
+                          <span>Micro-Lesson</span>
+                        </div>
+                        <SpeakButton
+                          text={`${selectedNode.title}. ${
+                            selectedNode.microLesson || selectedNode.summary
+                          }`}
+                          defaultLang={
+                            activeModule.language === "en" ? "en-US" : "id-ID"
+                          }
+                          showLangPicker={activeModule.subjectDomain === "language"}
+                          compact
+                        />
+                      </div>
+                      <div className="mt-2.5 text-sm leading-relaxed text-[var(--text-primary)]">
+                        <RichContent
+                          content={selectedNode.microLesson || selectedNode.summary}
+                        />
+                      </div>
+                    </div>
+
+                    {/* Worked Example */}
+                    {(selectedNode.workedExample || selectedNode.keyPoints[0]) && (
+                      <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-4">
+                        <div className="flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase tracking-widest text-[var(--text-muted)]">
+                          <Sparkles className="h-3.5 w-3.5" />
+                          <span>Worked Example</span>
+                        </div>
+                        <div className="mt-2.5 text-sm leading-relaxed text-[var(--text-secondary)]">
+                          <RichContent
+                            content={
+                              selectedNode.workedExample || selectedNode.keyPoints[0]
+                            }
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Contextual AI Explain ("Bingung? Jelaskan Lebih Sederhana") */}
+                    <ContextualExplain
+                      key={`explain_${selectedNode.id}`}
+                      topicTitle={selectedNode.title}
+                      content={`${selectedNode.microLesson || selectedNode.summary}\n\n${
+                        selectedNode.workedExample || ""
+                      }`}
+                      subjectDomain={activeModule.subjectDomain}
+                      language={activeModule.language}
+                    />
+                  </>
                 )}
+
+                {/* Personal Notes with Auto-Save */}
+                <NodePersonalNotesBox
+                  key={`notes_${selectedNode.id}`}
+                  node={selectedNode}
+                  onNotesSaved={handleNotesSaved}
+                />
 
                 {/* Prerequisites List */}
                 <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] p-4">
@@ -728,7 +1229,10 @@ export function KnowledgeGraph({
                           <button
                             key={prereq.id}
                             type="button"
-                            onClick={() => setSelectedNodeId(prereq.id)}
+                            onClick={() => {
+                              setSelectedNodeId(prereq.id);
+                              setEditingNodeId(null);
+                            }}
                             className="flex w-full items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-3 py-2 text-left transition-colors hover:border-[var(--border-strong)]"
                           >
                             <div className="min-w-0">
@@ -767,6 +1271,7 @@ export function KnowledgeGraph({
                   disabled={!selectedMeta.unlocked}
                   onClick={() => {
                     setSelectedNodeId(null);
+                    setEditingNodeId(null);
                     onPracticeNode(selectedNode.id);
                   }}
                   className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl border border-[var(--accent-bg)] bg-[var(--accent-bg)] px-4 py-2.5 text-xs font-bold text-[var(--accent-fg)] transition-opacity hover:opacity-90 disabled:opacity-40"

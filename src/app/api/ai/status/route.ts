@@ -14,6 +14,7 @@ export async function GET(request: Request) {
     connected: providerStatus.connected,
     modeLabel: providerStatus.modeLabel,
     activeProvider: providerStatus.activeProvider,
+    modelId: providerStatus.modelId,
     quotaRemaining: quota.remaining,
     quotaLimit: quota.limit,
     isGuest: quota.isGuest,

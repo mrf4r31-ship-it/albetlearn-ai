@@ -658,18 +658,6 @@ export function SettingsStudio({
                       updateExtraction({ targetCardCount })
                     }
                   />
-
-                  <SliderRow
-                    label="Target Jumlah Soal Kuis"
-                    description="Jumlah butir soal diagnosis untuk Interleaved Quiz per modul."
-                    value={extraction.targetQuizCount}
-                    min={5}
-                    max={40}
-                    formatValue={(v) => `${v} soal`}
-                    onChange={(targetQuizCount) =>
-                      updateExtraction({ targetQuizCount })
-                    }
-                  />
                 </>
               )}
 
@@ -677,7 +665,7 @@ export function SettingsStudio({
                 <>
                   <ToggleRow
                     label="Mastery Gating"
-                    description="Kunci konsep lanjutan hingga semua node prasyarat melampaui ambang BKT."
+                    description="Bahasa awam: Materi lanjutan terkunci dulu sampai kamu benar-benar paham konsep dasarnya."
                     checked={cognitive.masteryGating}
                     badge="PRASYARAT"
                     onChange={(masteryGating) =>
@@ -687,7 +675,7 @@ export function SettingsStudio({
 
                   <ToggleRow
                     label="FIRe (Fractional Implicit Repetition)"
-                    description="Latihan pada konsep lanjutan mengalirkan kredit repetisi parsial ke prasyaratnya."
+                    description="Bahasa awam: Saat kamu menguasai materi lanjutan, materi prasyaratnya otomatis ikut dapat nilai tambah."
                     checked={cognitive.fireEnabled}
                     badge="FIRe"
                     onChange={(fireEnabled) => updateCognitive({ fireEnabled })}
@@ -695,7 +683,7 @@ export function SettingsStudio({
 
                   <SliderRow
                     label="Bobot Kredit FIRe (%)"
-                    description="Persentase kredit repetisi yang diteruskan ke node prasyarat per langkah."
+                    description="Bahasa awam: Seberapa besar bonus nilai yang mengalir mundur ke konsep prasyarat setiap kali kamu lancar."
                     value={cognitive.fireCreditWeight}
                     min={10}
                     max={80}
@@ -709,7 +697,7 @@ export function SettingsStudio({
 
                   <ToggleRow
                     label="Confidence Calibration"
-                    description="Minta tingkat keyakinan sebelum membuka jawaban untuk mendeteksi ilusi kompetensi."
+                    description="Bahasa awam: Pilih tingkat yakin sebelum buka jawaban, supaya ketahuan mana yang paham betulan vs cuma merasa bisa."
                     checked={cognitive.confidenceCalibration}
                     onChange={(confidenceCalibration) =>
                       updateCognitive({ confidenceCalibration })
@@ -718,7 +706,7 @@ export function SettingsStudio({
 
                   <ToggleRow
                     label="Loop Miskonsepsi"
-                    description="Deteksi kesalahan berulang dan jadwalkan ulang soal/kartu korektif otomatis."
+                    description="Bahasa awam: Kalau kamu yakin banget tapi ternyata salah, kartu langsung diulang lagi 2 langkah kemudian."
                     checked={cognitive.misconceptionLoop}
                     onChange={(misconceptionLoop) =>
                       updateCognitive({ misconceptionLoop })
@@ -727,7 +715,7 @@ export function SettingsStudio({
 
                   <SliderRow
                     label="BKT Mastery Threshold"
-                    description="Probabilitas penguasaan minimum agar sebuah konsep dinyatakan dikuasai."
+                    description="Bahasa awam: Batas minimal skor paham agar sebuah topik dianggap tuntas (berwarna hijau)."
                     value={cognitive.bktThreshold}
                     min={0.5}
                     max={0.95}
@@ -740,7 +728,7 @@ export function SettingsStudio({
 
                   <SliderRow
                     label="Target Retensi FSRS"
-                    description="Probabilitas ingat yang ditargetkan algoritma ts-fsrs (request_retention)."
+                    description="Bahasa awam: Jadwal pengulangan pintar — makin tinggi target ingat, makin sering kartu muncul agar tidak lupa."
                     value={cognitive.fsrsTargetRetention}
                     min={0.75}
                     max={0.97}
@@ -757,7 +745,7 @@ export function SettingsStudio({
                 <>
                   <SliderRow
                     label="Jumlah Soal Kuis"
-                    description="Jumlah soal per sesi kuis (3–30 soal) dan target generate soal baru."
+                    description="Sumber tunggal jumlah soal (3–30) untuk ekstraksi modul baru, sesi kuis, dan generate soal AI."
                     value={session.quizQuestionCount}
                     min={3}
                     max={30}
@@ -886,13 +874,13 @@ export function SettingsStudio({
               {activeTab === "appearance" && (
                 <>
                   <SegmentedOption<ThemeMode>
-                    label="Tema Kontras Tinggi"
-                    description="Pilih palet minimalis yang paling nyaman bagi mata Anda."
+                    label="Tema Biru Tua & Kontras Tinggi"
+                    description="Deep Navy sebagai identitas utama, AMOLED untuk layar OLED, atau Light Navy untuk ruang terang."
                     value={appearance.theme}
                     options={[
-                      { value: "dark", label: "Dark Minimalis" },
+                      { value: "dark", label: "Deep Navy" },
                       { value: "amoled", label: "AMOLED" },
-                      { value: "light", label: "Light" },
+                      { value: "light", label: "Light Navy" },
                     ]}
                     onChange={(theme) => updateAppearance({ theme })}
                   />

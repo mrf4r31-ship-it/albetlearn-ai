@@ -51,6 +51,7 @@ const ConceptNodeBackupSchema = z.object({
   summary: z.string(),
   microLesson: z.string().optional(),
   workedExample: z.string().optional(),
+  personalNotes: z.string().optional(),
   examWeight: z.number().min(1).max(5).optional(),
   keyPoints: z.array(z.string()),
   difficulty: z.union([
@@ -212,7 +213,7 @@ export async function exportAlbetLearnBackup(): Promise<{
   const settingsState = useSettingsStore.getState();
 
   const payload = {
-    schemaVersion: 2,
+    schemaVersion: 3,
     exportedAt: new Date().toISOString(),
     app: "AlbetLearn.ai" as const,
     data: {

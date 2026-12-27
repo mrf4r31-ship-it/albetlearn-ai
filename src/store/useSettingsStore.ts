@@ -41,7 +41,6 @@ export interface ExtractionSettings {
   tutorStyle: TutorStyle;
   targetNodeCount: number;
   targetCardCount: number;
-  targetQuizCount: number;
 }
 
 export interface CognitiveSettings {
@@ -118,7 +117,6 @@ export const PRESET_DEFINITIONS: Record<PresetId, PresetDefinition> = {
         tutorStyle: "socratic",
         targetNodeCount: 14,
         targetCardCount: 24,
-        targetQuizCount: 18,
       },
       cognitive: {
         masteryGating: true,
@@ -162,7 +160,6 @@ export const PRESET_DEFINITIONS: Record<PresetId, PresetDefinition> = {
         tutorStyle: "langsung",
         targetNodeCount: 8,
         targetCardCount: 30,
-        targetQuizCount: 25,
       },
       cognitive: {
         masteryGating: false,
@@ -206,7 +203,6 @@ export const PRESET_DEFINITIONS: Record<PresetId, PresetDefinition> = {
         tutorStyle: "socratic",
         targetNodeCount: 16,
         targetCardCount: 12,
-        targetQuizCount: 12,
       },
       cognitive: {
         masteryGating: true,
@@ -250,7 +246,6 @@ export const PRESET_DEFINITIONS: Record<PresetId, PresetDefinition> = {
         tutorStyle: "analogi",
         targetNodeCount: 8,
         targetCardCount: 36,
-        targetQuizCount: 10,
       },
       cognitive: {
         masteryGating: false,
@@ -392,6 +387,26 @@ export const useSettingsStore = create<SettingsStoreState>()(
       }),
       merge: (persistedState, currentState) => {
         const persisted = (persistedState ?? {}) as Partial<SettingsStoreState>;
+        const rawExtraction = (persisted.extraction ?? {}) as Partial<ExtractionSettings> & {
+          targetQuizCount?: number;
+        };
+        const legacyQuizCount =
+          typeof rawExtraction.targetQuizCount === "number"
+            ? Math.max(3, Math.min(30, Math.round(rawExtraction.targetQuizCount)))
+            : undefined;
+        const { targetQuizCount: _ignoredLegacyQuizCount, ...cleanExtraction } =
+          rawExtraction;
+        void _ignoredLegacyQuizCount;
+
+        const mergedSession: SessionSettings = {
+          ...currentState.session,
+          ...(persisted.session ?? {}),
+          quizQuestionCount:
+            typeof persisted.session?.quizQuestionCount === "number"
+              ? Math.max(3, Math.min(30, Math.round(persisted.session.quizQuestionCount)))
+              : legacyQuizCount ?? currentState.session.quizQuestionCount,
+        };
+
         return {
           ...currentState,
           ...persisted,
@@ -401,16 +416,13 @@ export const useSettingsStore = create<SettingsStoreState>()(
           },
           extraction: {
             ...currentState.extraction,
-            ...(persisted.extraction ?? {}),
+            ...cleanExtraction,
           },
           cognitive: {
             ...currentState.cognitive,
             ...(persisted.cognitive ?? {}),
           },
-          session: {
-            ...currentState.session,
-            ...(persisted.session ?? {}),
-          },
+          session: mergedSession,
           appearance: {
             ...currentState.appearance,
             ...(persisted.appearance ?? {}),

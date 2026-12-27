@@ -272,7 +272,9 @@ export function generateOfflineModuleOutput(params: {
   // Generate quizzes if quiz mode is enabled (respects quizQuestionCount & quizDifficulty)
   const includeQuizzes = settings.learningModes.quiz;
   const requestedQuizCount =
-    settings.session?.quizQuestionCount ?? settings.extraction.targetQuizCount;
+    settings.session?.quizQuestionCount ??
+    settings.extraction.targetQuizCount ??
+    10;
   const requestedQuizDifficulty: QuizDifficultySetting =
     settings.session?.quizDifficulty ?? "medium";
   const maxQuizzes = includeQuizzes
@@ -690,5 +692,139 @@ export function evaluateOfflineFeynman(params: {
     missingPrerequisites: weakPrereqs,
     socraticQuestion,
     feedbackSummary,
+  };
+}
+
+export type ExplainMode = "simpler" | "analogy" | "example" | "custom";
+
+export interface OfflineExplainResult {
+  markdown: string;
+  keyTakeaway: string;
+}
+
+export function generateOfflineExplain(params: {
+  topicTitle: string;
+  content: string;
+  userQuestion?: string;
+  mode: ExplainMode;
+  subjectDomain?: SubjectDomainHint;
+  language?: "id" | "en" | "bilingual";
+}): OfflineExplainResult {
+  const {
+    topicTitle,
+    content,
+    userQuestion,
+    mode,
+    subjectDomain = "auto",
+    language = "id",
+  } = params;
+
+  const isEn = language === "en";
+  const sentences = splitSentences(content);
+  const coreIdea =
+    sentences[0] ||
+    content.trim().slice(0, 220) ||
+    (isEn
+      ? `${topicTitle} describes the core mechanism behind this concept.`
+      : `${topicTitle} menjelaskan mekanisme inti di balik konsep ini.`);
+  const secondIdea = sentences[1] || "";
+  const terms = extractKeyTerms(`${topicTitle} ${content}`, 4);
+  const keyTermList =
+    terms.length > 0 ? terms.map((t) => `**${t}**`).join(", ") : `**${topicTitle}**`;
+
+  if (mode === "analogy") {
+    const analogyLine =
+      subjectDomain === "programming"
+        ? isEn
+          ? `Think of **${topicTitle}** like a strict factory assembly line: every input passes through clear rules before producing an output.`
+          : `Bayangkan **${topicTitle}** seperti jalur perakitan otomatis: setiap input melewati aturan langkah yang pasti sebelum menghasilkan output.`
+        : subjectDomain === "stem"
+          ? isEn
+            ? `Think of **${topicTitle}** like a balanced scale: changing one variable immediately shifts the connected quantity in a predictable way.`
+            : `Bayangkan **${topicTitle}** seperti timbangan yang terhubung: saat satu besaran diubah, besaran lain berubah secara terukur sesuai aturan.`
+          : isEn
+            ? `Think of **${topicTitle}** like building a house: you lock the core foundation first (${keyTermList}) before stacking higher details on top.`
+            : `Bayangkan **${topicTitle}** seperti menyusun peta jalan: pahami titik utamanya dulu (${keyTermList}) sebelum menghubungkan cabang detail lainnya.`;
+
+    return {
+      keyTakeaway: isEn
+        ? `Anchor ${topicTitle} to a concrete mental image.`
+        : `Ikat ${topicTitle} pada gambaran sehari-hari agar mudah diingat.`,
+      markdown: [
+        isEn ? `### Everyday Analogy: ${topicTitle}` : `### Analogi Sederhana: ${topicTitle}`,
+        analogyLine,
+        "",
+        isEn ? "**How it maps back to the concept:**" : "**Kaitannya dengan konsep asli:**",
+        `- ${coreIdea}`,
+        secondIdea ? `- ${secondIdea}` : "",
+      ]
+        .filter(Boolean)
+        .join("\n"),
+    };
+  }
+
+  if (mode === "example") {
+    const exampleBlock = formatWorkedExampleByDomain(
+      topicTitle,
+      coreIdea,
+      subjectDomain
+    );
+    return {
+      keyTakeaway: isEn
+        ? `Verify ${topicTitle} through a step-by-step concrete case.`
+        : `Pahami ${topicTitle} lewat alur contoh nyata langkah demi langkah.`,
+      markdown: [
+        isEn ? `### Concrete Example: ${topicTitle}` : `### Contoh Nyata: ${topicTitle}`,
+        exampleBlock,
+        "",
+        isEn
+          ? `**Checklist to watch:** Focus on ${keyTermList} when applying this in exam questions.`
+          : `**Poin penting saat mengerjakan soal:** Perhatikan peran ${keyTermList} agar tidak terjebak pengecoh.`,
+      ].join("\n"),
+    };
+  }
+
+  if (mode === "custom" && userQuestion?.trim()) {
+    return {
+      keyTakeaway: isEn
+        ? `Direct answer focused on your question about ${topicTitle}.`
+        : `Jawaban terfokus untuk pertanyaan Anda mengenai ${topicTitle}.`,
+      markdown: [
+        isEn
+          ? `### Answer to: "${userQuestion.trim()}"`
+          : `### Jawaban untuk: "${userQuestion.trim()}"`,
+        isEn
+          ? `In the context of **${topicTitle}**, the key principle is:`
+          : `Dalam konteks **${topicTitle}**, prinsip utamanya adalah:`,
+        `> ${coreIdea}`,
+        secondIdea ? `\n${secondIdea}` : "",
+        "",
+        isEn
+          ? `**Quick Tip:** Connect your question back to ${keyTermList}, then test yourself by restating the cause-and-effect in 1 sentence.`
+          : `**Langkah Cepat:** Hubungkan pertanyaan Anda ke kata kunci ${keyTermList}, lalu coba sebutkan kembali hubungan sebab-akibatnya dalam 1 kalimat.`,
+      ]
+        .filter(Boolean)
+        .join("\n"),
+    };
+  }
+
+  // Default: "simpler"
+  return {
+    keyTakeaway: isEn
+      ? `Core summary of ${topicTitle} in plain language.`
+      : `Inti ${topicTitle} dalam bahasa sehari-hari.`,
+    markdown: [
+      isEn
+        ? `### Plain-Language Breakdown: ${topicTitle}`
+        : `### Penjelasan Bahasa Awam: ${topicTitle}`,
+      isEn
+        ? `In simple terms, **${topicTitle}** means:`
+        : `Secara sederhana, **${topicTitle}** intinya adalah:`,
+      `- **Inti Utama:** ${coreIdea}`,
+      secondIdea ? `- **Detail Pendukung:** ${secondIdea}` : "",
+      `- **Kata Kunci yang Wajib Diingat:** ${keyTermList}`,
+    ]
+      .filter(Boolean)
+      .join("\n"),
   };
 }

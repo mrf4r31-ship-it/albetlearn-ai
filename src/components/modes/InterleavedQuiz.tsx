@@ -12,10 +12,13 @@ import {
   Flame,
   ListChecks,
   Loader2,
+  Pencil,
   Play,
   RotateCcw,
+  Save,
   SlidersHorizontal,
   Sparkles,
+  Trash2,
   X,
 } from "lucide-react";
 import {
@@ -32,6 +35,7 @@ import { syncModuleMasteryGating, updateBktMastery } from "@/lib/cognitive/bkt";
 import { propagateFireCredit } from "@/lib/cognitive/fire";
 import { getSubjectPromptInstruction } from "@/lib/ai/subjectProfiles";
 import { RichContent } from "@/components/common/RichContent";
+import { ContextualExplain } from "@/components/common/ContextualExplain";
 import { useSettingsStore } from "@/store/useSettingsStore";
 
 type QuizPhase = "setup" | "active" | "finished";
@@ -321,6 +325,18 @@ export function InterleavedQuiz({
   const [generatingLabel, setGeneratingLabel] = useState("");
   const [genError, setGenError] = useState<string | null>(null);
   const [genSuccessMsg, setGenSuccessMsg] = useState<string | null>(null);
+
+  // Review screen CRUD edit/delete state
+  const [editingQuizId, setEditingQuizId] = useState<string | null>(null);
+  const [editQuestion, setEditQuestion] = useState("");
+  const [editOptionsText, setEditOptionsText] = useState("");
+  const [editCorrectAnswer, setEditCorrectAnswer] = useState("");
+  const [editExplanation, setEditExplanation] = useState("");
+  const [editDifficulty, setEditDifficulty] = useState<QuizDifficulty>("medium");
+  const [savingQuizEdit, setSavingQuizEdit] = useState(false);
+  const [confirmDeleteQuizId, setConfirmDeleteQuizId] = useState<string | null>(
+    null
+  );
 
   const moduleId = activeModule.id;
 
@@ -615,12 +631,149 @@ export function InterleavedQuiz({
     persistQuizOutcome,
   ]);
 
-  const handleSubmitChoice = () => {
+  const handleSubmitChoice = useCallback(() => {
     if (!currentQuiz || !selectedOption || instantFeedback) return;
     const isCorrect =
       selectedOption.trim().toLowerCase() ===
       currentQuiz.correctAnswer.trim().toLowerCase();
     void persistQuizOutcome(currentQuiz, selectedOption, isCorrect, false);
+  }, [currentQuiz, selectedOption, instantFeedback, persistQuizOutcome]);
+
+  // Keyboard shortcuts: A/B/C/D (or 1-4) to pick option, Enter to submit or continue
+  useEffect(() => {
+    if (phase !== "active" || !currentQuiz) return;
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target;
+      if (
+        target instanceof HTMLElement &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+      if (instantFeedback !== null) {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          advanceOrFinish(currentIndex + 1);
+        }
+        return;
+      }
+
+      if (isChoiceType && currentQuiz.options) {
+        const keyLower = e.key.toLowerCase();
+        const letterIdx = ["a", "b", "c", "d"].indexOf(keyLower);
+        const digitIdx = ["1", "2", "3", "4"].indexOf(keyLower);
+        const idx = letterIdx !== -1 ? letterIdx : digitIdx;
+
+        if (idx !== -1 && idx < currentQuiz.options.length) {
+          e.preventDefault();
+          setSelectedOption(currentQuiz.options[idx]);
+          return;
+        }
+
+        if (e.key === "Enter" && selectedOption) {
+          e.preventDefault();
+          handleSubmitChoice();
+        }
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [
+    phase,
+    currentQuiz,
+    instantFeedback,
+    isChoiceType,
+    selectedOption,
+    currentIndex,
+    advanceOrFinish,
+    handleSubmitChoice,
+  ]);
+
+  const beginEditQuiz = (quiz: QuizItem) => {
+    setEditingQuizId(quiz.id);
+    setEditQuestion(quiz.question);
+    setEditOptionsText((quiz.options ?? []).join("\n"));
+    setEditCorrectAnswer(quiz.correctAnswer);
+    setEditExplanation(quiz.explanation);
+    setEditDifficulty(normalizeQuizDifficulty(quiz.difficulty));
+    setConfirmDeleteQuizId(null);
+  };
+
+  const handleSaveQuizEdit = async (quiz: QuizItem) => {
+    if (
+      !editQuestion.trim() ||
+      !editCorrectAnswer.trim() ||
+      savingQuizEdit
+    ) {
+      return;
+    }
+    setSavingQuizEdit(true);
+    try {
+      const nowMs = new Date().getTime();
+      const parsedOptions =
+        quiz.format === "pilihan_ganda" || quiz.format === "benar_salah"
+          ? editOptionsText
+              .split("\n")
+              .map((line) => line.trim())
+              .filter(Boolean)
+          : undefined;
+
+      const patch: Partial<QuizItem> = {
+        question: editQuestion.trim(),
+        options:
+          parsedOptions && parsedOptions.length > 0 ? parsedOptions : quiz.options,
+        correctAnswer: editCorrectAnswer.trim(),
+        explanation: editExplanation.trim(),
+        difficulty: editDifficulty,
+        updatedAt: nowMs,
+      };
+
+      await db.quizzes.update(quiz.id, patch);
+
+      const applyPatch = (item: QuizItem): QuizItem =>
+        item.id === quiz.id ? { ...item, ...patch } : item;
+
+      setAllQuizzes((prev) => prev.map(applyPatch));
+      setDeck((prev) => prev.map(applyPatch));
+      setAnswers((prev) =>
+        prev.map((rec) =>
+          rec.quiz.id === quiz.id ? { ...rec, quiz: applyPatch(rec.quiz) } : rec
+        )
+      );
+      setEditingQuizId(null);
+      await onDataUpdated();
+    } finally {
+      setSavingQuizEdit(false);
+    }
+  };
+
+  const handleDeleteQuiz = async (quizId: string) => {
+    const nowMs = new Date().getTime();
+    await db.transaction("rw", [db.quizzes, db.modules], async () => {
+      await db.quizzes.delete(quizId);
+      const total = await db.quizzes
+        .where("moduleId")
+        .equals(moduleId)
+        .count();
+      await db.modules.update(moduleId, {
+        quizCount: total,
+        updatedAt: nowMs,
+      });
+    });
+
+    setAllQuizzes((prev) => prev.filter((q) => q.id !== quizId));
+    setDeck((prev) => prev.filter((q) => q.id !== quizId));
+    setAnswers((prev) => prev.filter((rec) => rec.quiz.id !== quizId));
+    setConfirmDeleteQuizId(null);
+    if (editingQuizId === quizId) setEditingQuizId(null);
+    await onDataUpdated();
   };
 
   const handleEssayAction = () => {
@@ -1291,50 +1444,207 @@ export function InterleavedQuiz({
           </div>
         </section>
 
-        {/* Full Question Review (Critical for Mode Ujian / akhir_sesi) */}
+        {/* Full Question Review (Critical for Mode Ujian / akhir_sesi) + Edit / Delete Quiz */}
         <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-5 sm:p-6 space-y-3">
-          <h3 className="text-sm font-bold text-[var(--text-primary)]">
-            Pembahasan Lengkap ({answers.length} Soal)
-          </h3>
-          {answers.map((ans, idx) => (
-            <div
-              key={`${ans.quiz.id}_${idx}`}
-              className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] p-4 space-y-2"
-            >
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div className="text-xs font-bold text-[var(--text-primary)] flex-1">
-                  {idx + 1}. {ans.quiz.question}
-                </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <DifficultyBadge difficulty={ans.quiz.difficulty} />
-                  <span
-                    className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-0.5 font-mono text-[10px] font-bold uppercase"
-                    style={{
-                      backgroundColor: ans.isCorrect
-                        ? "rgba(34, 197, 94, 0.16)"
-                        : "rgba(239, 68, 68, 0.16)",
-                      color: ans.isCorrect ? "#22c55e" : "#ef4444",
-                    }}
-                  >
-                    {ans.isCorrect
-                      ? "Benar"
-                      : ans.timedOut
-                        ? "Waktu Habis"
-                        : "Salah"}
-                  </span>
-                </div>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-bold text-[var(--text-primary)]">
+              Pembahasan Lengkap ({answers.length} Soal)
+            </h3>
+            <span className="font-mono text-[10px] text-[var(--text-muted)]">
+              Anda dapat mengedit typo atau menghapus soal langsung di sini
+            </span>
+          </div>
+
+          {answers.map((ans, idx) => {
+            const isEditing = editingQuizId === ans.quiz.id;
+            const quizNode = nodeMap.get(ans.quiz.nodeId);
+            return (
+              <div
+                key={`${ans.quiz.id}_${idx}`}
+                className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] p-4 space-y-2.5"
+              >
+                {isEditing ? (
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="font-mono text-[10px] font-bold uppercase text-[var(--text-muted)]">
+                        Edit Soal #{idx + 1}
+                      </span>
+                      <select
+                        aria-label="Tingkat Kesulitan Soal"
+                        value={editDifficulty}
+                        onChange={(e) =>
+                          setEditDifficulty(e.target.value as QuizDifficulty)
+                        }
+                        className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2 py-1 text-[11px] font-semibold text-[var(--text-primary)]"
+                      >
+                        <option value="easy">Mudah</option>
+                        <option value="medium">Sedang</option>
+                        <option value="hard">Sulit</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="text-[11px] font-bold text-[var(--text-primary)]">
+                        Pertanyaan
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={editQuestion}
+                        onChange={(e) => setEditQuestion(e.target.value)}
+                        className="mt-1 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent-bg)] focus:outline-none"
+                      />
+                    </div>
+
+                    {(ans.quiz.format === "pilihan_ganda" ||
+                      ans.quiz.format === "benar_salah") && (
+                      <div>
+                        <label className="text-[11px] font-bold text-[var(--text-primary)]">
+                          Opsi Jawaban (1 baris per opsi)
+                        </label>
+                        <textarea
+                          rows={4}
+                          value={editOptionsText}
+                          onChange={(e) => setEditOptionsText(e.target.value)}
+                          className="mt-1 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-2 font-mono text-xs text-[var(--text-primary)] focus:border-[var(--accent-bg)] focus:outline-none"
+                        />
+                      </div>
+                    )}
+
+                    <div>
+                      <label className="text-[11px] font-bold text-[var(--text-primary)]">
+                        Kunci Jawaban
+                      </label>
+                      <input
+                        type="text"
+                        value={editCorrectAnswer}
+                        onChange={(e) => setEditCorrectAnswer(e.target.value)}
+                        className="mt-1 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] focus:border-[var(--accent-bg)] focus:outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="text-[11px] font-bold text-[var(--text-primary)]">
+                        Pembahasan
+                      </label>
+                      <textarea
+                        rows={3}
+                        value={editExplanation}
+                        onChange={(e) => setEditExplanation(e.target.value)}
+                        className="mt-1 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent-bg)] focus:outline-none"
+                      />
+                    </div>
+
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setEditingQuizId(null)}
+                        className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-3 py-1.5 text-xs font-semibold text-[var(--text-secondary)]"
+                      >
+                        Batal
+                      </button>
+                      <button
+                        type="button"
+                        disabled={
+                          savingQuizEdit ||
+                          !editQuestion.trim() ||
+                          !editCorrectAnswer.trim()
+                        }
+                        onClick={() => void handleSaveQuizEdit(ans.quiz)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--accent-bg)] bg-[var(--accent-bg)] px-3.5 py-1.5 text-xs font-bold text-[var(--accent-fg)] disabled:opacity-40"
+                      >
+                        <Save className="h-3.5 w-3.5" />
+                        <span>Simpan Soal</span>
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="text-xs font-bold text-[var(--text-primary)] flex-1">
+                        {idx + 1}. {ans.quiz.question}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                        <DifficultyBadge difficulty={ans.quiz.difficulty} />
+                        <span
+                          className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-0.5 font-mono text-[10px] font-bold uppercase"
+                          style={{
+                            backgroundColor: ans.isCorrect
+                              ? "rgba(34, 197, 94, 0.16)"
+                              : "rgba(239, 68, 68, 0.16)",
+                            color: ans.isCorrect ? "#22c55e" : "#ef4444",
+                          }}
+                        >
+                          {ans.isCorrect
+                            ? "Benar"
+                            : ans.timedOut
+                              ? "Waktu Habis"
+                              : "Salah"}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => beginEditQuiz(ans.quiz)}
+                          aria-label={`Edit soal ${idx + 1}`}
+                          title="Edit Soal"
+                          className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2 py-0.5 text-[10px] font-semibold text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                        >
+                          <Pencil className="h-3 w-3" />
+                          <span>Edit</span>
+                        </button>
+                        {confirmDeleteQuizId === ans.quiz.id ? (
+                          <span className="inline-flex items-center gap-1 rounded-md border border-[#ef4444] bg-[rgba(239,68,68,0.12)] px-2 py-0.5 text-[10px] font-bold text-[#ef4444]">
+                            <button
+                              type="button"
+                              onClick={() => void handleDeleteQuiz(ans.quiz.id)}
+                              className="hover:underline"
+                            >
+                              Hapus?
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteQuizId(null)}
+                              aria-label="Batal hapus soal"
+                              className="text-[var(--text-secondary)]"
+                            >
+                              <X className="h-3 w-3" />
+                            </button>
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteQuizId(ans.quiz.id)}
+                            aria-label={`Hapus soal ${idx + 1}`}
+                            title="Hapus Soal"
+                            className="inline-flex items-center rounded-md border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-1 text-[var(--text-muted)] hover:border-[#ef4444] hover:text-[#ef4444]"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <div className="text-xs text-[var(--text-secondary)]">
+                      <strong>Jawaban Anda:</strong> {ans.userAnswer}
+                    </div>
+                    <div className="text-xs text-[var(--text-primary)]">
+                      <strong>Kunci Jawaban:</strong> {ans.quiz.correctAnswer}
+                    </div>
+                    <p className="border-t border-[var(--border-subtle)] pt-2 text-xs leading-relaxed text-[var(--text-secondary)]">
+                      {ans.quiz.explanation}
+                    </p>
+                    {!ans.isCorrect && (
+                      <ContextualExplain
+                        key={`review_explain_${ans.quiz.id}_${idx}`}
+                        topicTitle={quizNode?.title ?? activeModule.title}
+                        content={`Soal: ${ans.quiz.question}\nKunci Jawaban: ${ans.quiz.correctAnswer}\nPembahasan: ${ans.quiz.explanation}`}
+                        subjectDomain={activeModule.subjectDomain}
+                        language={activeModule.language}
+                        compact
+                      />
+                    )}
+                  </>
+                )}
               </div>
-              <div className="text-xs text-[var(--text-secondary)]">
-                <strong>Jawaban Anda:</strong> {ans.userAnswer}
-              </div>
-              <div className="text-xs text-[var(--text-primary)]">
-                <strong>Kunci Jawaban:</strong> {ans.quiz.correctAnswer}
-              </div>
-              <p className="border-t border-[var(--border-subtle)] pt-2 text-xs leading-relaxed text-[var(--text-secondary)]">
-                {ans.quiz.explanation}
-              </p>
-            </div>
-          ))}
+            );
+          })}
         </section>
       </div>
     );
@@ -1489,7 +1799,7 @@ export function InterleavedQuiz({
             })}
 
             {!instantFeedback && (
-              <div className="pt-2">
+              <div className="pt-2 space-y-1.5">
                 <button
                   type="button"
                   disabled={!selectedOption}
@@ -1502,7 +1812,16 @@ export function InterleavedQuiz({
                       : "Simpan & Soal Berikutnya"}
                   </span>
                   <ArrowRight className="h-4 w-4" />
+                  <kbd
+                    aria-hidden="true"
+                    className="hidden sm:inline-flex rounded border border-current/30 px-1.5 py-0.5 font-mono text-[10px] opacity-80"
+                  >
+                    Enter
+                  </kbd>
                 </button>
+                <div className="hidden sm:block text-center font-mono text-[10px] text-[var(--text-muted)]">
+                  Shortcut: tekan A–D (atau 1–4) untuk memilih opsi · Enter untuk lanjut
+                </div>
               </div>
             )}
           </div>
@@ -1621,6 +1940,16 @@ export function InterleavedQuiz({
             <div className="text-xs leading-relaxed text-[var(--text-primary)]">
               <RichContent content={currentQuiz.explanation} />
             </div>
+            {!instantFeedback.isCorrect && (
+              <ContextualExplain
+                key={`quiz_explain_${currentQuiz.id}_${currentIndex}`}
+                topicTitle={currentNode?.title ?? activeModule.title}
+                content={`Soal: ${currentQuiz.question}\nKunci Jawaban: ${currentQuiz.correctAnswer}\nPembahasan: ${currentQuiz.explanation}`}
+                subjectDomain={activeModule.subjectDomain}
+                language={activeModule.language}
+                compact
+              />
+            )}
             <button
               type="button"
               onClick={() => advanceOrFinish(currentIndex + 1)}
@@ -1632,6 +1961,12 @@ export function InterleavedQuiz({
                   : "Soal Berikutnya"}
               </span>
               <ArrowRight className="h-3.5 w-3.5" />
+              <kbd
+                aria-hidden="true"
+                className="hidden sm:inline-flex rounded border border-current/30 px-1.5 py-0.5 font-mono text-[10px] opacity-80"
+              >
+                Enter
+              </kbd>
             </button>
           </div>
         )}

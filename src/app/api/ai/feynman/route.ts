@@ -251,6 +251,7 @@ export async function POST(req: Request) {
       task: async (candidate) => {
         const { object } = await generateObject({
           model: candidate.model,
+          maxRetries: 0,
           schema: FeynmanEvaluationSchema,
           schemaName: "AlbetLearnFeynmanEvaluation",
           schemaDescription:

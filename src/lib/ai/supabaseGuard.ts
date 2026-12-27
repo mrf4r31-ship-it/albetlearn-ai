@@ -110,7 +110,7 @@ export async function resolveActorQuota(request: Request): Promise<AiActorQuota>
 
 export async function recordAiUsage(params: {
   actor: AiActorQuota;
-  endpoint: "ingest" | "quiz-gen" | "feynman";
+  endpoint: "ingest" | "quiz-gen" | "feynman" | "explain";
   engineUsed: string;
 }): Promise<number> {
   const { actor, endpoint, engineUsed } = params;

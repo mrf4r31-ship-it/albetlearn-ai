@@ -6,6 +6,8 @@ import {
   AlertCircle,
   BarChart3,
   BrainCircuit,
+  ChevronDown,
+  Compass,
   FileUp,
   Home,
   Maximize2,
@@ -28,8 +30,12 @@ import { StudyAnalytics } from "@/components/analytics/StudyAnalytics";
 import { AuthProvider, useAuth } from "@/components/auth/AuthProvider";
 import { AuthModal } from "@/components/auth/AuthModal";
 import { AccountMenu } from "@/components/auth/AccountMenu";
+import { QuickOnboardingModal } from "@/components/onboarding/QuickOnboardingModal";
+import { LandingShowcase } from "@/components/landing/LandingShowcase";
 
-type ShellView = "home" | "upload" | "analytics" | "mode";
+const WORKSPACE_ENTERED_KEY = "albetlearn-entered-workspace-v1";
+
+type ShellView = "landing" | "home" | "upload" | "analytics" | "mode";
 
 interface HeaderAiStatus {
   connected: boolean;
@@ -75,7 +81,7 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
   const { user, notifyLocalChange, authNotice, clearAuthNotice } = useAuth();
   const [aiStatus, setAiStatus] = useState<HeaderAiStatus | null>(null);
 
-  const [activeView, setActiveView] = useState<ShellView>("home");
+  const [activeView, setActiveView] = useState<ShellView>("landing");
   const [selectedMode, setSelectedMode] = useState<LearningModeId>("graph");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTabId>("modes");
@@ -90,6 +96,53 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
   useEffect(() => {
     void useSettingsStore.persist.rehydrate();
   }, []);
+
+  // Restore workspace view for returning users unless explicitly visiting a landing anchor (#fitur, etc.)
+  useEffect(() => {
+    let active = true;
+    Promise.resolve().then(() => {
+      if (!active) return;
+      try {
+        const hash = window.location.hash;
+        const isLandingAnchor =
+          hash === "#fitur" ||
+          hash === "#format" ||
+          hash === "#cara-kerja" ||
+          hash === "#faq";
+        if (isLandingAnchor) {
+          setActiveView("landing");
+          return;
+        }
+        const entered = window.localStorage.getItem(WORKSPACE_ENTERED_KEY);
+        if (entered === "1") {
+          setActiveView("home");
+        }
+      } catch {
+        // Ignore storage restrictions
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Auto-enter workspace after completing login from Landing
+  useEffect(() => {
+    if (!user) return;
+    let active = true;
+    Promise.resolve().then(() => {
+      if (!active) return;
+      try {
+        window.localStorage.setItem(WORKSPACE_ENTERED_KEY, "1");
+      } catch {
+        // Ignore
+      }
+      setActiveView((prev) => (prev === "landing" ? "home" : prev));
+    });
+    return () => {
+      active = false;
+    };
+  }, [user]);
 
   // Apply appearance settings (theme, textSize, reducedMotion) directly to <html>
   useEffect(() => {
@@ -249,6 +302,20 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
     setActiveView("mode");
   };
 
+  const handleEnterWorkspace = useCallback(() => {
+    try {
+      window.localStorage.setItem(WORKSPACE_ENTERED_KEY, "1");
+    } catch {
+      // Ignore
+    }
+    setActiveView("home");
+  }, []);
+
+  const handleOpenLandingShowcase = useCallback(() => {
+    setActiveView("landing");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }, []);
+
   const handleQuickLoadDemo = async () => {
     const saved = await saveModuleOutputToDb(DEMO_MODULE_OUTPUT, {
       sourceType: "text",
@@ -263,6 +330,11 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
     await refreshDatabase(saved.id);
     setActiveModuleId(saved.id);
     setAllModulesRecall(false);
+    try {
+      window.localStorage.setItem(WORKSPACE_ENTERED_KEY, "1");
+    } catch {
+      // Ignore
+    }
     setActiveView("mode");
   };
 
@@ -275,8 +347,21 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
     }
   };
 
+  if (activeView === "landing") {
+    return (
+      <MotionConfig reducedMotion={appearance.reducedMotion ? "always" : "user"}>
+        <LandingShowcase
+          moduleCount={modules.length}
+          onStartLearning={handleEnterWorkspace}
+          onLoadDemoAndStart={handleQuickLoadDemo}
+        />
+      </MotionConfig>
+    );
+  }
+
   return (
     <MotionConfig reducedMotion={appearance.reducedMotion ? "always" : "user"}>
+      <QuickOnboardingModal />
       <div className="flex min-h-dvh w-full bg-[var(--surface-bg)] text-[var(--text-primary)]">
         {/* Desktop Sidebar (hidden in Mode Zen) */}
         {!appearance.zenMode && (
@@ -410,6 +495,15 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
 
               <button
                 type="button"
+                onClick={handleOpenLandingShowcase}
+                className="flex w-full items-center gap-2 rounded-xl border border-transparent px-3 py-2 text-xs font-semibold text-[var(--text-secondary)] transition-colors hover:border-[var(--border-subtle)] hover:bg-[var(--surface-bg)] hover:text-[var(--text-primary)]"
+              >
+                <Compass className="h-3.5 w-3.5 text-[var(--highlight)]" />
+                <span>Halaman Fitur (#fitur)</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={() => handleOpenSettings()}
                 className="flex w-full items-center justify-between rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3 py-2.5 text-xs font-semibold text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-hover)]"
               >
@@ -450,9 +544,31 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
                   <span className="font-mono text-[10px] uppercase tracking-widest text-[var(--text-muted)]">
                     Modul
                   </span>
-                  <span className="truncate max-w-[240px] rounded-md border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2 py-0.5 font-semibold text-[var(--text-primary)]">
-                    {activeModule ? activeModule.title : "Belum dipilih"}
-                  </span>
+                  {modules.length > 0 ? (
+                    <div className="relative flex items-center">
+                      <select
+                        aria-label="Pilih Modul Aktif"
+                        value={activeModule?.id ?? ""}
+                        onChange={(e) => {
+                          if (e.target.value) {
+                            handleSelectModule(e.target.value, false);
+                          }
+                        }}
+                        className="max-w-[260px] cursor-pointer appearance-none truncate rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] py-1 pl-2.5 pr-7 text-xs font-semibold text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent-bg)] focus:outline-none"
+                      >
+                        {modules.map((mod) => (
+                          <option key={mod.id} value={mod.id}>
+                            {mod.title}
+                          </option>
+                        ))}
+                      </select>
+                      <ChevronDown className="pointer-events-none absolute right-2 h-3.5 w-3.5 text-[var(--text-muted)]" />
+                    </div>
+                  ) : (
+                    <span className="truncate max-w-[240px] rounded-md border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2 py-0.5 font-semibold text-[var(--text-primary)]">
+                      Belum dipilih
+                    </span>
+                  )}
                 </div>
               )}
 
@@ -507,14 +623,14 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
             </div>
 
             {/* Right Controls */}
-            <div className="flex items-center gap-1.5 sm:gap-2">
+            <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
               {aiStatus && (
                 <span
                   title={`Status Mesin AI: ${aiStatus.modeLabel}`}
-                  className="hidden xl:inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2.5 py-1.5 font-mono text-[10px] font-semibold text-[var(--text-secondary)]"
+                  className="hidden xl:inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2.5 py-1.5 font-mono text-[10px] font-semibold text-[var(--text-secondary)]"
                 >
                   <span
-                    className="h-1.5 w-1.5 rounded-full"
+                    className="h-1.5 w-1.5 shrink-0 rounded-full"
                     style={{
                       backgroundColor: aiStatus.connected
                         ? "var(--status-ok)"
@@ -557,7 +673,7 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
                 type="button"
                 onClick={() => updateAppearance({ zenMode: !appearance.zenMode })}
                 title={appearance.zenMode ? "Keluar Mode Zen" : "Aktifkan Mode Zen"}
-                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                className={`inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
                   appearance.zenMode
                     ? "border-[var(--accent-bg)] bg-[var(--accent-bg)] text-[var(--accent-fg)]"
                     : "border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
@@ -579,7 +695,7 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
                 type="button"
                 onClick={() => handleOpenSettings()}
                 aria-label="Buka Settings Studio"
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-panel)] px-2.5 py-1.5 text-xs font-semibold text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-hover)] sm:px-3"
+                className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-panel)] px-2.5 py-1.5 text-xs font-semibold text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-hover)] sm:px-3"
               >
                 <SlidersHorizontal className="h-3.5 w-3.5" />
                 <span className="hidden sm:inline">Settings</span>

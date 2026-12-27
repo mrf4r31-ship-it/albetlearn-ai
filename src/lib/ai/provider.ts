@@ -51,6 +51,60 @@ interface PoolKeyRow {
 const COOLDOWN_MS = 15 * 60 * 1000; // 15 minutes
 const OLLAMA_PROBE_TIMEOUT_MS = 1500;
 
+const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
+const FALLBACK_GEMINI_MODEL = "gemini-3.5-flash";
+const DEFAULT_GROQ_MODEL = "llama-3.1-8b-instant";
+const DEFAULT_OPENROUTER_MODEL = "google/gemini-2.0-flash-001";
+
+const DEPRECATED_MODEL_MAP: Record<
+  "gemini" | "groq" | "openrouter",
+  Record<string, string>
+> = {
+  gemini: {
+    "gemini-2.5-flash": DEFAULT_GEMINI_MODEL,
+    "gemini-2.5-flash-lite": DEFAULT_GEMINI_MODEL,
+    "gemini-2.5-pro": FALLBACK_GEMINI_MODEL,
+    "gemini-2.0-flash": DEFAULT_GEMINI_MODEL,
+    "gemini-1.5-flash": DEFAULT_GEMINI_MODEL,
+    "gemini-1.5-pro": FALLBACK_GEMINI_MODEL,
+  },
+  groq: {
+    "llama-3.3-70b-versatile": DEFAULT_GROQ_MODEL,
+    "llama3-70b-8192": DEFAULT_GROQ_MODEL,
+    "llama3-8b-8192": DEFAULT_GROQ_MODEL,
+  },
+  openrouter: {
+    "google/gemini-2.5-flash": DEFAULT_OPENROUTER_MODEL,
+  },
+};
+
+/**
+ * Automatically maps deprecated/legacy model names from Supabase `ai_provider_keys`
+ * or server environment variables to active production models.
+ */
+export function normalizeModelId(
+  provider: "gemini" | "groq" | "openrouter",
+  rawModelId?: string | null
+): string | undefined {
+  const trimmed = rawModelId?.trim();
+  if (!trimmed) return undefined;
+  const mapped = DEPRECATED_MODEL_MAP[provider][trimmed.toLowerCase()];
+  return mapped ?? trimmed;
+}
+
+function resolveGeminiModelSequence(customModelId?: string | null): string[] {
+  const normalized =
+    normalizeModelId("gemini", customModelId) ||
+    normalizeModelId("gemini", process.env.GEMINI_MODEL) ||
+    DEFAULT_GEMINI_MODEL;
+
+  const sequence = [normalized];
+  if (normalized !== FALLBACK_GEMINI_MODEL) {
+    sequence.push(FALLBACK_GEMINI_MODEL);
+  }
+  return sequence;
+}
+
 function isRateLimitError(error: unknown): boolean {
   const msg = error instanceof Error ? error.message : String(error ?? "");
   return /429|RESOURCE_EXHAUSTED|rate[_\s-]?limit|quota|too many requests/i.test(
@@ -92,9 +146,9 @@ function buildModelForProvider(
 ): Omit<ResolvedCandidate, "id" | "tier" | "usageCount"> {
   if (provider === "gemini") {
     const modelId =
-      customModelId?.trim() ||
-      process.env.GEMINI_MODEL?.trim() ||
-      "gemini-2.5-flash";
+      normalizeModelId("gemini", customModelId) ||
+      normalizeModelId("gemini", process.env.GEMINI_MODEL) ||
+      DEFAULT_GEMINI_MODEL;
     const google = createGoogleGenerativeAI({ apiKey });
     return {
       provider: "gemini",
@@ -111,9 +165,9 @@ function buildModelForProvider(
     const modelId =
       hasImage && visionModel
         ? visionModel
-        : customModelId?.trim() ||
-          process.env.GROQ_MODEL?.trim() ||
-          "llama-3.3-70b-versatile";
+        : normalizeModelId("groq", customModelId) ||
+          normalizeModelId("groq", process.env.GROQ_MODEL) ||
+          DEFAULT_GROQ_MODEL;
     const groq = createOpenAI({ name: "groq", apiKey, baseURL });
     return {
       provider: "groq",
@@ -127,9 +181,9 @@ function buildModelForProvider(
   const baseURL =
     process.env.OPENROUTER_BASE_URL?.trim() || "https://openrouter.ai/api/v1";
   const modelId =
-    customModelId?.trim() ||
-    process.env.OPENROUTER_MODEL?.trim() ||
-    "google/gemini-2.0-flash-001";
+    normalizeModelId("openrouter", customModelId) ||
+    normalizeModelId("openrouter", process.env.OPENROUTER_MODEL) ||
+    DEFAULT_OPENROUTER_MODEL;
   const openrouter = createOpenAI({ name: "openrouter", apiKey, baseURL });
   return {
     provider: "openrouter",
@@ -179,6 +233,26 @@ async function loadTier1PoolCandidates(
         continue;
       }
       if (!row.api_key?.trim()) continue;
+
+      if (prov === "gemini") {
+        const geminiModels = resolveGeminiModelSequence(row.model_id);
+        for (const modelId of geminiModels) {
+          const built = buildModelForProvider(
+            "gemini",
+            row.api_key.trim(),
+            modelId,
+            hasImage
+          );
+          candidates.push({
+            id: row.id,
+            tier: 1,
+            usageCount: row.usage_count ?? 0,
+            ...built,
+          });
+        }
+        continue;
+      }
+
       const built = buildModelForProvider(
         prov,
         row.api_key.trim(),
@@ -254,11 +328,15 @@ function loadTier2EnvCandidates(hasImage: boolean): ResolvedCandidate[] {
   const aliasGemini = process.env.GEMINI_API_KEY?.trim();
   if (aliasGemini) geminiKeysSet.add(aliasGemini);
 
+  const geminiModels = resolveGeminiModelSequence(process.env.GEMINI_MODEL);
+
   for (const key of geminiKeysSet) {
-    list.push({
-      tier: 2,
-      ...buildModelForProvider("gemini", key, null, hasImage),
-    });
+    for (const modelId of geminiModels) {
+      list.push({
+        tier: 2,
+        ...buildModelForProvider("gemini", key, modelId, hasImage),
+      });
+    }
   }
 
   const groqKey = process.env.GROQ_API_KEY?.trim();
@@ -343,7 +421,11 @@ export async function executeWithAutoConnectAI<T>(options: {
 
   // Tier 1: Supabase Pool
   const tier1 = await loadTier1PoolCandidates(hasImage);
+  const cooledDownKeyIds = new Set<string>();
   for (const candidate of tier1) {
+    if (candidate.id && cooledDownKeyIds.has(candidate.id)) {
+      continue;
+    }
     try {
       const data = await task(candidate);
       if (candidate.id) {
@@ -360,6 +442,7 @@ export async function executeWithAutoConnectAI<T>(options: {
         `[AlbetLearn AI] Tier 1 (${candidate.provider}/${candidate.modelId}) failover: ${safeErr}`
       );
       if (candidate.id && isRateLimitError(err)) {
+        cooledDownKeyIds.add(candidate.id);
         await markPoolKeyCooldown(candidate.id, safeErr);
       }
     }

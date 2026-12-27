@@ -202,7 +202,7 @@ export const IngestSettingsSchema = z.object({
     tutorStyle: z.enum(["socratic", "langsung", "analogi"]),
     targetNodeCount: z.number().int().min(3).max(30),
     targetCardCount: z.number().int().min(0).max(60),
-    targetQuizCount: z.number().int().min(0).max(40),
+    targetQuizCount: z.number().int().min(0).max(40).optional(),
   }),
   cognitive: z
     .object({

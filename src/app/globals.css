@@ -3,51 +3,63 @@
 
 :root,
 html[data-theme="dark"] {
-  --surface-bg: #0c0c0e;
-  --surface-panel: #131316;
-  --surface-elevated: #1b1b20;
-  --surface-hover: #24242b;
-  --border-subtle: #27272f;
-  --border-strong: #464653;
-  --text-primary: #fafafa;
-  --text-secondary: #a1a1aa;
-  --text-muted: #71717a;
-  --accent-bg: #fafafa;
-  --accent-fg: #09090b;
+  --surface-bg: #060d1f;
+  --surface-panel: #0c1730;
+  --surface-elevated: #132347;
+  --surface-hover: #1b3160;
+  --border-subtle: #1e3460;
+  --border-strong: #2e4d8a;
+  --text-primary: #f1f5f9;
+  --text-secondary: #94a3b8;
+  --text-muted: #7b91b0;
+  --accent-bg: #2563eb;
+  --accent-fg: #f8fafc;
+  --accent-hover: #1d4ed8;
+  --highlight: #38bdf8;
+  --highlight-soft: rgba(56, 189, 248, 0.14);
+  --accent-soft: rgba(37, 99, 235, 0.18);
   --status-ok: #22c55e;
   --status-warn: #f59e0b;
   color-scheme: dark;
 }
 
 html[data-theme="amoled"] {
-  --surface-bg: #000000;
-  --surface-panel: #050506;
-  --surface-elevated: #0d0d10;
-  --surface-hover: #17171c;
-  --border-subtle: #202027;
-  --border-strong: #40404c;
-  --text-primary: #ffffff;
-  --text-secondary: #b4b4be;
-  --text-muted: #7a7a86;
-  --accent-bg: #ffffff;
-  --accent-fg: #000000;
+  --surface-bg: #020612;
+  --surface-panel: #070e20;
+  --surface-elevated: #0d1936;
+  --surface-hover: #14264f;
+  --border-subtle: #172a50;
+  --border-strong: #27437a;
+  --text-primary: #f8fafc;
+  --text-secondary: #a5b4ce;
+  --text-muted: #7c90b2;
+  --accent-bg: #2563eb;
+  --accent-fg: #ffffff;
+  --accent-hover: #1d4ed8;
+  --highlight: #38bdf8;
+  --highlight-soft: rgba(56, 189, 248, 0.16);
+  --accent-soft: rgba(37, 99, 235, 0.22);
   --status-ok: #4ade80;
   --status-warn: #fbbf24;
   color-scheme: dark;
 }
 
 html[data-theme="light"] {
-  --surface-bg: #ffffff;
-  --surface-panel: #f7f7f8;
-  --surface-elevated: #efeff2;
-  --surface-hover: #e4e4e9;
-  --border-subtle: #d4d4dc;
-  --border-strong: #18181b;
-  --text-primary: #09090b;
-  --text-secondary: #3f3f46;
-  --text-muted: #63636e;
-  --accent-bg: #09090b;
+  --surface-bg: #f4f8ff;
+  --surface-panel: #ffffff;
+  --surface-elevated: #e8f0fe;
+  --surface-hover: #dce8fc;
+  --border-subtle: #cbd9f2;
+  --border-strong: #0f2a6b;
+  --text-primary: #0b1733;
+  --text-secondary: #334a75;
+  --text-muted: #4b638f;
+  --accent-bg: #0f2a6b;
   --accent-fg: #ffffff;
+  --accent-hover: #173a8a;
+  --highlight: #2563eb;
+  --highlight-soft: rgba(37, 99, 235, 0.1);
+  --accent-soft: rgba(15, 42, 107, 0.1);
   --status-ok: #15803d;
   --status-warn: #b45309;
   color-scheme: light;
@@ -63,6 +75,10 @@ html[data-text-size="md"] {
 
 html[data-text-size="lg"] {
   font-size: 18px;
+}
+
+html {
+  scroll-behavior: smooth;
 }
 
 html[data-reduced-motion="true"] *,
@@ -86,7 +102,7 @@ body {
   color: var(--text-primary);
 }
 
-/* Custom high-contrast range slider */
+/* Custom high-contrast Deep Navy range slider */
 input[type="range"].albet-slider {
   -webkit-appearance: none;
   appearance: none;
@@ -102,7 +118,7 @@ input[type="range"].albet-slider::-webkit-slider-thumb {
   width: 18px;
   height: 18px;
   border-radius: 9999px;
-  background: var(--accent-bg);
+  background: var(--highlight);
   border: 2px solid var(--surface-bg);
   cursor: pointer;
 }
@@ -111,12 +127,12 @@ input[type="range"].albet-slider::-moz-range-thumb {
   width: 18px;
   height: 18px;
   border-radius: 9999px;
-  background: var(--accent-bg);
+  background: var(--highlight);
   border: 2px solid var(--surface-bg);
   cursor: pointer;
 }
 
-/* React Flow theme integration for high-contrast themes */
+/* React Flow theme integration for Deep Navy themes */
 .albet-flow .react-flow__controls {
   border: 1px solid var(--border-strong);
   border-radius: 12px;
@@ -145,7 +161,7 @@ input[type="range"].albet-slider::-moz-range-thumb {
   display: none;
 }
 
-/* Minimalist high-contrast syntax highlighting & KaTeX tweaks */
+/* Deep Navy high-contrast syntax highlighting & KaTeX tweaks */
 .albet-markdown .katex-display {
   overflow-x: auto;
   padding: 0.5rem 0;
@@ -154,7 +170,7 @@ input[type="range"].albet-slider::-moz-range-thumb {
 .albet-markdown .hljs-keyword,
 .albet-markdown .hljs-selector-tag,
 .albet-markdown .hljs-built_in {
-  color: #60a5fa;
+  color: #38bdf8;
   font-weight: 600;
 }
 
@@ -175,7 +191,7 @@ input[type="range"].albet-slider::-moz-range-thumb {
 
 html[data-theme="light"] .albet-markdown .hljs-keyword,
 html[data-theme="light"] .albet-markdown .hljs-built_in {
-  color: #1d4ed8;
+  color: #0f2a6b;
 }
 
 html[data-theme="light"] .albet-markdown .hljs-string {
@@ -184,4 +200,17 @@ html[data-theme="light"] .albet-markdown .hljs-string {
 
 html[data-theme="light"] .albet-markdown .hljs-number {
   color: #b45309;
+}
+
+/* Subtle Deep Navy atmospheric glow utility */
+.navy-hero-glow {
+  background-image:
+    radial-gradient(60% 45% at 50% 0%, rgba(37, 99, 235, 0.22), transparent 72%),
+    radial-gradient(40% 35% at 85% 20%, rgba(56, 189, 248, 0.12), transparent 70%);
+}
+
+html[data-theme="light"] .navy-hero-glow {
+  background-image:
+    radial-gradient(60% 45% at 50% 0%, rgba(37, 99, 235, 0.1), transparent 72%),
+    radial-gradient(40% 35% at 85% 20%, rgba(15, 42, 107, 0.08), transparent 70%);
 }

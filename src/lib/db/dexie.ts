@@ -74,6 +74,7 @@ export interface ConceptNode {
   summary: string;
   microLesson?: string;
   workedExample?: string;
+  personalNotes?: string;
   examWeight?: number;
   keyPoints: string[];
   difficulty: 1 | 2 | 3 | 4 | 5;
@@ -193,6 +194,15 @@ export class AlbetLearnDB extends Dexie {
     });
 
     this.version(2).stores({
+      modules: "id, title, sourceType, subjectDomain, createdAt, updatedAt",
+      nodes: "id, moduleId, masteryScore, unlocked, updatedAt",
+      edges: "id, moduleId, sourceNodeId, targetNodeId, weight",
+      flashcards: "id, moduleId, nodeId, due, state, stability, difficulty",
+      quizzes: "id, moduleId, nodeId, format, difficulty, misconceptionCount",
+      studyLogs: "id, moduleId, nodeId, mode, rating, confidence, createdAt",
+    });
+
+    this.version(3).stores({
       modules: "id, title, sourceType, subjectDomain, createdAt, updatedAt",
       nodes: "id, moduleId, masteryScore, unlocked, updatedAt",
       edges: "id, moduleId, sourceNodeId, targetNodeId, weight",

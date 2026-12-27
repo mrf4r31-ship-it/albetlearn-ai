@@ -1,5 +1,31 @@
 import fs from "node:fs";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+
+async function enterWorkspaceIfLanding(page: Page) {
+  const startBtn = page
+    .getByRole("button", { name: /^Mulai Belajar Gratis$/i })
+    .first();
+  try {
+    await startBtn.waitFor({ state: "visible", timeout: 2500 });
+    await startBtn.click();
+  } catch {
+    // Already inside workspace
+  }
+}
+
+async function dismissOnboardingIfVisible(page: Page) {
+  await enterWorkspaceIfLanding(page);
+  const onboardingDialog = page.getByRole("dialog", {
+    name: /Onboarding Cepat AlbetLearn\.ai/i,
+  });
+  try {
+    await onboardingDialog.waitFor({ state: "visible", timeout: 2500 });
+    await onboardingDialog.getByRole("button", { name: /^Lewati$/i }).click();
+    await expect(onboardingDialog).toBeHidden();
+  } catch {
+    // Already dismissed
+  }
+}
 
 test.describe("AlbetLearn.ai v2.0 End-to-End Suite", () => {
   test("Alur lengkap Mode Tamu: Focus Home, Demo Instan, Persist Preset & Tema, Active Recall (Salah+Yakin), Kuis Diagnosis, Analitik & Export JSON", async ({
@@ -19,6 +45,7 @@ test.describe("AlbetLearn.ai v2.0 End-to-End Suite", () => {
 
     // 1. Focus Home tampil di Mode Tamu tanpa error
     await page.goto("/");
+    await dismissOnboardingIfVisible(page);
     await expect(
       page.getByText(/Focus Home · AlbetLearn\.ai/i)
     ).toBeVisible();
@@ -36,7 +63,10 @@ test.describe("AlbetLearn.ai v2.0 End-to-End Suite", () => {
       .click();
 
     await expect(
-      page.getByText(/Neuroplastisitas & Ilmu Memori Adaptif/i).first()
+      page
+        .getByRole("main")
+        .getByText(/Neuroplastisitas & Ilmu Memori Adaptif/i)
+        .first()
     ).toBeVisible({ timeout: 10_000 });
     await expect(
       page.getByRole("button", { name: /Tes Diagnostik Cepat/i })
@@ -224,6 +254,7 @@ test.describe("AlbetLearn.ai v2.0 End-to-End Suite", () => {
     });
 
     await page.goto("/");
+    await dismissOnboardingIfVisible(page);
 
     // Cek AuthModal (Google OAuth + Email/Password + Lanjut sebagai Tamu)
     await page
@@ -291,6 +322,7 @@ test.describe("AlbetLearn.ai v2.0 End-to-End Suite", () => {
     });
 
     await page.goto("/");
+    await dismissOnboardingIfVisible(page);
 
     // Muat Modul Demo Instan dari Upload Hub
     const nav = page.getByRole("navigation", { name: "Navigasi Utama" });
@@ -339,6 +371,192 @@ test.describe("AlbetLearn.ai v2.0 End-to-End Suite", () => {
     const dialog = page.getByRole("dialog", { name: "Settings Studio" });
     await dialog.getByRole("tab", { name: /Sesi|Kuis, Feynman/i }).click();
     await expect(dialog.getByText(/6 soal/i)).toBeVisible();
+
+    expect(pageErrors, `Page errors: ${pageErrors.join("; ")}`).toEqual([]);
+    expect(
+      consoleErrors,
+      `Console errors: ${consoleErrors.join("; ")}`
+    ).toEqual([]);
+  });
+
+  test("Milestone 10: Onboarding Skip, Catatan Pribadi, Edit Kartu, Shortcut Keyboard, & Jelaskan Lebih Sederhana tanpa console error", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    const pageErrors: string[] = [];
+
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => {
+      pageErrors.push(err.message);
+    });
+
+    // 1. Masuk ke workspace dari Landing -> Onboarding Cepat muncul pada kunjungan pertama & bisa dilewati
+    await page.goto("/");
+    await enterWorkspaceIfLanding(page);
+    const onboarding = page.getByRole("dialog", {
+      name: /Onboarding Cepat AlbetLearn\.ai/i,
+    });
+    await expect(onboarding).toBeVisible({ timeout: 10_000 });
+    await onboarding.getByRole("button", { name: /^Lewati$/i }).click();
+    await expect(onboarding).toBeHidden();
+
+    // Muat Modul Demo Instan lalu buka Knowledge Graph
+    const nav = page.getByRole("navigation", { name: "Navigasi Utama" });
+    await nav.getByRole("button", { name: /Upload Hub/i }).click();
+    await page
+      .getByRole("button", { name: /Muat Modul Demo Instan/i })
+      .first()
+      .click();
+    await expect(
+      page.getByRole("button", { name: /^Buka Modul$/i })
+    ).toBeVisible({ timeout: 10_000 });
+    await page.getByRole("button", { name: /^Buka Modul$/i }).click();
+
+    // Verifikasi Dropdown Switcher Modul di Header
+    const moduleSwitcher = page.getByRole("combobox", {
+      name: /Pilih Modul Aktif/i,
+    });
+    await expect(moduleSwitcher).toBeVisible();
+
+    // 2. Klik salah satu node di Knowledge Graph -> Catatan Pribadi + Jelaskan Lebih Sederhana
+    await page.locator(".react-flow__node").first().click();
+    const notesBox = page.getByRole("textbox", { name: /Catatan Pribadi/i });
+    await expect(notesBox).toBeVisible({ timeout: 10_000 });
+    await notesBox.fill("Pengingat ujian: ulangi konsep ini setiap malam.");
+    await notesBox.blur();
+    await expect(page.getByText(/Tersimpan otomatis/i)).toBeVisible({
+      timeout: 5_000,
+    });
+
+    // Klik tombol "Bingung? Jelaskan Lebih Sederhana" di drawer node
+    await page
+      .getByRole("button", { name: /Bingung\? Jelaskan Lebih Sederhana/i })
+      .click();
+    await expect(
+      page.getByTestId("contextual-explain-result")
+    ).toBeVisible({ timeout: 15_000 });
+
+    // Tutup drawer node
+    await page.getByRole("button", { name: /Tutup panel konsep/i }).click();
+
+    // 3. Pindah ke Active Recall -> Edit Kartu + Keyboard Shortcut + Jelaskan Lebih Sederhana
+    await nav.getByRole("button", { name: /Active Recall FSRS/i }).click();
+    await page.getByRole("button", { name: /^Edit Kartu$/i }).click();
+
+    const editDialog = page.getByRole("dialog", {
+      name: /Edit Kartu Flashcard/i,
+    });
+    await expect(editDialog).toBeVisible();
+    const frontEdit = editDialog.getByRole("textbox", {
+      name: /Edit Sisi Depan Kartu/i,
+    });
+    await frontEdit.fill("Kartu hasil edit: Apa inti {{Neuroplastisitas}}?");
+    await editDialog.getByRole("button", { name: /Simpan Perubahan/i }).click();
+    await expect(editDialog).toBeHidden();
+    await expect(page.getByText(/Kartu hasil edit:/i)).toBeVisible();
+
+    // Gunakan keyboard shortcut: '3' (Yakin) -> Space (buka jawaban)
+    await page.keyboard.press("3");
+    await page.keyboard.press("Space");
+    await expect(
+      page.getByRole("button", { name: /Bingung\? Jelaskan Lebih Sederhana/i })
+    ).toBeVisible();
+
+    // Reload untuk memastikan flag onboarding tetap tersimpan (tidak muncul lagi)
+    await page.reload();
+    await expect(
+      page.getByRole("dialog", { name: /Onboarding Cepat AlbetLearn\.ai/i })
+    ).toHaveCount(0);
+
+    expect(pageErrors, `Page errors: ${pageErrors.join("; ")}`).toEqual([]);
+    expect(
+      consoleErrors,
+      `Console errors: ${consoleErrors.join("; ")}`
+    ).toEqual([]);
+  });
+
+  test("Deep Navy Design System & Landing Showcase #fitur interaktif (desktop & mobile) tanpa console error", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    const pageErrors: string[] = [];
+
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => {
+      pageErrors.push(err.message);
+    });
+
+    // 1. Buka /#fitur & verifikasi tema default Deep Navy (#060d1f)
+    await page.goto("/#fitur");
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+    const bgColor = await page.evaluate(
+      () => getComputedStyle(document.body).backgroundColor
+    );
+    expect(bgColor).toBe("rgb(6, 13, 31)");
+
+    await expect(
+      page.getByRole("heading", {
+        name: /Semua Mode Belajar dalam Satu Sistem Terpadu/i,
+      })
+    ).toBeVisible();
+
+    // 2. Uji 5 tab interactive feature showcase di #fitur
+    const tablist = page.getByRole("tablist", {
+      name: /Showcase Fitur AlbetLearn\.ai/i,
+    });
+    await tablist
+      .getByRole("tab", { name: /Knowledge Graph & FIRe/i })
+      .click();
+    await expect(
+      page.getByText(/SIMULASI PETA PRASYARAT & FIRE/i)
+    ).toBeVisible();
+
+    await tablist.getByRole("tab", { name: /Active Recall FSRS/i }).click();
+    await expect(
+      page.getByText(/COBA BALIK KARTU CLOZE INTERAKTIF/i)
+    ).toBeVisible();
+    await page.getByRole("button", { name: /Klik untuk balik/i }).click();
+    await expect(page.getByText(/Long-Term Potentiation \(LTP\)/i)).toBeVisible();
+
+    await tablist
+      .getByRole("tab", { name: /Kuis Adaptif & Diagnosis/i })
+      .click();
+    await expect(
+      page.getByText(/ATUR KESULITAN & JUMLAH SOAL \(3–30\)/i)
+    ).toBeVisible();
+
+    await tablist.getByRole("tab", { name: /Feynman AI & Cram H-1/i }).click();
+    await expect(
+      page.getByText(/TUTOR SOCRATIC & DRILL CRAM H-1/i)
+    ).toBeVisible();
+
+    // 3. Uji toggle Light Navy (#f4f8ff) lalu kembali ke Deep Navy (#060d1f)
+    const themeToggle = page.getByRole("button", {
+      name: /Ganti tema Deep Navy atau Light Navy/i,
+    });
+    await themeToggle.click();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+    const lightBg = await page.evaluate(
+      () => getComputedStyle(document.body).backgroundColor
+    );
+    expect(lightBg).toBe("rgb(244, 248, 255)");
+
+    await themeToggle.click();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+
+    // 4. Jalur masuk 1-klik "Mulai Belajar Gratis" ke Workspace utama
+    await page
+      .getByRole("button", { name: /^Mulai Belajar Gratis$/i })
+      .first()
+      .click();
+    await dismissOnboardingIfVisible(page);
+    await expect(
+      page.getByText(/Focus Home · AlbetLearn\.ai/i)
+    ).toBeVisible();
 
     expect(pageErrors, `Page errors: ${pageErrors.join("; ")}`).toEqual([]);
     expect(

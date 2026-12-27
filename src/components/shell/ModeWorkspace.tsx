@@ -1,6 +1,10 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import {
+  BookOpen,
+  ChevronDown,
+  ChevronUp,
   Database,
   FileUp,
   Gauge,
@@ -8,7 +12,12 @@ import {
   SlidersHorizontal,
   Sparkles,
 } from "lucide-react";
-import type { LearningModeId, StudyModule } from "@/lib/db/dexie";
+import {
+  db,
+  type ConceptNode,
+  type LearningModeId,
+  type StudyModule,
+} from "@/lib/db/dexie";
 import { LEARNING_MODE_MAP, type SettingsTabId } from "@/lib/modes";
 import { ModeIcon } from "@/components/shell/ModeIcon";
 import { KnowledgeGraph } from "@/components/modes/KnowledgeGraph";
@@ -59,6 +68,28 @@ export function ModeWorkspace({
 }: ModeWorkspaceProps) {
   const { activePreset, extraction, cognitive, session, appearance } =
     useSettingsStore();
+  const [summaryOpen, setSummaryOpen] = useState(false);
+  const [moduleNodes, setModuleNodes] = useState<ConceptNode[]>([]);
+
+  const activeModuleId = activeModule?.id ?? null;
+
+  useEffect(() => {
+    if (!activeModuleId || !summaryOpen) return;
+    let active = true;
+    db.nodes
+      .where("moduleId")
+      .equals(activeModuleId)
+      .toArray()
+      .then((rows) => {
+        if (active) setModuleNodes(rows);
+      })
+      .catch(() => {
+        if (active) setModuleNodes([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [activeModuleId, summaryOpen, dbSnapshot.nodes]);
 
   if (!activeMode) {
     return (
@@ -165,7 +196,7 @@ export function ModeWorkspace({
             label: "Bank Soal",
             value: activeModule
               ? `${activeModule.quizCount} soal`
-              : `${extraction.targetQuizCount} target`,
+              : `${session.quizQuestionCount} target`,
           },
         ];
       case "feynman":
@@ -271,6 +302,69 @@ export function ModeWorkspace({
             </div>
           ))}
         </div>
+
+        {/* Ringkasan Instan & Peta Konsep Cepat (Collapsible 1-Click Bar) */}
+        {activeModule && (
+          <div className="mt-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)]">
+            <button
+              type="button"
+              onClick={() => setSummaryOpen((prev) => !prev)}
+              aria-expanded={summaryOpen}
+              className="flex w-full items-center justify-between gap-2 px-3.5 py-2 text-left text-xs font-semibold text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"
+            >
+              <span className="inline-flex items-center gap-2 min-w-0">
+                <BookOpen className="h-3.5 w-3.5 shrink-0 text-[var(--highlight)]" />
+                <span className="truncate">
+                  Ringkasan Instan & Daftar Konsep ({activeModule.nodeCount} konsep)
+                </span>
+              </span>
+              {summaryOpen ? (
+                <ChevronUp className="h-3.5 w-3.5 shrink-0" />
+              ) : (
+                <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+              )}
+            </button>
+
+            {summaryOpen && (
+              <div className="border-t border-[var(--border-subtle)] px-3.5 py-3 space-y-3">
+                <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
+                  {activeModule.summary}
+                </p>
+                {moduleNodes.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {moduleNodes.map((node) => {
+                      const pct = Math.round(node.masteryScore * 100);
+                      const dotColor = node.hasMisconception
+                        ? "#ef4444"
+                        : node.masteryScore >= cognitive.bktThreshold
+                          ? "#22c55e"
+                          : "#eab308";
+                      return (
+                        <button
+                          key={node.id}
+                          type="button"
+                          onClick={() => onPracticeNode(node.id)}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--highlight)]"
+                        >
+                          <span
+                            className="h-2 w-2 rounded-full shrink-0"
+                            style={{ backgroundColor: dotColor }}
+                          />
+                          <span className="max-w-[180px] truncate">
+                            {node.title}
+                          </span>
+                          <span className="font-mono text-[10px] text-[var(--text-muted)]">
+                            {pct}%
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
       </section>
 
       {/* Active Learning Modes (1–5) */}
