@@ -155,7 +155,7 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
   // Fetch compact AI status for top bar indicator (never exposes API keys)
   useEffect(() => {
     let active = true;
-    fetch("/api/ai/status")
+    fetch("/api/ai/status", { cache: "no-store" })
       .then((res) => (res.ok ? (res.json() as Promise<HeaderAiStatus>) : null))
       .then((data) => {
         if (active && data) setAiStatus(data);

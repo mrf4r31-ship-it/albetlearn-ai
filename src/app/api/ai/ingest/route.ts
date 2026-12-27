@@ -23,6 +23,7 @@ import {
   type ModuleOutput,
 } from "@/lib/ai/schemas";
 
+export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 const MAX_INPUT_CHARS = 65_000;
@@ -115,12 +116,20 @@ export async function GET(request: Request) {
     getAIProviderStatus(),
     resolveActorQuota(request),
   ]);
-  return NextResponse.json({
-    ...status,
-    isGuest: quota.isGuest,
-    quotaRemaining: quota.remaining,
-    quotaLimit: quota.limit,
-  });
+  return NextResponse.json(
+    {
+      ...status,
+      isGuest: quota.isGuest,
+      quotaRemaining: quota.remaining,
+      quotaLimit: quota.limit,
+    },
+    {
+      headers: {
+        "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+        Pragma: "no-cache",
+      },
+    }
+  );
 }
 
 export async function POST(req: Request) {

@@ -178,7 +178,7 @@ export function UploadHub({
 
   const fetchAiStatus = useCallback(async () => {
     try {
-      const res = await fetch("/api/ai/status");
+      const res = await fetch("/api/ai/status", { cache: "no-store" });
       if (!res.ok) return;
       const data = (await res.json()) as AiStatusSummary;
       setAiStatus(data);
@@ -199,7 +199,7 @@ export function UploadHub({
 
   useEffect(() => {
     let active = true;
-    fetch("/api/ai/status")
+    fetch("/api/ai/status", { cache: "no-store" })
       .then((res) => (res.ok ? (res.json() as Promise<AiStatusSummary>) : null))
       .then((data) => {
         if (active && data) setAiStatus(data);

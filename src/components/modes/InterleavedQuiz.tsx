@@ -370,7 +370,7 @@ export function InterleavedQuiz({
   // Fetch compact AI status
   useEffect(() => {
     let active = true;
-    fetch("/api/ai/status")
+    fetch("/api/ai/status", { cache: "no-store" })
       .then((res) => (res.ok ? (res.json() as Promise<QuizAiStatus>) : null))
       .then((data) => {
         if (active && data) setAiStatus(data);

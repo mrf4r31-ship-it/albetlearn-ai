@@ -65,14 +65,17 @@ export async function resolveActorQuota(request: Request): Promise<AiActorQuota>
 
   if (admin) {
     try {
-      const { count, error } = await admin
-        .from("ai_usage_logs")
-        .select("id", { count: "exact", head: true })
-        .eq("actor_key", actorKey)
-        .gte("created_at", sinceIso);
+      const result = await Promise.race([
+        admin
+          .from("ai_usage_logs")
+          .select("id", { count: "exact", head: true })
+          .eq("actor_key", actorKey)
+          .gte("created_at", sinceIso),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 3500)),
+      ]);
 
-      if (!error && typeof count === "number") {
-        const used = count;
+      if (result && !result.error && typeof result.count === "number") {
+        const used = result.count;
         const remaining = Math.max(0, limit - used);
         return {
           actorKey,

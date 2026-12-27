@@ -2,7 +2,14 @@ import { NextResponse } from "next/server";
 import { getAIProviderStatus } from "@/lib/ai/provider";
 import { resolveActorQuota } from "@/lib/ai/supabaseGuard";
 
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
 export const maxDuration = 30;
+
+const NO_STORE_HEADERS = {
+  "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+  Pragma: "no-cache",
+};
 
 export async function GET(request: Request) {
   const [providerStatus, quota] = await Promise.all([
@@ -10,17 +17,20 @@ export async function GET(request: Request) {
     resolveActorQuota(request),
   ]);
 
-  return NextResponse.json({
-    connected: providerStatus.connected,
-    modeLabel: providerStatus.modeLabel,
-    activeProvider: providerStatus.activeProvider,
-    modelId: providerStatus.modelId,
-    quotaRemaining: quota.remaining,
-    quotaLimit: quota.limit,
-    isGuest: quota.isGuest,
-    ready: providerStatus.ready,
-    engineLabel: providerStatus.engineLabel,
-    provider: providerStatus.provider,
-    supportsVision: providerStatus.supportsVision,
-  });
+  return NextResponse.json(
+    {
+      connected: providerStatus.connected,
+      modeLabel: providerStatus.modeLabel,
+      activeProvider: providerStatus.activeProvider,
+      modelId: providerStatus.modelId,
+      quotaRemaining: quota.remaining,
+      quotaLimit: quota.limit,
+      isGuest: quota.isGuest,
+      ready: providerStatus.ready,
+      engineLabel: providerStatus.engineLabel,
+      provider: providerStatus.provider,
+      supportsVision: providerStatus.supportsVision,
+    },
+    { headers: NO_STORE_HEADERS }
+  );
 }
