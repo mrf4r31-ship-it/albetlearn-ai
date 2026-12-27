@@ -31,6 +31,14 @@ import { AccountMenu } from "@/components/auth/AccountMenu";
 
 type ShellView = "home" | "upload" | "analytics" | "mode";
 
+interface HeaderAiStatus {
+  connected: boolean;
+  modeLabel: string;
+  activeProvider: string;
+  quotaRemaining: number;
+  quotaLimit: number;
+}
+
 const INITIAL_DB_SNAPSHOT: DbSnapshot = {
   ready: false,
   modules: 0,
@@ -64,7 +72,8 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
     appearance,
     updateAppearance,
   } = useSettingsStore();
-  const { notifyLocalChange, authNotice, clearAuthNotice } = useAuth();
+  const { user, notifyLocalChange, authNotice, clearAuthNotice } = useAuth();
+  const [aiStatus, setAiStatus] = useState<HeaderAiStatus | null>(null);
 
   const [activeView, setActiveView] = useState<ShellView>("home");
   const [selectedMode, setSelectedMode] = useState<LearningModeId>("graph");
@@ -89,6 +98,30 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
     root.dataset.textSize = appearance.textSize;
     root.dataset.reducedMotion = String(appearance.reducedMotion);
   }, [appearance.theme, appearance.textSize, appearance.reducedMotion]);
+
+  // Fetch compact AI status for top bar indicator (never exposes API keys)
+  useEffect(() => {
+    let active = true;
+    fetch("/api/ai/status")
+      .then((res) => (res.ok ? (res.json() as Promise<HeaderAiStatus>) : null))
+      .then((data) => {
+        if (active && data) setAiStatus(data);
+      })
+      .catch(() => {
+        if (active) {
+          setAiStatus({
+            connected: false,
+            modeLabel: "Smart Engine Lokal",
+            activeProvider: "smart-offline",
+            quotaRemaining: user ? 40 : 10,
+            quotaLimit: user ? 40 : 10,
+          });
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [user]);
 
   const readDbState = useCallback(async () => {
     await db.open();
@@ -475,6 +508,25 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
 
             {/* Right Controls */}
             <div className="flex items-center gap-1.5 sm:gap-2">
+              {aiStatus && (
+                <span
+                  title={`Status Mesin AI: ${aiStatus.modeLabel}`}
+                  className="hidden xl:inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2.5 py-1.5 font-mono text-[10px] font-semibold text-[var(--text-secondary)]"
+                >
+                  <span
+                    className="h-1.5 w-1.5 rounded-full"
+                    style={{
+                      backgroundColor: aiStatus.connected
+                        ? "var(--status-ok)"
+                        : "var(--status-warn)",
+                    }}
+                  />
+                  <span>{aiStatus.modeLabel}</span>
+                  <span className="text-[var(--text-muted)]">
+                    · {aiStatus.quotaRemaining}/{aiStatus.quotaLimit}
+                  </span>
+                </span>
+              )}
               <button
                 type="button"
                 onClick={() => setActiveView("upload")}

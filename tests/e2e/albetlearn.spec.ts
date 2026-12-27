@@ -94,11 +94,15 @@ test.describe("AlbetLearn.ai v2.0 End-to-End Suite", () => {
     await page.getByRole("button", { name: /^Benar/i }).click();
     await expect(page.getByText(/Selesai:\s*2/i)).toBeVisible();
 
-    // 4. Selesaikan 1 sesi Kuis & cek grafik diagnosis
+    // 4. Selesaikan 1 sesi Kuis (melalui Panel Pengaturan Kuis Cepat) & cek grafik diagnosis
     await nav.getByRole("button", { name: /Interleaved Quiz/i }).click();
     await expect(
       page.getByRole("heading", { name: /Interleaved Quiz/i })
     ).toBeVisible();
+
+    // Pilih cepat 5 soal & klik Mulai Kuis
+    await page.getByRole("button", { name: /^5$/ }).click();
+    await page.getByRole("button", { name: /Mulai Kuis \(5 Soal\)/i }).click();
 
     const diagnosisHeading = page.getByRole("heading", {
       name: /Grafik Kelemahan per Node Konsep/i,
@@ -141,7 +145,7 @@ test.describe("AlbetLearn.ai v2.0 End-to-End Suite", () => {
 
     await expect(diagnosisHeading).toBeVisible({ timeout: 10_000 });
     await expect(
-      page.getByRole("button", { name: /Generate Soal Tambahan AI/i })
+      page.getByRole("button", { name: /Generate Soal Baru \(AI\)/i })
     ).toBeVisible();
 
     // 5. Cek Dashboard Analitik & Focus Home ("Mulai Sesi Hari Ini")
@@ -265,6 +269,76 @@ test.describe("AlbetLearn.ai v2.0 End-to-End Suite", () => {
     await expect(
       page.getByRole("heading", { name: /Knowledge Graph & FIRe/i })
     ).toBeVisible();
+
+    expect(pageErrors, `Page errors: ${pageErrors.join("; ")}`).toEqual([]);
+    expect(
+      consoleErrors,
+      `Console errors: ${consoleErrors.join("; ")}`
+    ).toEqual([]);
+  });
+
+  test("Milestone 9: Kontrol Jumlah Soal, Pilihan Kesulitan, & Generate Soal Baru (AI) tanpa console error", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    const pageErrors: string[] = [];
+
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => {
+      pageErrors.push(err.message);
+    });
+
+    await page.goto("/");
+
+    // Muat Modul Demo Instan dari Upload Hub
+    const nav = page.getByRole("navigation", { name: "Navigasi Utama" });
+    await nav.getByRole("button", { name: /Upload Hub/i }).click();
+    await page
+      .getByRole("button", { name: /Muat Modul Demo Instan/i })
+      .first()
+      .click();
+    await expect(
+      page.getByRole("button", { name: /^Buka Modul$/i })
+    ).toBeVisible({ timeout: 10_000 });
+
+    // Buka Mode Interleaved Quiz
+    await nav.getByRole("button", { name: /Interleaved Quiz/i }).click();
+    await expect(
+      page.getByText(/Pengaturan Kuis Cepat/i)
+    ).toBeVisible();
+
+    // Verifikasi tombol cepat jumlah soal (5, 10, 15, 20) & input angka 3-30
+    await page.getByRole("button", { name: /^15$/ }).click();
+    const countInput = page.getByRole("spinbutton", {
+      name: /Jumlah Soal Kuis/i,
+    });
+    await expect(countInput).toHaveValue("15");
+
+    // Set angka kustom 6, pilih tingkat kesulitan Sulit (HOTS), dan Topik Lemah Saja
+    await countInput.fill("6");
+    await page.getByRole("button", { name: /Sulit \(HOTS\)/i }).click();
+    await page.getByRole("button", { name: /Topik Lemah Saja/i }).click();
+
+    // Klik Generate Soal Baru (AI)
+    await page
+      .getByRole("button", { name: /Generate Soal Baru \(AI\)/i })
+      .click();
+
+    // Verifikasi sesi baru langsung aktif dengan 6 soal, badge kesulitan Sulit, & pesan sukses ramah
+    await expect(page.getByText(/^1\/6$/)).toBeVisible({ timeout: 20_000 });
+    await expect(
+      page.getByText(/6 soal baru dibuat menggunakan/i)
+    ).toBeVisible();
+    await expect(page.getByText(/^Sulit$/).first()).toBeVisible();
+
+    // Pastikan persistensi pengaturan kuis tetap terjaga setelah reload
+    await page.reload();
+    await page.getByRole("button", { name: /Buka Settings Studio/i }).click();
+    const dialog = page.getByRole("dialog", { name: "Settings Studio" });
+    await dialog.getByRole("tab", { name: /Sesi|Kuis, Feynman/i }).click();
+    await expect(dialog.getByText(/6 soal/i)).toBeVisible();
 
     expect(pageErrors, `Page errors: ${pageErrors.join("; ")}`).toEqual([]);
     expect(

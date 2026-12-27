@@ -207,7 +207,7 @@ export async function saveModuleOutputToDb(
     options: q.options.length > 0 ? q.options : undefined,
     correctAnswer: q.correctAnswer,
     explanation: q.explanation,
-    difficulty: 3,
+    difficulty: q.difficulty ?? "medium",
     attempts: 0,
     correctCount: 0,
     misconceptionCount: 0,

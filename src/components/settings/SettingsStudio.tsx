@@ -37,6 +37,8 @@ import {
   type FeynmanVoiceLang,
   type FeedbackTiming,
   type PresetId,
+  type QuizDifficultySetting,
+  type QuizFocusSetting,
   type QuizFormatSetting,
   type QuizOrder,
   type RubricStrictness,
@@ -753,6 +755,45 @@ export function SettingsStudio({
 
               {activeTab === "session" && (
                 <>
+                  <SliderRow
+                    label="Jumlah Soal Kuis"
+                    description="Jumlah soal per sesi kuis (3–30 soal) dan target generate soal baru."
+                    value={session.quizQuestionCount}
+                    min={3}
+                    max={30}
+                    step={1}
+                    formatValue={(v) => `${v} soal`}
+                    onChange={(quizQuestionCount) =>
+                      updateSession({ quizQuestionCount })
+                    }
+                  />
+
+                  <SegmentedOption<QuizDifficultySetting>
+                    label="Tingkat Kesulitan Kuis"
+                    description="Adaptif otomatis membagi kesulitan berdasarkan skor penguasaan (BKT) tiap konsep."
+                    value={session.quizDifficulty}
+                    options={[
+                      { value: "easy", label: "Mudah" },
+                      { value: "medium", label: "Sedang" },
+                      { value: "hard", label: "Sulit (HOTS)" },
+                      { value: "adaptive", label: "Adaptif" },
+                    ]}
+                    onChange={(quizDifficulty) =>
+                      updateSession({ quizDifficulty })
+                    }
+                  />
+
+                  <SegmentedOption<QuizFocusSetting>
+                    label="Fokus Topik Kuis"
+                    description="Pilih apakah kuis mencakup seluruh konsep modul atau fokus pada topik terlemah."
+                    value={session.quizFocus}
+                    options={[
+                      { value: "all", label: "Semua Topik" },
+                      { value: "weak", label: "Topik Lemah Saja" },
+                    ]}
+                    onChange={(quizFocus) => updateSession({ quizFocus })}
+                  />
+
                   <SegmentedOption<QuizOrder>
                     label="Urutan Soal Kuis"
                     description="Interleaving mencampur lintas konsep untuk retensi jangka panjang."

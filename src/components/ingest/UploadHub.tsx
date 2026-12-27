@@ -62,7 +62,10 @@ type ExtractionStage = "idle" | "parsing" | "ai" | "saving" | "done" | "error";
 const MAX_CLOUD_FILE_BYTES = 10 * 1024 * 1024; // 10MB
 
 interface AiStatusSummary {
+  connected?: boolean;
   ready: boolean;
+  modeLabel?: string;
+  activeProvider?: string;
   engineLabel: string;
   provider: string;
   isGuest: boolean;
@@ -133,7 +136,7 @@ export function UploadHub({
   onModulesChanged,
   onOpenSettings,
 }: UploadHubProps) {
-  const { learningModes, extraction, cognitive } = useSettingsStore();
+  const { learningModes, extraction, cognitive, session } = useSettingsStore();
   const { user, openAuthModal } = useAuth();
 
   const [inputTab, setInputTab] = useState<InputTab>("file");
@@ -181,7 +184,10 @@ export function UploadHub({
       setAiStatus(data);
     } catch {
       setAiStatus({
+        connected: false,
         ready: true,
+        modeLabel: "Smart Engine Lokal",
+        activeProvider: "smart-offline",
         engineLabel: "Smart Engine Lokal Aktif",
         provider: "smart-offline",
         isGuest: !user,
@@ -201,7 +207,10 @@ export function UploadHub({
       .catch(() => {
         if (active) {
           setAiStatus({
+            connected: false,
             ready: true,
+            modeLabel: "Smart Engine Lokal",
+            activeProvider: "smart-offline",
             engineLabel: "Smart Engine Lokal Aktif",
             provider: "smart-offline",
             isGuest: !user,
@@ -332,6 +341,11 @@ export function UploadHub({
             bktThreshold: cognitive.bktThreshold,
             fsrsTargetRetention: cognitive.fsrsTargetRetention,
           },
+          session: {
+            quizQuestionCount: session.quizQuestionCount,
+            quizDifficulty: session.quizDifficulty,
+            quizFocus: session.quizFocus,
+          },
         },
       }),
     });
@@ -388,7 +402,10 @@ export function UploadHub({
     await onModulesChanged(saved.id);
     if (json.meta) {
       setAiStatus((prev) => ({
+        connected: prev?.connected ?? true,
         ready: true,
+        modeLabel: prev?.modeLabel ?? "AI Siap Digunakan",
+        activeProvider: json.meta!.engineUsed,
         engineLabel: prev?.engineLabel ?? "AI Siap Digunakan",
         provider: json.meta!.engineUsed,
         isGuest: json.meta!.isGuest,
@@ -563,9 +580,9 @@ export function UploadHub({
                       className="h-1.5 w-1.5 rounded-full"
                       style={{ backgroundColor: "var(--status-ok)" }}
                     />
-                    {aiStatus.isGuest
-                      ? `Mode Tamu · Sisa ${aiStatus.quotaRemaining}/${aiStatus.quotaLimit}`
-                      : `AI Siap Digunakan · Sisa ${aiStatus.quotaRemaining}/${aiStatus.quotaLimit}`}
+                    {aiStatus.modeLabel ??
+                      (aiStatus.isGuest ? "Mode Tamu" : "AI Siap Digunakan")}{" "}
+                    · Sisa {aiStatus.quotaRemaining}/{aiStatus.quotaLimit}
                   </span>
                 )}
               </div>
@@ -625,7 +642,7 @@ export function UploadHub({
               </strong>{" "}
               kartu ·{" "}
               <strong className="font-mono text-[var(--text-primary)]">
-                {learningModes.quiz ? extraction.targetQuizCount : 0}
+                {learningModes.quiz ? session.quizQuestionCount : 0}
               </strong>{" "}
               soal
             </span>

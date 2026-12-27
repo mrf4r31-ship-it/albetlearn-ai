@@ -85,6 +85,8 @@ export const ModuleFlashcardSchema = z.object({
     ),
 });
 
+export const QuizDifficultySchema = z.enum(["easy", "medium", "hard"]);
+
 export const ModuleQuizSchema = z.object({
   id: z
     .string()
@@ -99,6 +101,9 @@ export const ModuleQuizSchema = z.object({
     .describe(
       "Tipe soal diagnosis: pilihan_ganda, esai, benar_salah, atau studi_kasus."
     ),
+  difficulty: QuizDifficultySchema.optional().describe(
+    "Tingkat kesulitan soal: 'easy' (C1–C2 definisi/identifikasi), 'medium' (C3 penerapan/analisis standar), atau 'hard' (C4–C6 HOTS multi-langkah/studi kasus)."
+  ),
   question: z
     .string()
     .min(1)
@@ -208,6 +213,13 @@ export const IngestSettingsSchema = z.object({
       fsrsTargetRetention: z.number().min(0.75).max(0.97),
     })
     .optional(),
+  session: z
+    .object({
+      quizQuestionCount: z.number().int().min(3).max(30).optional(),
+      quizDifficulty: z.enum(["easy", "medium", "hard", "adaptive"]).optional(),
+      quizFocus: z.enum(["all", "weak"]).optional(),
+    })
+    .optional(),
 });
 
 export type IngestSettings = z.infer<typeof IngestSettingsSchema>;
@@ -313,6 +325,7 @@ export function sanitizeModuleOutput(raw: ModuleOutput): ModuleOutput {
     ...quiz,
     id: quiz.id.trim() || `quiz-${index + 1}`,
     nodeId: validNodeIds.has(quiz.nodeId) ? quiz.nodeId : fallbackNodeId,
+    difficulty: quiz.difficulty ?? "medium",
     options: Array.isArray(quiz.options) ? quiz.options : [],
   }));
 

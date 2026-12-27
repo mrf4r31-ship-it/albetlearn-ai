@@ -11,12 +11,15 @@ export async function GET(request: Request) {
   ]);
 
   return NextResponse.json({
-    ready: true,
+    connected: providerStatus.connected,
+    modeLabel: providerStatus.modeLabel,
+    activeProvider: providerStatus.activeProvider,
+    quotaRemaining: quota.remaining,
+    quotaLimit: quota.limit,
+    isGuest: quota.isGuest,
+    ready: providerStatus.ready,
     engineLabel: providerStatus.engineLabel,
     provider: providerStatus.provider,
     supportsVision: providerStatus.supportsVision,
-    isGuest: quota.isGuest,
-    quotaRemaining: quota.remaining,
-    quotaLimit: quota.limit,
   });
 }

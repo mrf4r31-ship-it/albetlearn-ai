@@ -76,3 +76,12 @@ Pelacakan progres pengembangan aplikasi web belajar adaptif offline-first **Albe
 - [x] Bangun `DiagnosticTest.tsx` (Tes Diagnostik Cepat 5 Soal) pasca-ekstraksi modul dengan auto-mastered untuk jawaban Benar + Yakin
 - [x] Bangun `StudyAnalytics.tsx` (heatmap aktivitas 30 hari, penguasaan per modul, daftar Topik Rawan Lupa + 1-klik "Latih Sekarang", dan akurasi kalibrasi keyakinan)
 - [x] Verifikasi final penuh (`npm run lint`, `npx tsc --noEmit`, `npm run build`, dan `npx playwright test` — 100% lulus tanpa console error)
+
+---
+
+## Milestone 9 (Final Polish): Pengaturan Jumlah & Kesulitan Kuis + Hardening Koneksi AI Otomatis
+- [x] Tambahkan field opsional `difficulty?: "easy" | "medium" | "hard"` pada skema kuis (`schemas.ts` & `dexie.ts`, kompatibel mundur) serta persist `quizQuestionCount` (`3–30`), `quizDifficulty` (`easy|medium|hard|adaptive`), dan `quizFocus` (`all|weak`) di `useSettingsStore.ts`, `SettingsStudio.tsx`, `backup.ts`, dan `cloudSync.ts`
+- [x] Upgrade `/api/ai/quiz-gen` dengan validasi `count` (`3–30`), pemecahan 2 batch untuk `count > 15`, panduan Bloom C1–C6/Adaptif, deduplikasi `existingQuestions`, serta sinkronisasi ke `/api/ai/ingest` dan `offlineFallback.ts`
+- [x] Bangun Panel Pengaturan Kuis Cepat di `InterleavedQuiz.tsx` (tombol cepat `5/10/15/20` + slider/input `3–30`, pill kesulitan, fokus topik, tombol "Mulai Kuis" dengan auto top-up, tombol "Generate Soal Baru (AI)", dan badge kesulitan di setiap soal)
+- [x] Hardening koneksi AI otomatis di `provider.ts` (multi-key `GOOGLE_GENERATIVE_AI_API_KEYS`, `GEMINI_API_KEY`, server-side `console.warn` aman tanpa ekspos key) & indikator status ringkas `/api/ai/status` di Header, Upload Hub, dan Kuis
+- [x] Perbarui `.env.example`, tambahkan tes Playwright Milestone 9, dan verifikasi lulus 100% (`npm run lint`, `npx tsc --noEmit`, `npm run build`, `npx playwright test`)

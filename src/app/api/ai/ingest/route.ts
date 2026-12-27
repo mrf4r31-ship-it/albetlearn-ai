@@ -68,7 +68,18 @@ function buildSystemPrompt(
 
   const targetCards =
     learningModes.recall || learningModes.cram ? extraction.targetCardCount : 0;
-  const targetQuizzes = learningModes.quiz ? extraction.targetQuizCount : 0;
+  const targetQuizzes = learningModes.quiz
+    ? settings.session?.quizQuestionCount ?? extraction.targetQuizCount
+    : 0;
+  const quizDifficulty = settings.session?.quizDifficulty ?? "medium";
+  const quizDifficultyNote =
+    quizDifficulty === "easy"
+      ? "Set tingkat kesulitan kuis ke 'easy' (C1–C2: definisi & identifikasi langsung)."
+      : quizDifficulty === "hard"
+        ? "Set tingkat kesulitan kuis ke 'hard' (C4–C6: HOTS multi-langkah, studi kasus, pengecoh mirip)."
+        : quizDifficulty === "adaptive"
+          ? "Bagi tingkat kesulitan kuis secara bertahap ('easy', 'medium', 'hard') sesuai kompleksitas node."
+          : "Set tingkat kesulitan kuis ke 'medium' (C3: penerapan konsep & analisis standar).";
   const defaultFireWeight = cognitive
     ? Number((cognitive.fireCreditWeight / 100).toFixed(2))
     : 0.35;
@@ -89,7 +100,7 @@ function buildSystemPrompt(
       ? `- Hasilkan sekitar ${targetCards} flashcards atomik (setiap kartu menguji tepat 1 konsep spesifik dengan hint bermanfaat).`
       : "- Mode Active Recall & Cram sedang nonaktif: kembalikan flashcards sebagai array kosong [].",
     targetQuizzes > 0
-      ? `- Hasilkan sekitar ${targetQuizzes} soal quizzes untuk diagnosis pemahaman dan deteksi miskonsepsi.`
+      ? `- Hasilkan sekitar ${targetQuizzes} soal quizzes untuk diagnosis pemahaman dan deteksi miskonsepsi. ${quizDifficultyNote} Wajib isi field difficulty pada setiap soal.`
       : "- Mode Interleaved Quiz sedang nonaktif: kembalikan quizzes sebagai array kosong [].",
     "- Selalu sertakan cramSummary (ringkasan kilat H-1 berupa poin-poin padat siap hafal) dan minimal 2 mnemonics yang benar-benar membantu daya ingat.",
     "- Pastikan semua nodeId di flashcards dan quizzes, serta source/target di edges, merujuk persis pada id yang ada di nodes.",
@@ -166,6 +177,7 @@ export async function POST(req: Request) {
       clippedText || imageDataUrl?.slice(0, 12_000) || sourceName || "",
       JSON.stringify(settings.extraction),
       JSON.stringify(settings.learningModes),
+      JSON.stringify(settings.session ?? {}),
       subjectDomain,
     ]);
 

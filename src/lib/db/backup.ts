@@ -9,6 +9,11 @@ import {
   type StudyLog,
   type StudyModule,
 } from "@/lib/db/dexie";
+import {
+  useSettingsStore,
+  type PresetId,
+  type SettingsConfig,
+} from "@/store/useSettingsStore";
 
 const ModuleMnemonicBackupSchema = z.object({
   concept: z.string(),
@@ -114,13 +119,16 @@ const QuizItemBackupSchema = z.object({
   correctAnswer: z.string().min(1),
   explanation: z.string(),
   rubricCriteria: z.array(z.string()).optional(),
-  difficulty: z.union([
-    z.literal(1),
-    z.literal(2),
-    z.literal(3),
-    z.literal(4),
-    z.literal(5),
-  ]),
+  difficulty: z
+    .union([
+      z.enum(["easy", "medium", "hard"]),
+      z.literal(1),
+      z.literal(2),
+      z.literal(3),
+      z.literal(4),
+      z.literal(5),
+    ])
+    .optional(),
   attempts: z.number().int().nonnegative(),
   correctCount: z.number().int().nonnegative(),
   misconceptionCount: z.number().int().nonnegative(),
@@ -174,6 +182,7 @@ export const BackupFileSchema = z.object({
     quizzes: z.array(QuizItemBackupSchema),
     studyLogs: z.array(StudyLogBackupSchema),
   }),
+  settings: z.record(z.string(), z.unknown()).optional(),
 });
 
 export interface BackupCounts {
@@ -200,8 +209,10 @@ export async function exportAlbetLearnBackup(): Promise<{
       db.studyLogs.toArray(),
     ]);
 
+  const settingsState = useSettingsStore.getState();
+
   const payload = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     exportedAt: new Date().toISOString(),
     app: "AlbetLearn.ai" as const,
     data: {
@@ -211,6 +222,14 @@ export async function exportAlbetLearnBackup(): Promise<{
       flashcards,
       quizzes,
       studyLogs,
+    },
+    settings: {
+      activePreset: settingsState.activePreset,
+      learningModes: settingsState.learningModes,
+      extraction: settingsState.extraction,
+      cognitive: settingsState.cognitive,
+      session: settingsState.session,
+      appearance: settingsState.appearance,
     },
   };
 
@@ -272,7 +291,7 @@ export async function importAlbetLearnBackup(
     );
   }
 
-  const { data } = validated.data;
+  const { data, settings: rawSettings } = validated.data;
 
   const modules: StudyModule[] = data.modules;
   const nodes: ConceptNode[] = data.nodes;
@@ -307,6 +326,30 @@ export async function importAlbetLearnBackup(
       if (studyLogs.length > 0) await db.studyLogs.bulkPut(studyLogs);
     }
   );
+
+  if (rawSettings && typeof rawSettings === "object") {
+    const restored = rawSettings as Partial<
+      SettingsConfig & { activePreset: PresetId }
+    >;
+    useSettingsStore.setState((prev) => ({
+      activePreset: restored.activePreset ?? prev.activePreset,
+      learningModes: restored.learningModes
+        ? { ...prev.learningModes, ...restored.learningModes }
+        : prev.learningModes,
+      extraction: restored.extraction
+        ? { ...prev.extraction, ...restored.extraction }
+        : prev.extraction,
+      cognitive: restored.cognitive
+        ? { ...prev.cognitive, ...restored.cognitive }
+        : prev.cognitive,
+      session: restored.session
+        ? { ...prev.session, ...restored.session }
+        : prev.session,
+      appearance: restored.appearance
+        ? { ...prev.appearance, ...restored.appearance }
+        : prev.appearance,
+    }));
+  }
 
   return {
     modules: modules.length,

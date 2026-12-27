@@ -15,6 +15,23 @@ export type QuizItemFormat =
   | "benar_salah"
   | "studi_kasus";
 
+export type QuizDifficulty = "easy" | "medium" | "hard";
+export type QuizDifficultySetting = QuizDifficulty | "adaptive";
+export type QuizFocusSetting = "all" | "weak";
+
+export function normalizeQuizDifficulty(
+  value?: QuizDifficulty | 1 | 2 | 3 | 4 | 5
+): QuizDifficulty {
+  if (value === "easy" || value === "medium" || value === "hard") {
+    return value;
+  }
+  if (typeof value === "number") {
+    if (value <= 2) return "easy";
+    if (value >= 4) return "hard";
+  }
+  return "medium";
+}
+
 export type SubjectDomain =
   | "auto"
   | "stem"
@@ -115,7 +132,7 @@ export interface QuizItem {
   correctAnswer: string;
   explanation: string;
   rubricCriteria?: string[];
-  difficulty: 1 | 2 | 3 | 4 | 5;
+  difficulty?: QuizDifficulty | 1 | 2 | 3 | 4 | 5;
   attempts: number;
   correctCount: number;
   misconceptionCount: number;

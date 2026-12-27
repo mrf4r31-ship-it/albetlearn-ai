@@ -12,13 +12,19 @@ import {
   Flame,
   ListChecks,
   Loader2,
+  Play,
   RotateCcw,
+  SlidersHorizontal,
   Sparkles,
   X,
 } from "lucide-react";
 import {
   db,
+  normalizeQuizDifficulty,
   type ConceptNode,
+  type QuizDifficulty,
+  type QuizDifficultySetting,
+  type QuizFocusSetting,
   type QuizItem,
   type StudyModule,
 } from "@/lib/db/dexie";
@@ -28,6 +34,8 @@ import { getSubjectPromptInstruction } from "@/lib/ai/subjectProfiles";
 import { RichContent } from "@/components/common/RichContent";
 import { useSettingsStore } from "@/store/useSettingsStore";
 
+type QuizPhase = "setup" | "active" | "finished";
+
 interface QuizAnswerRecord {
   quiz: QuizItem;
   userAnswer: string;
@@ -36,9 +44,102 @@ interface QuizAnswerRecord {
   durationMs: number;
 }
 
+interface QuizAiStatus {
+  connected: boolean;
+  modeLabel: string;
+  activeProvider: string;
+  quotaRemaining: number;
+  quotaLimit: number;
+}
+
+interface GeneratedQuizApiResponse {
+  quizzes?: {
+    id: string;
+    nodeId: string;
+    type: QuizItem["format"];
+    difficulty?: QuizDifficulty;
+    question: string;
+    options: string[];
+    correctAnswer: string;
+    explanation: string;
+  }[];
+  meta?: {
+    engineUsed: string;
+    engineLabel?: string;
+    cached?: boolean;
+    generatedCount?: number;
+    quotaRemaining?: number;
+    quotaLimit?: number;
+    isGuest?: boolean;
+  };
+  error?: string;
+}
+
 interface InterleavedQuizProps {
   activeModule: StudyModule;
   onDataUpdated: () => Promise<void>;
+}
+
+const QUICK_COUNTS = [5, 10, 15, 20] as const;
+
+const DIFFICULTY_PILLS: {
+  id: QuizDifficultySetting;
+  label: string;
+  hint: string;
+}[] = [
+  { id: "easy", label: "Mudah", hint: "Definisi & konsep inti" },
+  { id: "medium", label: "Sedang", hint: "Penerapan & analisis" },
+  { id: "hard", label: "Sulit (HOTS)", hint: "Multi-langkah & studi kasus" },
+  { id: "adaptive", label: "Adaptif", hint: "Sesuai mastery BKT" },
+];
+
+const FOCUS_PILLS: { id: QuizFocusSetting; label: string }[] = [
+  { id: "all", label: "Semua Topik" },
+  { id: "weak", label: "Topik Lemah Saja" },
+];
+
+function DifficultyBadge({
+  difficulty,
+}: {
+  difficulty?: QuizItem["difficulty"];
+}) {
+  const normalized = normalizeQuizDifficulty(difficulty);
+  const styleMap: Record<
+    QuizDifficulty,
+    { label: string; color: string; bg: string; border: string }
+  > = {
+    easy: {
+      label: "Mudah",
+      color: "#22c55e",
+      bg: "rgba(34, 197, 94, 0.14)",
+      border: "rgba(34, 197, 94, 0.45)",
+    },
+    medium: {
+      label: "Sedang",
+      color: "#eab308",
+      bg: "rgba(234, 179, 8, 0.14)",
+      border: "rgba(234, 179, 8, 0.45)",
+    },
+    hard: {
+      label: "Sulit",
+      color: "#ef4444",
+      bg: "rgba(239, 68, 68, 0.14)",
+      border: "rgba(239, 68, 68, 0.45)",
+    },
+  };
+  const cfg = styleMap[normalized];
+  return (
+    <span
+      className="inline-flex items-center rounded-md border px-2 py-0.5 font-mono text-[10px] font-bold uppercase"
+      style={{
+        color: cfg.color,
+        backgroundColor: cfg.bg,
+        borderColor: cfg.border,
+      }}
+    >
+      {cfg.label}
+    </span>
+  );
 }
 
 function buildOrderedQuizzes(
@@ -73,7 +174,6 @@ function buildOrderedQuizzes(
     return copy;
   });
 
-  // Shuffle bucket order as well
   for (let i = buckets.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
     [buckets[i], buckets[j]] = [buckets[j], buckets[i]];
@@ -122,17 +222,82 @@ function formatTypeLabel(type: QuizItem["format"]): string {
   }
 }
 
+function selectTargetNodesForConfig(
+  nodes: ConceptNode[],
+  focus: QuizFocusSetting,
+  bktThreshold: number,
+  sessionWeakNodes: ConceptNode[] = []
+): ConceptNode[] {
+  if (nodes.length === 0) return [];
+  if (focus === "all") return nodes;
+
+  const weakSet = new Map<string, ConceptNode>();
+  for (const n of sessionWeakNodes) {
+    weakSet.set(n.id, n);
+  }
+  const byLowMastery = [...nodes].sort((a, b) => {
+    const aWeak = a.hasMisconception ? 0 : 1;
+    const bWeak = b.hasMisconception ? 0 : 1;
+    if (aWeak !== bWeak) return aWeak - bWeak;
+    return a.masteryScore - b.masteryScore;
+  });
+
+  for (const n of byLowMastery) {
+    if (n.hasMisconception || n.masteryScore < bktThreshold) {
+      weakSet.set(n.id, n);
+    }
+  }
+
+  if (weakSet.size === 0) {
+    const half = Math.max(1, Math.ceil(byLowMastery.length / 2));
+    for (const n of byLowMastery.slice(0, half)) {
+      weakSet.set(n.id, n);
+    }
+  }
+
+  return Array.from(weakSet.values());
+}
+
+function filterSavedQuizzesForConfig(
+  quizzes: QuizItem[],
+  nodes: ConceptNode[],
+  focus: QuizFocusSetting,
+  difficulty: QuizDifficultySetting,
+  bktThreshold: number
+): QuizItem[] {
+  const focusNodes = selectTargetNodesForConfig(nodes, focus, bktThreshold);
+  const focusNodeIds = new Set(focusNodes.map((n) => n.id));
+
+  const topicMatched =
+    focus === "weak" && focusNodeIds.size > 0
+      ? quizzes.filter((q) => focusNodeIds.has(q.nodeId))
+      : quizzes;
+
+  if (difficulty === "adaptive") {
+    return topicMatched;
+  }
+
+  const exactDiff = topicMatched.filter(
+    (q) => normalizeQuizDifficulty(q.difficulty) === difficulty
+  );
+  return exactDiff;
+}
+
 export function InterleavedQuiz({
   activeModule,
   onDataUpdated,
 }: InterleavedQuizProps) {
-  const { session, extraction, cognitive } = useSettingsStore();
+  const { session, extraction, cognitive, updateSession } = useSettingsStore();
 
   const [nodes, setNodes] = useState<ConceptNode[]>([]);
   const [allQuizzes, setAllQuizzes] = useState<QuizItem[]>([]);
   const [deck, setDeck] = useState<QuizItem[]>([]);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [phase, setPhase] = useState<QuizPhase>("setup");
+
+  // AI status badge
+  const [aiStatus, setAiStatus] = useState<QuizAiStatus | null>(null);
 
   // Per-question interaction state
   const [selectedOption, setSelectedOption] = useState<string | null>(null);
@@ -150,22 +315,90 @@ export function InterleavedQuiz({
 
   // Completed session records
   const [answers, setAnswers] = useState<QuizAnswerRecord[]>([]);
-  const [isFinished, setIsFinished] = useState(false);
 
-  // AI extra quiz generation state
+  // AI generation state
   const [generating, setGenerating] = useState(false);
+  const [generatingLabel, setGeneratingLabel] = useState("");
   const [genError, setGenError] = useState<string | null>(null);
   const [genSuccessMsg, setGenSuccessMsg] = useState<string | null>(null);
 
-  const loadQuizData = useCallback(async () => {
-    const [modNodes, modQuizzes] = await Promise.all([
-      db.nodes.where("moduleId").equals(activeModule.id).toArray(),
-      db.quizzes.where("moduleId").equals(activeModule.id).toArray(),
-    ]);
-    return { modNodes, modQuizzes };
-  }, [activeModule.id]);
+  const moduleId = activeModule.id;
 
-  const startNewRound = useCallback(
+  // Load nodes & quizzes only when moduleId changes (never reset active session on onDataUpdated!)
+  useEffect(() => {
+    let active = true;
+    Promise.all([
+      db.nodes.where("moduleId").equals(moduleId).toArray(),
+      db.quizzes.where("moduleId").equals(moduleId).toArray(),
+    ])
+      .then(([modNodes, modQuizzes]) => {
+        if (!active) return;
+        setNodes(modNodes);
+        setAllQuizzes(modQuizzes);
+        setPhase("setup");
+        setDeck([]);
+        setCurrentIndex(0);
+        setAnswers([]);
+        setGenError(null);
+        setGenSuccessMsg(null);
+        setLoading(false);
+      })
+      .catch(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [moduleId]);
+
+  // Fetch compact AI status
+  useEffect(() => {
+    let active = true;
+    fetch("/api/ai/status")
+      .then((res) => (res.ok ? (res.json() as Promise<QuizAiStatus>) : null))
+      .then((data) => {
+        if (active && data) setAiStatus(data);
+      })
+      .catch(() => {
+        if (active) {
+          setAiStatus({
+            connected: false,
+            modeLabel: "Smart Engine Lokal",
+            activeProvider: "smart-offline",
+            quotaRemaining: 10,
+            quotaLimit: 10,
+          });
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const nodeMap = useMemo(
+    () => new Map<string, ConceptNode>(nodes.map((n) => [n.id, n])),
+    [nodes]
+  );
+
+  const eligibleSavedQuizzes = useMemo(
+    () =>
+      filterSavedQuizzesForConfig(
+        allQuizzes,
+        nodes,
+        session.quizFocus,
+        session.quizDifficulty,
+        cognitive.bktThreshold
+      ),
+    [
+      allQuizzes,
+      nodes,
+      session.quizFocus,
+      session.quizDifficulty,
+      cognitive.bktThreshold,
+    ]
+  );
+
+  const startRoundWithQuizzes = useCallback(
     (sourceQuizzes: QuizItem[], sourceNodes: ConceptNode[]) => {
       const ordered = buildOrderedQuizzes(
         sourceQuizzes,
@@ -175,43 +408,19 @@ export function InterleavedQuiz({
       setDeck(ordered);
       setCurrentIndex(0);
       setAnswers([]);
-      setIsFinished(false);
+      setPhase("active");
       setSelectedOption(null);
       setEssayInput("");
       setEssayRevealed(false);
       setInstantFeedback(null);
       setFireNotice(null);
       setSecondsLeft(session.questionTimerSeconds);
-      questionStartRef.current = Date.now();
+      questionStartRef.current = new Date().getTime();
     },
     [session.quizOrder, session.questionTimerSeconds]
   );
 
-  useEffect(() => {
-    let active = true;
-    loadQuizData()
-      .then(({ modNodes, modQuizzes }) => {
-        if (!active) return;
-        setNodes(modNodes);
-        setAllQuizzes(modQuizzes);
-        startNewRound(modQuizzes, modNodes);
-        setLoading(false);
-      })
-      .catch(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [loadQuizData, startNewRound]);
-
-  const currentQuiz = !isFinished ? deck[currentIndex] ?? null : null;
-
-  const nodeMap = useMemo(
-    () => new Map<string, ConceptNode>(nodes.map((n) => [n.id, n])),
-    [nodes]
-  );
-
+  const currentQuiz = phase === "active" ? deck[currentIndex] ?? null : null;
   const currentNode = currentQuiz ? nodeMap.get(currentQuiz.nodeId) ?? null : null;
   const isChoiceType =
     currentQuiz !== null &&
@@ -223,7 +432,7 @@ export function InterleavedQuiz({
   const advanceOrFinish = useCallback(
     (nextIndex: number) => {
       if (nextIndex >= deck.length) {
-        setIsFinished(true);
+        setPhase("finished");
         setInstantFeedback(null);
       } else {
         setCurrentIndex(nextIndex);
@@ -232,7 +441,7 @@ export function InterleavedQuiz({
         setEssayRevealed(false);
         setInstantFeedback(null);
         setSecondsLeft(session.questionTimerSeconds);
-        questionStartRef.current = Date.now();
+        questionStartRef.current = new Date().getTime();
       }
     },
     [deck.length, session.questionTimerSeconds]
@@ -245,7 +454,7 @@ export function InterleavedQuiz({
       isCorrect: boolean,
       timedOut: boolean
     ) => {
-      const nowMs = Date.now();
+      const nowMs = new Date().getTime();
       const durationMs = Math.max(
         0,
         nowMs - (questionStartRef.current || nowMs)
@@ -291,7 +500,7 @@ export function InterleavedQuiz({
 
         if (isCorrect && bktAfter > bktBefore) {
           const fireRes = await propagateFireCredit({
-            moduleId: activeModule.id,
+            moduleId,
             completedNodeId: latestNode.id,
             baseDelta: bktAfter - bktBefore,
             fireEnabled: cognitive.fireEnabled,
@@ -305,13 +514,13 @@ export function InterleavedQuiz({
               `FIRe +${Math.round(fireRes.totalCredit * 100)}% mengalir ke ${fireRes.affectedNodes.length} prasyarat`
             );
           } else {
-            await syncModuleMasteryGating(activeModule.id, {
+            await syncModuleMasteryGating(moduleId, {
               masteryGating: cognitive.masteryGating,
               bktThreshold: cognitive.bktThreshold,
             });
           }
         } else {
-          await syncModuleMasteryGating(activeModule.id, {
+          await syncModuleMasteryGating(moduleId, {
             masteryGating: cognitive.masteryGating,
             bktThreshold: cognitive.bktThreshold,
           });
@@ -321,7 +530,7 @@ export function InterleavedQuiz({
       // 3. Log study interaction
       await db.studyLogs.put({
         id: `log_${nowMs}_${Math.random().toString(36).slice(2, 7)}`,
-        moduleId: activeModule.id,
+        moduleId,
         nodeId: quiz.nodeId,
         itemId: quiz.id,
         mode: "quiz",
@@ -345,7 +554,7 @@ export function InterleavedQuiz({
 
       const refreshedNodes = await db.nodes
         .where("moduleId")
-        .equals(activeModule.id)
+        .equals(moduleId)
         .toArray();
       setNodes(refreshedNodes);
       await onDataUpdated();
@@ -357,7 +566,7 @@ export function InterleavedQuiz({
       }
     },
     [
-      activeModule.id,
+      moduleId,
       advanceOrFinish,
       cognitive.bktThreshold,
       cognitive.fireCreditWeight,
@@ -375,7 +584,7 @@ export function InterleavedQuiz({
     if (
       session.questionTimerSeconds <= 0 ||
       !currentQuiz ||
-      isFinished ||
+      phase !== "active" ||
       instantFeedback !== null
     ) {
       return;
@@ -401,7 +610,7 @@ export function InterleavedQuiz({
   }, [
     session.questionTimerSeconds,
     currentQuiz,
-    isFinished,
+    phase,
     instantFeedback,
     persistQuizOutcome,
   ]);
@@ -419,7 +628,6 @@ export function InterleavedQuiz({
     if (session.feedbackTiming === "instan") {
       setEssayRevealed(true);
     } else {
-      // Mode Ujian: auto-evaluate heuristically & move straight to next question
       const autoOk = estimateEssayCorrect(essayInput, currentQuiz.correctAnswer);
       void persistQuizOutcome(currentQuiz, essayInput.trim(), autoOk, false);
     }
@@ -464,51 +672,42 @@ export function InterleavedQuiz({
     [answers]
   );
 
-  const handleRetryWrong = () => {
-    if (wrongRecords.length === 0) return;
-    setGenError(null);
-    setGenSuccessMsg(null);
-    startNewRound(
-      wrongRecords.map((r) => r.quiz),
-      nodes
-    );
-  };
-
-  const handleGenerateMoreQuizzes = async () => {
-    if (generating || nodes.length === 0) return;
-    setGenerating(true);
-    setGenError(null);
-    setGenSuccessMsg(null);
-
-    try {
-      // Pick up to 3 weakest nodes based on session weakness + lowest BKT mastery
-      const weakFromSession = nodeWeaknessStats
+  const requestGeneratedQuizzes = useCallback(
+    async (
+      requestedCount: number,
+      targetNodesOverride?: ConceptNode[]
+    ): Promise<{ items: QuizItem[]; engineLabel: string }> => {
+      const clampedCount = Math.max(3, Math.min(30, Math.round(requestedCount)));
+      const sessionWeak = nodeWeaknessStats
         .filter((s) => s.accuracy < 80 || s.wrong > 0)
         .map((s) => s.node);
 
-      const fallbackWeak = [...nodes].sort(
-        (a, b) => a.masteryScore - b.masteryScore
-      );
-
-      const chosenMap = new Map<string, ConceptNode>();
-      for (const n of [...weakFromSession, ...fallbackWeak]) {
-        if (chosenMap.size >= 3) break;
-        chosenMap.set(n.id, n);
-      }
-
-      const targetNodes = Array.from(chosenMap.values());
+      const targetNodes =
+        targetNodesOverride && targetNodesOverride.length > 0
+          ? targetNodesOverride
+          : selectTargetNodesForConfig(
+              nodes,
+              session.quizFocus,
+              cognitive.bktThreshold,
+              sessionWeak
+            );
 
       const res = await fetch("/api/ai/quiz-gen", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           moduleTitle: activeModule.title,
+          moduleText: activeModule.summary,
+          count: clampedCount,
+          difficulty: session.quizDifficulty,
           subjectDomain: activeModule.subjectDomain ?? "auto",
           subjectInstruction: getSubjectPromptInstruction(
             activeModule.subjectDomain ?? "auto",
             "quiz"
           ),
-          weakNodes: targetNodes.map((n) => ({
+          language: extraction.language,
+          quizFormat: extraction.quizFormat,
+          focusNodes: targetNodes.map((n) => ({
             id: n.id,
             title: n.title,
             microLesson: n.microLesson || n.summary,
@@ -516,7 +715,7 @@ export function InterleavedQuiz({
             masteryScore: n.masteryScore,
             misconceptionCount: n.misconceptionCount ?? 0,
           })),
-          existingQuestions: allQuizzes.map((q) => q.question).slice(0, 20),
+          existingQuestions: allQuizzes.map((q) => q.question).slice(0, 40),
           settings: {
             language: extraction.language,
             quizFormat: extraction.quizFormat,
@@ -526,36 +725,29 @@ export function InterleavedQuiz({
         }),
       });
 
-      const data = (await res.json()) as {
-        quizzes?: {
-          id: string;
-          nodeId: string;
-          type: QuizItem["format"];
-          question: string;
-          options: string[];
-          correctAnswer: string;
-          explanation: string;
-        }[];
-        error?: string;
-      };
-
+      const data = (await res.json()) as GeneratedQuizApiResponse;
       if (!res.ok || !data.quizzes || data.quizzes.length === 0) {
         throw new Error(
-          data.error ?? "Gagal membuat soal tambahan AI."
+          data.error ?? "Soal baru belum dapat dibuat saat ini. Silakan coba lagi."
         );
       }
 
-      const now = Date.now();
+      const now = new Date().getTime();
       const newQuizItems: QuizItem[] = data.quizzes.map((q, idx) => ({
-        id: `${activeModule.id}__aiq_${now}_${idx + 1}`,
-        moduleId: activeModule.id,
+        id: `${moduleId}__aiq_${now}_${idx + 1}`,
+        moduleId,
         nodeId: q.nodeId,
         format: q.type,
+        difficulty: normalizeQuizDifficulty(
+          q.difficulty ??
+            (session.quizDifficulty === "adaptive"
+              ? "medium"
+              : session.quizDifficulty)
+        ),
         question: q.question,
         options: q.options.length > 0 ? q.options : undefined,
         correctAnswer: q.correctAnswer,
         explanation: q.explanation,
-        difficulty: 3,
         attempts: 0,
         correctCount: 0,
         misconceptionCount: 0,
@@ -567,9 +759,9 @@ export function InterleavedQuiz({
         await db.quizzes.bulkPut(newQuizItems);
         const totalQuizzes = await db.quizzes
           .where("moduleId")
-          .equals(activeModule.id)
+          .equals(moduleId)
           .count();
-        await db.modules.update(activeModule.id, {
+        await db.modules.update(moduleId, {
           quizCount: totalQuizzes,
           updatedAt: now,
         });
@@ -577,18 +769,396 @@ export function InterleavedQuiz({
 
       const updatedQuizzes = [...allQuizzes, ...newQuizItems];
       setAllQuizzes(updatedQuizzes);
+
+      if (data.meta) {
+        setAiStatus((prev) => ({
+          connected:
+            data.meta?.engineUsed !== "smart-offline" &&
+            (prev?.connected ?? true),
+          modeLabel:
+            data.meta?.engineLabel ?? prev?.modeLabel ?? "Smart Engine Lokal",
+          activeProvider:
+            data.meta?.engineUsed ?? prev?.activeProvider ?? "smart-offline",
+          quotaRemaining:
+            typeof data.meta?.quotaRemaining === "number"
+              ? data.meta.quotaRemaining
+              : prev?.quotaRemaining ?? 10,
+          quotaLimit:
+            typeof data.meta?.quotaLimit === "number"
+              ? data.meta.quotaLimit
+              : prev?.quotaLimit ?? 10,
+        }));
+      }
+
       await onDataUpdated();
-      setGenSuccessMsg(
-        `${newQuizItems.length} soal tambahan tersimpan ke AlbetLearnDB! Memulai sesi soal baru...`
+
+      return {
+        items: newQuizItems,
+        engineLabel:
+          data.meta?.engineLabel ?? aiStatus?.modeLabel ?? "Smart Engine Lokal",
+      };
+    },
+    [
+      activeModule.subjectDomain,
+      activeModule.summary,
+      activeModule.title,
+      aiStatus?.modeLabel,
+      allQuizzes,
+      cognitive.bktThreshold,
+      extraction.depth,
+      extraction.language,
+      extraction.quizFormat,
+      extraction.tutorStyle,
+      moduleId,
+      nodeWeaknessStats,
+      nodes,
+      onDataUpdated,
+      session.quizDifficulty,
+      session.quizFocus,
+    ]
+  );
+
+  // Action 1: "Mulai Kuis" — use saved quizzes matching filter & auto top-up shortage via AI if needed
+  const handleStartConfiguredQuiz = async () => {
+    if (generating || nodes.length === 0) return;
+    setGenError(null);
+    setGenSuccessMsg(null);
+
+    const targetCount = Math.max(3, Math.min(30, session.quizQuestionCount));
+
+    // If bank already has enough filtered questions, start immediately!
+    if (eligibleSavedQuizzes.length >= targetCount) {
+      const picked = buildOrderedQuizzes(
+        eligibleSavedQuizzes,
+        nodes,
+        session.quizOrder
+      ).slice(0, targetCount);
+      startRoundWithQuizzes(picked, nodes);
+      return;
+    }
+
+    // Otherwise, auto top-up the missing questions cleanly via /api/ai/quiz-gen
+    const shortage = targetCount - eligibleSavedQuizzes.length;
+    setGenerating(true);
+    setGeneratingLabel(
+      `Melengkapi ${shortage} soal tambahan (${aiStatus?.modeLabel ?? "AI Otomatis"})...`
+    );
+
+    try {
+      const { items, engineLabel } = await requestGeneratedQuizzes(
+        Math.max(3, shortage)
       );
-      startNewRound(newQuizItems, nodes);
+      const combined = [...eligibleSavedQuizzes, ...items].slice(0, targetCount);
+      setGenSuccessMsg(
+        `Bank soal dilengkapi dengan ${items.length} soal baru melalui ${engineLabel}.`
+      );
+      startRoundWithQuizzes(combined, nodes);
+    } catch (err) {
+      // Fallback: if generation fails unexpectedly but we still have saved quizzes, let user play saved pool
+      if (eligibleSavedQuizzes.length > 0) {
+        startRoundWithQuizzes(eligibleSavedQuizzes, nodes);
+      } else if (allQuizzes.length > 0) {
+        startRoundWithQuizzes(allQuizzes.slice(0, targetCount), nodes);
+      } else {
+        setGenError(
+          err instanceof Error
+            ? err.message
+            : "Gagal melengkapi soal tambahan."
+        );
+      }
+    } finally {
+      setGenerating(false);
+      setGeneratingLabel("");
+    }
+  };
+
+  // Action 2: "Generate Soal Baru (AI)" — directly generate fresh batch matching exact active config
+  const handleGenerateFreshQuiz = async () => {
+    if (generating || nodes.length === 0) return;
+    setGenError(null);
+    setGenSuccessMsg(null);
+
+    const targetCount = Math.max(3, Math.min(30, session.quizQuestionCount));
+    setGenerating(true);
+    setGeneratingLabel(
+      `Menghasilkan ${targetCount} soal baru (${aiStatus?.modeLabel ?? "AI Otomatis"})...`
+    );
+
+    try {
+      const { items, engineLabel } = await requestGeneratedQuizzes(targetCount);
+      setGenSuccessMsg(
+        `${items.length} soal baru dibuat menggunakan ${engineLabel} & disimpan ke AlbetLearnDB.`
+      );
+      startRoundWithQuizzes(items, nodes);
     } catch (err) {
       setGenError(
-        err instanceof Error ? err.message : "Gagal menghasilkan soal AI."
+        err instanceof Error
+          ? err.message
+          : "Gagal menghasilkan soal baru saat ini."
       );
     } finally {
       setGenerating(false);
+      setGeneratingLabel("");
     }
+  };
+
+  const handleRetryWrong = () => {
+    if (wrongRecords.length === 0) return;
+    setGenError(null);
+    setGenSuccessMsg(null);
+    startRoundWithQuizzes(
+      wrongRecords.map((r) => r.quiz),
+      nodes
+    );
+  };
+
+  const handleCountInputChange = (raw: string) => {
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed)) return;
+    const clamped = Math.max(3, Math.min(30, Math.round(parsed)));
+    updateSession({ quizQuestionCount: clamped });
+  };
+
+  const renderQuickConfigPanel = (compact = false) => {
+    const shortage = Math.max(
+      0,
+      session.quizQuestionCount - eligibleSavedQuizzes.length
+    );
+
+    return (
+      <section className="rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-panel)] p-5 sm:p-6 space-y-5">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <div className="inline-flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase tracking-widest text-[var(--text-muted)]">
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              <span>
+                {compact
+                  ? "Atur Sesi Berikutnya"
+                  : "Pengaturan Kuis Cepat"}
+              </span>
+            </div>
+            <h2 className="mt-1 text-base font-bold text-[var(--text-primary)] sm:text-lg">
+              {compact
+                ? "Ubah Jumlah, Kesulitan, atau Generate Soal Baru"
+                : "Sesuaikan Jumlah Soal, Kesulitan & Fokus Topik"}
+            </h2>
+          </div>
+
+          {aiStatus && (
+            <span className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-2.5 py-1 font-mono text-[10px] font-semibold text-[var(--text-secondary)]">
+              <span
+                className="h-1.5 w-1.5 rounded-full"
+                style={{
+                  backgroundColor: aiStatus.connected
+                    ? "var(--status-ok)"
+                    : "var(--status-warn)",
+                }}
+              />
+              <span>
+                {aiStatus.modeLabel} · Sisa {aiStatus.quotaRemaining}/
+                {aiStatus.quotaLimit}
+              </span>
+            </span>
+          )}
+        </div>
+
+        {/* 1. Jumlah Soal */}
+        <div className="space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label
+              htmlFor={compact ? "quiz-count-input-post" : "quiz-count-input"}
+              className="text-xs font-bold text-[var(--text-primary)]"
+            >
+              Jumlah Soal
+            </label>
+            <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1">
+                {QUICK_COUNTS.map((presetCount) => {
+                  const active = session.quizQuestionCount === presetCount;
+                  return (
+                    <button
+                      key={presetCount}
+                      type="button"
+                      disabled={generating}
+                      onClick={() =>
+                        updateSession({ quizQuestionCount: presetCount })
+                      }
+                      className={`rounded-lg border px-2.5 py-1 font-mono text-xs font-bold transition-colors ${
+                        active
+                          ? "border-[var(--accent-bg)] bg-[var(--accent-bg)] text-[var(--accent-fg)]"
+                          : "border-[var(--border-subtle)] bg-[var(--surface-bg)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      {presetCount}
+                    </button>
+                  );
+                })}
+              </div>
+              <input
+                id={compact ? "quiz-count-input-post" : "quiz-count-input"}
+                type="number"
+                min={3}
+                max={30}
+                disabled={generating}
+                aria-label="Jumlah Soal Kuis"
+                value={session.quizQuestionCount}
+                onChange={(e) => handleCountInputChange(e.target.value)}
+                className="w-16 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-bg)] px-2 py-1 text-center font-mono text-xs font-bold text-[var(--text-primary)] focus:border-[var(--accent-bg)] focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <input
+            type="range"
+            min={3}
+            max={30}
+            step={1}
+            disabled={generating}
+            aria-label="Slider Jumlah Soal Kuis"
+            value={session.quizQuestionCount}
+            onChange={(e) => handleCountInputChange(e.target.value)}
+            className="w-full cursor-pointer accent-[var(--accent-bg)]"
+          />
+          <div className="flex justify-between font-mono text-[10px] text-[var(--text-muted)]">
+            <span>3 soal</span>
+            <span>Maks 30 soal (otomatis 2 batch jika &gt;15)</span>
+          </div>
+        </div>
+
+        {/* 2. Tingkat Kesulitan */}
+        <div className="space-y-2">
+          <div className="text-xs font-bold text-[var(--text-primary)]">
+            Tingkat Kesulitan
+          </div>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            {DIFFICULTY_PILLS.map((pill) => {
+              const active = session.quizDifficulty === pill.id;
+              return (
+                <button
+                  key={pill.id}
+                  type="button"
+                  disabled={generating}
+                  onClick={() => updateSession({ quizDifficulty: pill.id })}
+                  className={`rounded-xl border px-3 py-2 text-left transition-colors ${
+                    active
+                      ? "border-[var(--accent-bg)] bg-[var(--accent-bg)] text-[var(--accent-fg)]"
+                      : "border-[var(--border-subtle)] bg-[var(--surface-bg)] text-[var(--text-primary)] hover:border-[var(--border-strong)]"
+                  }`}
+                >
+                  <div className="text-xs font-bold">{pill.label}</div>
+                  <div
+                    className={`mt-0.5 text-[10px] ${
+                      active
+                        ? "text-[var(--accent-fg)]/80"
+                        : "text-[var(--text-muted)]"
+                    }`}
+                  >
+                    {pill.hint}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* 3. Fokus Topik */}
+        <div className="space-y-2">
+          <div className="text-xs font-bold text-[var(--text-primary)]">
+            Fokus Topik
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            {FOCUS_PILLS.map((pill) => {
+              const active = session.quizFocus === pill.id;
+              return (
+                <button
+                  key={pill.id}
+                  type="button"
+                  disabled={generating}
+                  onClick={() => updateSession({ quizFocus: pill.id })}
+                  className={`rounded-xl border px-3 py-2 text-xs font-bold transition-colors ${
+                    active
+                      ? "border-[var(--accent-bg)] bg-[var(--accent-bg)] text-[var(--accent-fg)]"
+                      : "border-[var(--border-subtle)] bg-[var(--surface-bg)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  {pill.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Bank Soal Status + Action Buttons */}
+        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-3.5 py-2.5 text-xs text-[var(--text-secondary)]">
+          Bank soal tersimpan:{" "}
+          <strong className="font-mono text-[var(--text-primary)]">
+            {allQuizzes.length}
+          </strong>{" "}
+          soal ({eligibleSavedQuizzes.length} cocok filter aktif).
+          {shortage > 0 ? (
+            <span className="ml-1 text-[var(--text-primary)]">
+              Kekurangan{" "}
+              <strong className="font-mono">{shortage} soal</strong> akan
+              dilengkapi otomatis saat Anda klik <strong>Mulai Kuis</strong>.
+            </span>
+          ) : (
+            <span className="ml-1 text-[var(--status-ok)] font-semibold">
+              Siap dimainkan langsung tanpa menunggu.
+            </span>
+          )}
+        </div>
+
+        {generating && (
+          <div className="flex items-center gap-2.5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-bg)] px-4 py-3 text-xs font-semibold text-[var(--text-primary)]">
+            <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
+            <span>{generatingLabel || "Sedang menyiapkan soal baru..."}</span>
+          </div>
+        )}
+
+        {genError && (
+          <div className="flex items-start gap-2 rounded-xl border border-[#ef4444] bg-[rgba(239,68,68,0.1)] p-3 text-xs text-[var(--text-primary)]">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#ef4444]" />
+            <span>{genError}</span>
+          </div>
+        )}
+
+        {genSuccessMsg && !generating && (
+          <div className="rounded-xl border border-[#22c55e] bg-[rgba(34,197,94,0.12)] p-3 text-xs font-semibold text-[var(--text-primary)]">
+            {genSuccessMsg}
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+          <button
+            type="button"
+            disabled={generating || nodes.length === 0}
+            onClick={() => void handleStartConfiguredQuiz()}
+            className="inline-flex items-center justify-center gap-2 rounded-xl border border-[var(--accent-bg)] bg-[var(--accent-bg)] px-4 py-3 text-xs font-bold text-[var(--accent-fg)] transition-opacity hover:opacity-90 disabled:opacity-50"
+          >
+            {generating ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <Play className="h-4 w-4" />
+            )}
+            <span>Mulai Kuis ({session.quizQuestionCount} Soal)</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={generating || nodes.length === 0}
+            onClick={() => void handleGenerateFreshQuiz()}
+            className="inline-flex items-center justify-center gap-2 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-bg)] px-4 py-3 text-xs font-bold text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-hover)] disabled:opacity-50"
+          >
+            {generating ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <Sparkles className="h-4 w-4" />
+            )}
+            <span>Generate Soal Baru (AI)</span>
+          </button>
+        </div>
+      </section>
+    );
   };
 
   if (loading) {
@@ -599,37 +1169,17 @@ export function InterleavedQuiz({
     );
   }
 
-  if (allQuizzes.length === 0) {
+  // PRE-QUIZ SETUP VIEW
+  if (phase === "setup") {
     return (
-      <div className="rounded-2xl border border-dashed border-[var(--border-strong)] bg-[var(--surface-panel)] p-8 text-center">
-        <p className="text-sm font-bold text-[var(--text-primary)]">
-          Belum ada soal kuis di modul ini.
-        </p>
-        <p className="mt-1 text-xs text-[var(--text-secondary)]">
-          Anda dapat langsung membuat 5 soal diagnosis dari node konsep yang ada.
-        </p>
-        <button
-          type="button"
-          disabled={generating || nodes.length === 0}
-          onClick={() => void handleGenerateMoreQuizzes()}
-          className="mt-5 inline-flex items-center gap-2 rounded-xl border border-[var(--accent-bg)] bg-[var(--accent-bg)] px-4 py-2.5 text-xs font-bold text-[var(--accent-fg)] disabled:opacity-50"
-        >
-          {generating ? (
-            <Loader2 className="h-4 w-4 animate-spin" />
-          ) : (
-            <Sparkles className="h-4 w-4" />
-          )}
-          <span>Generate 5 Soal Tambahan AI</span>
-        </button>
-        {genError && (
-          <p className="mt-3 text-xs text-[#ef4444]">{genError}</p>
-        )}
+      <div className="mx-auto w-full max-w-3xl space-y-4">
+        {renderQuickConfigPanel(false)}
       </div>
     );
   }
 
-  // END OF SESSION SUMMARY + NODE WEAKNESS BAR CHART
-  if (isFinished) {
+  // END OF SESSION SUMMARY + NODE WEAKNESS BAR CHART + QUICK CONFIG FOR NEXT ROUND
+  if (phase === "finished") {
     const total = answers.length;
     const correct = answers.filter((a) => a.isCorrect).length;
     const scorePct = total > 0 ? Math.round((correct / total) * 100) : 0;
@@ -675,41 +1225,18 @@ export function InterleavedQuiz({
 
               <button
                 type="button"
-                disabled={generating}
-                onClick={() => void handleGenerateMoreQuizzes()}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--accent-bg)] bg-[var(--accent-bg)] px-3.5 py-2.5 text-xs font-bold text-[var(--accent-fg)] transition-opacity hover:opacity-90 disabled:opacity-50"
-              >
-                {generating ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Sparkles className="h-3.5 w-3.5" />
-                )}
-                <span>Generate Soal Tambahan AI</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => startNewRound(allQuizzes, nodes)}
+                onClick={() => startRoundWithQuizzes(deck, nodes)}
                 className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-3.5 py-2.5 text-xs font-semibold text-[var(--text-primary)] hover:border-[var(--border-strong)]"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
-                <span>Ulangi Semua</span>
+                <span>Ulangi Set Ini</span>
               </button>
             </div>
           </div>
-
-          {genError && (
-            <div className="mt-4 flex items-start gap-2 rounded-xl border border-[#ef4444] bg-[rgba(239,68,68,0.1)] p-3 text-xs text-[var(--text-primary)]">
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#ef4444]" />
-              <span>{genError}</span>
-            </div>
-          )}
-          {genSuccessMsg && (
-            <div className="mt-4 rounded-xl border border-[#22c55e] bg-[rgba(34,197,94,0.12)] p-3 text-xs font-semibold text-[var(--text-primary)]">
-              {genSuccessMsg}
-            </div>
-          )}
         </section>
+
+        {/* Quick Config Panel for next round or fresh AI generation */}
+        {renderQuickConfigPanel(true)}
 
         {/* Weakness Bar Chart Per Node */}
         <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-5 sm:p-6">
@@ -774,21 +1301,28 @@ export function InterleavedQuiz({
               key={`${ans.quiz.id}_${idx}`}
               className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] p-4 space-y-2"
             >
-              <div className="flex items-start justify-between gap-2">
-                <div className="text-xs font-bold text-[var(--text-primary)]">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="text-xs font-bold text-[var(--text-primary)] flex-1">
                   {idx + 1}. {ans.quiz.question}
                 </div>
-                <span
-                  className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-0.5 font-mono text-[10px] font-bold uppercase"
-                  style={{
-                    backgroundColor: ans.isCorrect
-                      ? "rgba(34, 197, 94, 0.16)"
-                      : "rgba(239, 68, 68, 0.16)",
-                    color: ans.isCorrect ? "#22c55e" : "#ef4444",
-                  }}
-                >
-                  {ans.isCorrect ? "Benar" : ans.timedOut ? "Waktu Habis" : "Salah"}
-                </span>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <DifficultyBadge difficulty={ans.quiz.difficulty} />
+                  <span
+                    className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-0.5 font-mono text-[10px] font-bold uppercase"
+                    style={{
+                      backgroundColor: ans.isCorrect
+                        ? "rgba(34, 197, 94, 0.16)"
+                        : "rgba(239, 68, 68, 0.16)",
+                      color: ans.isCorrect ? "#22c55e" : "#ef4444",
+                    }}
+                  >
+                    {ans.isCorrect
+                      ? "Benar"
+                      : ans.timedOut
+                        ? "Waktu Habis"
+                        : "Salah"}
+                  </span>
+                </div>
               </div>
               <div className="text-xs text-[var(--text-secondary)]">
                 <strong>Jawaban Anda:</strong> {ans.userAnswer}
@@ -813,7 +1347,7 @@ export function InterleavedQuiz({
     <div className="mx-auto w-full max-w-3xl space-y-4">
       {/* Progress + Order + Timer Strip */}
       <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-4 py-2.5 text-xs">
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
           <span className="inline-flex items-center gap-1.5 font-mono">
             <ListChecks className="h-3.5 w-3.5 text-[var(--text-muted)]" />
             <strong className="text-[var(--text-primary)]">
@@ -847,8 +1381,22 @@ export function InterleavedQuiz({
               Tanpa Timer
             </span>
           )}
+          <button
+            type="button"
+            onClick={() => setPhase("setup")}
+            className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-2.5 py-1 text-[11px] font-semibold text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+          >
+            <SlidersHorizontal className="h-3 w-3" />
+            <span>Atur</span>
+          </button>
         </div>
       </div>
+
+      {genSuccessMsg && (
+        <div className="rounded-xl border border-[#22c55e] bg-[rgba(34,197,94,0.12)] px-4 py-2 text-xs font-semibold text-[var(--text-primary)]">
+          {genSuccessMsg}
+        </div>
+      )}
 
       {fireNotice && (
         <div className="flex items-center gap-2 rounded-xl border border-[#f59e0b] bg-[var(--surface-panel)] px-4 py-2 text-xs font-mono text-[#f59e0b]">
@@ -869,6 +1417,7 @@ export function InterleavedQuiz({
             <span className="rounded-md border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-2 py-0.5 font-mono text-[10px] font-bold uppercase text-[var(--text-secondary)]">
               {formatTypeLabel(currentQuiz.format)}
             </span>
+            <DifficultyBadge difficulty={currentQuiz.difficulty} />
           </div>
           {currentQuiz.misconceptionCount > 0 && (
             <span className="inline-flex items-center gap-1 font-mono text-[10px] font-bold text-[#ef4444]">

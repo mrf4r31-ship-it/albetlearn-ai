@@ -6,6 +6,8 @@ import type {
   ContentDepth,
   ContentLanguage,
   LearningModeId,
+  QuizDifficultySetting,
+  QuizFocusSetting,
 } from "@/lib/db/dexie";
 
 export type PresetId =
@@ -52,10 +54,15 @@ export interface CognitiveSettings {
   fsrsTargetRetention: number;
 }
 
+export type { QuizDifficultySetting, QuizFocusSetting };
+
 export interface SessionSettings {
   quizOrder: QuizOrder;
   feedbackTiming: FeedbackTiming;
   questionTimerSeconds: number;
+  quizQuestionCount: number;
+  quizDifficulty: QuizDifficultySetting;
+  quizFocus: QuizFocusSetting;
   feynmanVoiceEnabled: boolean;
   feynmanVoiceLang: FeynmanVoiceLang;
   rubricStrictness: RubricStrictness;
@@ -126,6 +133,9 @@ export const PRESET_DEFINITIONS: Record<PresetId, PresetDefinition> = {
         quizOrder: "interleaved",
         feedbackTiming: "instan",
         questionTimerSeconds: 60,
+        quizQuestionCount: 10,
+        quizDifficulty: "medium",
+        quizFocus: "all",
         feynmanVoiceEnabled: true,
         feynmanVoiceLang: "id-ID",
         rubricStrictness: "standar",
@@ -167,6 +177,9 @@ export const PRESET_DEFINITIONS: Record<PresetId, PresetDefinition> = {
         quizOrder: "interleaved",
         feedbackTiming: "instan",
         questionTimerSeconds: 30,
+        quizQuestionCount: 15,
+        quizDifficulty: "adaptive",
+        quizFocus: "weak",
         feynmanVoiceEnabled: false,
         feynmanVoiceLang: "id-ID",
         rubricStrictness: "longgar",
@@ -208,6 +221,9 @@ export const PRESET_DEFINITIONS: Record<PresetId, PresetDefinition> = {
         quizOrder: "berurutan",
         feedbackTiming: "akhir_sesi",
         questionTimerSeconds: 0,
+        quizQuestionCount: 8,
+        quizDifficulty: "hard",
+        quizFocus: "all",
         feynmanVoiceEnabled: true,
         feynmanVoiceLang: "id-ID",
         rubricStrictness: "ketat",
@@ -249,6 +265,9 @@ export const PRESET_DEFINITIONS: Record<PresetId, PresetDefinition> = {
         quizOrder: "interleaved",
         feedbackTiming: "instan",
         questionTimerSeconds: 20,
+        quizQuestionCount: 10,
+        quizDifficulty: "easy",
+        quizFocus: "all",
         feynmanVoiceEnabled: false,
         feynmanVoiceLang: "id-ID",
         rubricStrictness: "longgar",
@@ -371,6 +390,33 @@ export const useSettingsStore = create<SettingsStoreState>()(
         session: state.session,
         appearance: state.appearance,
       }),
+      merge: (persistedState, currentState) => {
+        const persisted = (persistedState ?? {}) as Partial<SettingsStoreState>;
+        return {
+          ...currentState,
+          ...persisted,
+          learningModes: {
+            ...currentState.learningModes,
+            ...(persisted.learningModes ?? {}),
+          },
+          extraction: {
+            ...currentState.extraction,
+            ...(persisted.extraction ?? {}),
+          },
+          cognitive: {
+            ...currentState.cognitive,
+            ...(persisted.cognitive ?? {}),
+          },
+          session: {
+            ...currentState.session,
+            ...(persisted.session ?? {}),
+          },
+          appearance: {
+            ...currentState.appearance,
+            ...(persisted.appearance ?? {}),
+          },
+        };
+      },
       onRehydrateStorage: () => (state) => {
         state?.setHasHydrated(true);
       },

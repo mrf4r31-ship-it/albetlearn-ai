@@ -3,7 +3,12 @@ import { createOpenAI } from "@ai-sdk/openai";
 import type { LanguageModel } from "ai";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 
-export type AIProviderName = "gemini" | "groq" | "openrouter" | "ollama" | "smart-offline";
+export type AIProviderName =
+  | "gemini"
+  | "groq"
+  | "openrouter"
+  | "ollama"
+  | "smart-offline";
 
 export interface ResolvedCandidate {
   id?: string;
@@ -22,9 +27,12 @@ export interface AutoConnectResult<T> {
 }
 
 export interface AIProviderStatus {
+  connected: boolean;
   ready: boolean;
+  activeProvider: AIProviderName;
   provider: AIProviderName;
   modelId: string;
+  modeLabel: string;
   engineLabel: string;
   supportsVision: boolean;
 }
@@ -48,6 +56,32 @@ function isRateLimitError(error: unknown): boolean {
   return /429|RESOURCE_EXHAUSTED|rate[_\s-]?limit|quota|too many requests/i.test(
     msg
   );
+}
+
+/**
+ * Produces a concise, secret-safe error summary for server-side logs.
+ * Never includes API keys or authorization headers.
+ */
+function summarizeErrorForLog(error: unknown): string {
+  const raw = error instanceof Error ? error.message : String(error ?? "unknown error");
+  return raw
+    .replace(/AIza[0-9A-Za-z_-]{10,}/g, "[redacted]")
+    .replace(/gsk_[0-9A-Za-z_-]{10,}/g, "[redacted]")
+    .replace(/sk-[0-9A-Za-z_-]{10,}/g, "[redacted]")
+    .replace(/Bearer\s+\S+/gi, "Bearer [redacted]")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 180);
+}
+
+export function formatEngineDisplayLabel(engineUsed: string): string {
+  const lower = engineUsed.toLowerCase();
+  if (lower === "cache") return "Cache Instan";
+  if (lower.startsWith("gemini")) return "AI Cloud (Gemini)";
+  if (lower.startsWith("groq")) return "AI Cloud (Groq)";
+  if (lower.startsWith("openrouter")) return "AI Cloud (OpenRouter)";
+  if (lower.startsWith("ollama")) return "AI Lokal (Ollama)";
+  return "Smart Engine Lokal";
 }
 
 function buildModelForProvider(
@@ -118,14 +152,25 @@ async function loadTier1PoolCandidates(
     const nowIso = new Date().toISOString();
     const { data, error } = await admin
       .from("ai_provider_keys")
-      .select("id, provider, api_key, model_id, priority, usage_count, is_active, cooldown_until")
+      .select(
+        "id, provider, api_key, model_id, priority, usage_count, is_active, cooldown_until"
+      )
       .eq("is_active", true)
       .or(`cooldown_until.is.null,cooldown_until.lt.${nowIso}`)
       .order("priority", { ascending: true })
       .order("usage_count", { ascending: true })
-      .limit(10);
+      .limit(12);
 
-    if (error || !Array.isArray(data)) return [];
+    if (error || !Array.isArray(data)) {
+      if (error) {
+        console.warn(
+          `[AlbetLearn AI] Tier 1 pool query skipped: ${summarizeErrorForLog(
+            error.message
+          )}`
+        );
+      }
+      return [];
+    }
 
     const candidates: ResolvedCandidate[] = [];
     for (const row of data as PoolKeyRow[]) {
@@ -150,7 +195,10 @@ async function loadTier1PoolCandidates(
       });
     }
     return candidates;
-  } catch {
+  } catch (err) {
+    console.warn(
+      `[AlbetLearn AI] Tier 1 pool unreachable: ${summarizeErrorForLog(err)}`
+    );
     return [];
   }
 }
@@ -188,18 +236,28 @@ async function incrementPoolKeyUsage(keyId: string, currentCount: number) {
 }
 
 /**
- * Tier 2: Server Environment Fallback (Gemini -> Groq -> OpenRouter).
+ * Tier 2: Server Environment Fallback.
+ * Supports comma-separated GOOGLE_GENERATIVE_AI_API_KEYS, GOOGLE_GENERATIVE_AI_API_KEY,
+ * GEMINI_API_KEY, GROQ_API_KEY, and OPENROUTER_API_KEY seamlessly.
  */
 function loadTier2EnvCandidates(hasImage: boolean): ResolvedCandidate[] {
   const list: ResolvedCandidate[] = [];
 
-  const geminiKey =
-    process.env.GOOGLE_GENERATIVE_AI_API_KEY?.trim() ||
-    process.env.GEMINI_API_KEY?.trim();
-  if (geminiKey) {
+  const geminiKeysSet = new Set<string>();
+  const multiGemini = process.env.GOOGLE_GENERATIVE_AI_API_KEYS ?? "";
+  for (const part of multiGemini.split(",")) {
+    const trimmed = part.trim();
+    if (trimmed) geminiKeysSet.add(trimmed);
+  }
+  const singleGemini = process.env.GOOGLE_GENERATIVE_AI_API_KEY?.trim();
+  if (singleGemini) geminiKeysSet.add(singleGemini);
+  const aliasGemini = process.env.GEMINI_API_KEY?.trim();
+  if (aliasGemini) geminiKeysSet.add(aliasGemini);
+
+  for (const key of geminiKeysSet) {
     list.push({
       tier: 2,
-      ...buildModelForProvider("gemini", geminiKey, null, hasImage),
+      ...buildModelForProvider("gemini", key, null, hasImage),
     });
   }
 
@@ -264,7 +322,7 @@ async function probeTier3OllamaCandidate(): Promise<ResolvedCandidate | null> {
 
 /**
  * Multi-Tier Zero-Config Router:
- * Tier 1 (Supabase Pool + 15m Cooldown Rotation) -> Tier 2 (Server Env) ->
+ * Tier 1 (Supabase Pool + 15m Cooldown Rotation) -> Tier 2 (Server Env incl. multi-key) ->
  * Tier 3 (Ollama Local 1500ms probe) -> Tier 4 (Deterministic Offline Smart Engine).
  */
 export async function executeWithAutoConnectAI<T>(options: {
@@ -297,17 +355,20 @@ export async function executeWithAutoConnectAI<T>(options: {
         tier: 1,
       };
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const safeErr = summarizeErrorForLog(err);
+      console.warn(
+        `[AlbetLearn AI] Tier 1 (${candidate.provider}/${candidate.modelId}) failover: ${safeErr}`
+      );
       if (candidate.id && isRateLimitError(err)) {
-        await markPoolKeyCooldown(candidate.id, msg);
+        await markPoolKeyCooldown(candidate.id, safeErr);
       }
-      // Rotate silently to next candidate
     }
   }
 
   // Tier 2: Server Environment Fallback
   const tier2 = loadTier2EnvCandidates(hasImage);
-  for (const candidate of tier2) {
+  for (let i = 0; i < tier2.length; i++) {
+    const candidate = tier2[i];
     try {
       const data = await task(candidate);
       return {
@@ -315,8 +376,12 @@ export async function executeWithAutoConnectAI<T>(options: {
         engineUsed: `${candidate.provider}:${candidate.modelId}`,
         tier: 2,
       };
-    } catch {
-      // Rotate silently to next provider
+    } catch (err) {
+      console.warn(
+        `[AlbetLearn AI] Tier 2 #${i + 1} (${candidate.provider}/${candidate.modelId}) failover: ${summarizeErrorForLog(
+          err
+        )}`
+      );
     }
   }
 
@@ -330,8 +395,12 @@ export async function executeWithAutoConnectAI<T>(options: {
         engineUsed: `ollama:${tier3.modelId}`,
         tier: 3,
       };
-    } catch {
-      // Fall through to Tier 4
+    } catch (err) {
+      console.warn(
+        `[AlbetLearn AI] Tier 3 (ollama/${tier3.modelId}) failover: ${summarizeErrorForLog(
+          err
+        )}`
+      );
     }
   }
 
@@ -350,9 +419,12 @@ export async function getAIProviderStatus(): Promise<AIProviderStatus> {
   const tier1 = await loadTier1PoolCandidates(false);
   if (tier1.length > 0) {
     return {
+      connected: true,
       ready: true,
+      activeProvider: tier1[0].provider,
       provider: tier1[0].provider,
       modelId: tier1[0].modelId,
+      modeLabel: "AI Cloud Siap",
       engineLabel: "AI Cloud Siap Digunakan",
       supportsVision: true,
     };
@@ -361,9 +433,12 @@ export async function getAIProviderStatus(): Promise<AIProviderStatus> {
   const tier2 = loadTier2EnvCandidates(false);
   if (tier2.length > 0) {
     return {
+      connected: true,
       ready: true,
+      activeProvider: tier2[0].provider,
       provider: tier2[0].provider,
       modelId: tier2[0].modelId,
+      modeLabel: "AI Cloud Siap",
       engineLabel: "AI Siap Digunakan",
       supportsVision: tier2.some((c) => c.supportsVision),
     };
@@ -372,18 +447,24 @@ export async function getAIProviderStatus(): Promise<AIProviderStatus> {
   const tier3 = await probeTier3OllamaCandidate();
   if (tier3) {
     return {
+      connected: true,
       ready: true,
+      activeProvider: "ollama",
       provider: "ollama",
       modelId: tier3.modelId,
+      modeLabel: "AI Lokal Siap",
       engineLabel: "AI Lokal Siap Digunakan",
       supportsVision: true,
     };
   }
 
   return {
+    connected: false,
     ready: true,
+    activeProvider: "smart-offline",
     provider: "smart-offline",
     modelId: "smart-local-engine",
+    modeLabel: "Smart Engine Lokal",
     engineLabel: "Smart Engine Lokal Aktif",
     supportsVision: true,
   };

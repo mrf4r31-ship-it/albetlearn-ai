@@ -1,7 +1,10 @@
 import { NextResponse } from "next/server";
 import { generateObject } from "ai";
 import { z } from "zod";
-import { executeWithAutoConnectAI } from "@/lib/ai/provider";
+import {
+  executeWithAutoConnectAI,
+  formatEngineDisplayLabel,
+} from "@/lib/ai/provider";
 import {
   generateOfflineQuizBatch,
   type OfflineQuizItem,
@@ -15,45 +18,124 @@ import {
   writeAiCache,
 } from "@/lib/ai/supabaseGuard";
 import { ModuleQuizSchema } from "@/lib/ai/schemas";
+import type { QuizDifficulty, QuizDifficultySetting } from "@/lib/db/dexie";
 
 export const maxDuration = 60;
 
-const QuizGenRequestSchema = z.object({
-  moduleTitle: z.string().min(1),
-  subjectDomain: z
-    .enum(["auto", "stem", "programming", "conceptual", "language", "humanities"])
-    .optional(),
-  subjectInstruction: z.string().optional(),
-  weakNodes: z
-    .array(
-      z.object({
-        id: z.string().min(1),
-        title: z.string().min(1),
-        microLesson: z.string().min(1),
-        workedExample: z.string().optional(),
-        masteryScore: z.number().min(0).max(1),
-        misconceptionCount: z.number().int().min(0).optional(),
-      })
-    )
-    .min(1),
-  existingQuestions: z.array(z.string()).max(30).optional(),
-  settings: z.object({
-    language: z.enum(["id", "en", "bilingual"]),
-    quizFormat: z.enum(["pilihan_ganda", "esai", "campuran"]),
-    depth: z.enum(["ringkas", "seimbang", "mendalam"]).optional(),
-    tutorStyle: z.enum(["socratic", "langsung", "analogi"]).optional(),
-  }),
+const FocusNodeSchema = z.object({
+  id: z.string().min(1),
+  title: z.string().min(1),
+  microLesson: z.string().min(1),
+  workedExample: z.string().optional(),
+  masteryScore: z.number().min(0).max(1),
+  misconceptionCount: z.number().int().min(0).optional(),
 });
+
+const QuizGenRequestSchema = z
+  .object({
+    moduleTitle: z.string().min(1).optional(),
+    moduleText: z.string().max(12_000).optional(),
+    count: z.number().int().min(3).max(30).default(10),
+    difficulty: z.enum(["easy", "medium", "hard", "adaptive"]).default("medium"),
+    subjectDomain: z
+      .enum([
+        "auto",
+        "stem",
+        "programming",
+        "conceptual",
+        "language",
+        "humanities",
+      ])
+      .optional(),
+    subjectInstruction: z.string().optional(),
+    focusNodes: z.array(FocusNodeSchema).min(1).optional(),
+    weakNodes: z.array(FocusNodeSchema).min(1).optional(),
+    existingQuestions: z.array(z.string()).max(60).optional(),
+    language: z.enum(["id", "en", "bilingual"]).optional(),
+    quizFormat: z.enum(["pilihan_ganda", "esai", "campuran"]).optional(),
+    settings: z
+      .object({
+        language: z.enum(["id", "en", "bilingual"]),
+        quizFormat: z.enum(["pilihan_ganda", "esai", "campuran"]),
+        depth: z.enum(["ringkas", "seimbang", "mendalam"]).optional(),
+        tutorStyle: z.enum(["socratic", "langsung", "analogi"]).optional(),
+      })
+      .optional(),
+  })
+  .refine(
+    (data) =>
+      (Array.isArray(data.focusNodes) && data.focusNodes.length > 0) ||
+      (Array.isArray(data.weakNodes) && data.weakNodes.length > 0),
+    { message: "Minimal satu node konsep fokus diperlukan untuk membuat soal." }
+  );
 
 export const QuizBatchOutputSchema = z.object({
   quizzes: z
     .array(ModuleQuizSchema)
     .min(1)
-    .max(8)
+    .max(18)
     .describe(
-      "Tepat 5 soal diagnosis tambahan yang menargetkan node terlemah dan miskonsepsi."
+      "Daftar soal diagnosis baru sesuai jumlah yang diminta, wajib memuat field difficulty ('easy' | 'medium' | 'hard')."
     ),
 });
+
+function buildDifficultyPrompt(
+  difficulty: QuizDifficultySetting,
+  nodes: z.infer<typeof FocusNodeSchema>[]
+): string {
+  switch (difficulty) {
+    case "easy":
+      return [
+        "TINGKAT KESULITAN: MUDAH (C1–C2).",
+        "- Fokus pada definisi, konsep inti, dan identifikasi langsung.",
+        "- Set field `difficulty` setiap soal menjadi `'easy'`.",
+      ].join("\n");
+    case "medium":
+      return [
+        "TINGKAT KESULITAN: SEDANG (C3).",
+        "- Fokus pada penerapan rumus/konsep, perbandingan antarkonsep, dan analisis standar.",
+        "- Set field `difficulty` setiap soal menjadi `'medium'`.",
+      ].join("\n");
+    case "hard":
+      return [
+        "TINGKAT KESULITAN: SULIT / HOTS (C4–C6).",
+        "- Fokus pada penalaran multi-langkah, studi kasus nyata, evaluasi batas syarat, dan pengecoh logis yang sangat mirip.",
+        "- Set field `difficulty` setiap soal menjadi `'hard'`.",
+      ].join("\n");
+    case "adaptive": {
+      const breakdown = nodes
+        .map((n) => {
+          const pct = Math.round(n.masteryScore * 100);
+          const targetDiff =
+            pct < 45
+              ? "easy–medium (scaffolding bertahap)"
+              : pct < 78
+                ? "medium–hard"
+                : "hard (HOTS analisis mendalam)";
+          return `  - ${n.title} (mastery ${pct}%): prioritaskan ${targetDiff}`;
+        })
+        .join("\n");
+      return [
+        "TINGKAT KESULITAN: ADAPTIF BERBASIS PENGUASAAN BKT.",
+        "- Bagi proporsi kesulitan otomatis per node:",
+        breakdown,
+        "- Isi field `difficulty` setiap soal secara akurat ('easy', 'medium', atau 'hard').",
+      ].join("\n");
+    }
+  }
+}
+
+function defaultDifficultyForNode(
+  setting: QuizDifficultySetting,
+  masteryScore: number
+): QuizDifficulty {
+  if (setting === "easy" || setting === "medium" || setting === "hard") {
+    return setting;
+  }
+  if (masteryScore < 0.45) return "easy";
+  if (masteryScore < 0.78) return "medium";
+  return "hard";
+}
 
 export async function POST(req: Request) {
   try {
@@ -73,33 +155,49 @@ export async function POST(req: Request) {
     }
 
     const {
-      moduleTitle,
-      weakNodes,
-      existingQuestions,
-      settings,
+      moduleTitle = "Modul Belajar",
+      moduleText,
+      count,
+      difficulty,
+      existingQuestions = [],
       subjectDomain = "auto",
       subjectInstruction,
     } = parsed.data;
 
+    const targetNodes = parsed.data.focusNodes ?? parsed.data.weakNodes ?? [];
+    const language = parsed.data.language ?? parsed.data.settings?.language ?? "id";
+    const quizFormat =
+      parsed.data.quizFormat ?? parsed.data.settings?.quizFormat ?? "campuran";
+
     const actor = await resolveActorQuota(req);
+
+    // Note: include existingQuestions count + difficulty + count in cache key
     const cacheKey = computeAiCacheKey([
-      "quiz-gen",
+      "quiz-gen-v2",
       actor.userId || "guest",
       moduleTitle,
-      weakNodes.map((n) => n.id).join(","),
-      String(existingQuestions?.length ?? 0),
-      settings.language,
-      settings.quizFormat,
+      targetNodes.map((n) => `${n.id}:${Math.round(n.masteryScore * 10)}`).join(","),
+      String(count),
+      difficulty,
+      String(existingQuestions.length),
+      language,
+      quizFormat,
       subjectDomain,
     ]);
 
     const cachedBatch = await readAiCache<OfflineQuizItem[]>(cacheKey);
-    if (cachedBatch && Array.isArray(cachedBatch) && cachedBatch.length > 0) {
+    if (
+      cachedBatch &&
+      Array.isArray(cachedBatch) &&
+      cachedBatch.length === count
+    ) {
       return NextResponse.json({
         quizzes: cachedBatch,
         meta: {
           engineUsed: "cache",
+          engineLabel: formatEngineDisplayLabel("cache"),
           cached: true,
+          generatedCount: cachedBatch.length,
           quotaRemaining: actor.remaining,
           quotaLimit: actor.limit,
           isGuest: actor.isGuest,
@@ -108,20 +206,22 @@ export async function POST(req: Request) {
     }
 
     const languageRule =
-      settings.language === "id"
+      language === "id"
         ? "Gunakan Bahasa Indonesia yang jernih dan akademis."
-        : settings.language === "en"
+        : language === "en"
           ? "Write all questions, options, and explanations in clear academic English."
           : "Gunakan Bahasa Indonesia dengan istilah teknis kunci dalam Bahasa Inggris (bilingual).";
 
     const formatRule =
-      settings.quizFormat === "pilihan_ganda"
-        ? "Seluruh 5 soal WAJIB bertipe 'pilihan_ganda' dengan tepat 4 opsi masuk akal dan pengecoh berbasis miskonsepsi nyata."
-        : settings.quizFormat === "esai"
-          ? "Seluruh 5 soal WAJIB bertipe 'esai' atau 'studi_kasus' dengan options kosong [] dan correctAnswer berupa kunci rubrik padat."
+      quizFormat === "pilihan_ganda"
+        ? "Seluruh soal WAJIB bertipe 'pilihan_ganda' dengan tepat 4 opsi masuk akal dan pengecoh berbasis miskonsepsi nyata."
+        : quizFormat === "esai"
+          ? "Seluruh soal WAJIB bertipe 'esai' atau 'studi_kasus' dengan options kosong [] dan correctAnswer berupa kunci rubrik padat."
           : "Campur tipe soal secara seimbang ('pilihan_ganda', 'benar_salah', 'esai', 'studi_kasus').";
 
-    const nodesContext = weakNodes
+    const difficultyRule = buildDifficultyPrompt(difficulty, targetNodes);
+
+    const nodesContext = targetNodes
       .map(
         (n, idx) =>
           `${idx + 1}. [nodeId: ${n.id}] ${n.title} (mastery: ${Math.round(
@@ -132,61 +232,123 @@ export async function POST(req: Request) {
       )
       .join("\n\n");
 
-    const avoidList =
-      existingQuestions && existingQuestions.length > 0
-        ? `\nHindari mengulang pertanyaan yang sudah ada berikut:\n${existingQuestions
-            .slice(0, 15)
-            .map((q) => `- ${q}`)
-            .join("\n")}`
-        : "";
+    const nodeLookup = new Map(targetNodes.map((n) => [n.id, n]));
+    const fallbackNode = targetNodes[0];
 
-    const systemPrompt = [
-      "Anda adalah pembuat soal diagnosis kognitif AlbetLearn.ai.",
-      languageRule,
-      formatRule,
-      subjectInstruction ? `Profil materi:\n${subjectInstruction}` : "",
-      "ATURAN WAJIB:",
-      "- Hasilkan TEPAT 5 soal tambahan yang menargetkan node-node terlemah berikut.",
-      "- Setiap soal WAJIB menggunakan field `nodeId` persis seperti yang tertulis di [nodeId: ...].",
-      "- Fokus membongkar celah pemahaman & miskonsepsi, bukan hafalan permukaan.",
-      "- Untuk pilihan_ganda: berikan tepat 4 opsi dan correctAnswer persis sama dengan salah satu opsi.",
-      "- Untuk benar_salah: options ['Benar', 'Salah'] (atau ['True', 'False'] jika English) dan correctAnswer persis cocok.",
-      "- Untuk esai/studi_kasus: options [].",
-      "- Sertakan explanation mendalam untuk mengoreksi kesalahan berpikir.",
-    ]
-      .filter(Boolean)
-      .join("\n");
+    // Split into 2 sequential batches when count > 15 to avoid token truncation & cross-batch duplicates
+    const batchSizes =
+      count > 15 ? [Math.ceil(count / 2), count - Math.ceil(count / 2)] : [count];
 
-    const validNodeIds = new Set(weakNodes.map((n) => n.id));
-    const fallbackId = weakNodes[0].id;
+    const buildSystemPrompt = (batchCount: number) =>
+      [
+        "Anda adalah pembuat soal diagnosis kognitif AlbetLearn.ai.",
+        languageRule,
+        formatRule,
+        difficultyRule,
+        subjectInstruction ? `Profil materi:\n${subjectInstruction}` : "",
+        "ATURAN WAJIB:",
+        `- Hasilkan TEPAT ${batchCount} soal baru yang menargetkan daftar node di bawah.`,
+        "- Setiap soal WAJIB menggunakan field `nodeId` persis seperti tertulis di [nodeId: ...].",
+        "- Setiap soal WAJIB mengisi field `difficulty` ('easy' | 'medium' | 'hard').",
+        "- JANGAN mengulang atau memparafrase terlalu mirip dengan daftar pertanyaan yang sudah ada.",
+        "- Untuk pilihan_ganda: berikan tepat 4 opsi dan correctAnswer persis sama dengan salah satu opsi.",
+        "- Untuk benar_salah: options ['Benar', 'Salah'] (atau ['True', 'False'] jika English) dan correctAnswer persis cocok.",
+        "- Untuk esai/studi_kasus: options [].",
+        "- Sertakan explanation mendalam untuk mengoreksi miskonsepsi.",
+      ]
+        .filter(Boolean)
+        .join("\n");
 
     const routed = await executeWithAutoConnectAI<OfflineQuizItem[]>({
       hasImage: false,
       quotaAllowed: actor.allowed,
       task: async (candidate) => {
-        const { object } = await generateObject({
-          model: candidate.model,
-          schema: QuizBatchOutputSchema,
-          schemaName: "AlbetLearnWeakNodeQuizBatch",
-          schemaDescription:
-            "5 soal diagnosis tambahan untuk memperbaiki node terlemah pada modul AlbetLearn.ai.",
-          system: systemPrompt,
-          prompt: `Modul: ${moduleTitle}\n\nDaftar Node Terlemah:\n${nodesContext}${avoidList}\n\nHasilkan tepat 5 soal diagnosis baru sekarang.`,
-        });
+        const accumulated: OfflineQuizItem[] = [];
+        const seenQuestions = new Set(
+          existingQuestions.map((q) => q.trim().toLowerCase())
+        );
 
-        return object.quizzes.slice(0, 5).map((q, idx) => ({
-          ...q,
-          id: q.id.trim() || `ai-quiz-${Date.now()}-${idx + 1}`,
-          nodeId: validNodeIds.has(q.nodeId) ? q.nodeId : fallbackId,
-          options: Array.isArray(q.options) ? q.options : [],
-        }));
+        for (let bIdx = 0; bIdx < batchSizes.length; bIdx++) {
+          const batchCount = batchSizes[bIdx];
+          const avoidPool = [
+            ...existingQuestions,
+            ...accumulated.map((a) => a.question),
+          ].slice(-30);
+
+          const avoidBlock =
+            avoidPool.length > 0
+              ? `\nHindari mengulang pertanyaan yang sudah ada berikut:\n${avoidPool
+                  .map((q) => `- ${q}`)
+                  .join("\n")}`
+              : "";
+
+          const moduleTextBlock = moduleText?.trim()
+            ? `\nRingkasan Konteks Modul:\n${moduleText.trim().slice(0, 2500)}`
+            : "";
+
+          const { object } = await generateObject({
+            model: candidate.model,
+            schema: QuizBatchOutputSchema,
+            schemaName: "AlbetLearnQuizBatch",
+            schemaDescription: `Tepat ${batchCount} soal diagnosis baru dengan field difficulty ('easy' | 'medium' | 'hard').`,
+            system: buildSystemPrompt(batchCount),
+            prompt: `Modul: ${moduleTitle}${moduleTextBlock}\n\nDaftar Node Target:\n${nodesContext}${avoidBlock}\n\nHasilkan TEPAT ${batchCount} soal baru sekarang (Batch ${
+              bIdx + 1
+            }/${batchSizes.length}).`,
+          });
+
+          for (const rawQ of object.quizzes) {
+            if (accumulated.length >= count) break;
+            const normStem = rawQ.question.trim().toLowerCase();
+            if (!normStem || seenQuestions.has(normStem)) continue;
+            seenQuestions.add(normStem);
+
+            const matchedNode = nodeLookup.get(rawQ.nodeId) ?? fallbackNode;
+            const resolvedDiff: QuizDifficulty =
+              rawQ.difficulty ??
+              defaultDifficultyForNode(difficulty, matchedNode.masteryScore);
+
+            accumulated.push({
+              id: rawQ.id.trim() || `ai-quiz-${Date.now()}-${accumulated.length + 1}`,
+              nodeId: matchedNode.id,
+              type: rawQ.type,
+              difficulty: resolvedDiff,
+              question: rawQ.question.trim(),
+              options: Array.isArray(rawQ.options) ? rawQ.options : [],
+              correctAnswer: rawQ.correctAnswer.trim(),
+              explanation: rawQ.explanation.trim(),
+            });
+          }
+        }
+
+        // Guarantee exact `count` even if LLM returned slightly fewer unique items
+        if (accumulated.length < count) {
+          const missing = count - accumulated.length;
+          const filler = generateOfflineQuizBatch({
+            weakNodes: targetNodes,
+            count: missing,
+            difficulty,
+            existingQuestions: [
+              ...existingQuestions,
+              ...accumulated.map((a) => a.question),
+            ],
+            language,
+            quizFormat,
+            subjectDomain: subjectDomain as SubjectDomainHint,
+          });
+          accumulated.push(...filler);
+        }
+
+        return accumulated.slice(0, count);
       },
       offlineFallback: () =>
         generateOfflineQuizBatch({
-          weakNodes,
-          count: 5,
-          language: settings.language,
-          quizFormat: settings.quizFormat,
+          weakNodes: targetNodes,
+          count,
+          difficulty,
+          existingQuestions,
+          language,
+          quizFormat,
           subjectDomain: subjectDomain as SubjectDomainHint,
         }),
     });
@@ -212,7 +374,9 @@ export async function POST(req: Request) {
       quizzes: routed.data,
       meta: {
         engineUsed: routed.engineUsed,
+        engineLabel: formatEngineDisplayLabel(routed.engineUsed),
         cached: false,
+        generatedCount: routed.data.length,
         quotaRemaining,
         quotaLimit: actor.limit,
         isGuest: actor.isGuest,

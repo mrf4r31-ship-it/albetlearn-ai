@@ -4,6 +4,7 @@ import {
   type IngestSettings,
   type ModuleOutput,
 } from "@/lib/ai/schemas";
+import type { QuizDifficulty, QuizDifficultySetting } from "@/lib/db/dexie";
 
 export type SubjectDomainHint =
   | "auto"
@@ -17,6 +18,7 @@ export interface OfflineQuizItem {
   id: string;
   nodeId: string;
   type: "pilihan_ganda" | "esai" | "benar_salah" | "studi_kasus";
+  difficulty: QuizDifficulty;
   question: string;
   options: string[];
   correctAnswer: string;
@@ -267,10 +269,14 @@ export function generateOfflineModuleOutput(params: {
     });
   }
 
-  // Generate quizzes if quiz mode is enabled
+  // Generate quizzes if quiz mode is enabled (respects quizQuestionCount & quizDifficulty)
   const includeQuizzes = settings.learningModes.quiz;
+  const requestedQuizCount =
+    settings.session?.quizQuestionCount ?? settings.extraction.targetQuizCount;
+  const requestedQuizDifficulty: QuizDifficultySetting =
+    settings.session?.quizDifficulty ?? "medium";
   const maxQuizzes = includeQuizzes
-    ? Math.min(Math.max(4, settings.extraction.targetQuizCount), nodes.length + 2)
+    ? Math.min(30, Math.max(3, requestedQuizCount))
     : 0;
 
   const quizzes = includeQuizzes
@@ -280,8 +286,10 @@ export function generateOfflineModuleOutput(params: {
           title: n.title,
           microLesson: n.microLesson,
           workedExample: n.workedExample,
+          masteryScore: 0,
         })),
         count: maxQuizzes,
+        difficulty: requestedQuizDifficulty,
         language: settings.extraction.language,
         quizFormat: settings.extraction.quizFormat,
         subjectDomain,
@@ -337,96 +345,204 @@ export function generateOfflineModuleOutput(params: {
   return ModuleOutputSchema.parse(output);
 }
 
+function resolveItemDifficulty(
+  setting: QuizDifficultySetting,
+  nodeMastery: number,
+  index: number
+): QuizDifficulty {
+  if (setting === "easy" || setting === "medium" || setting === "hard") {
+    return setting;
+  }
+  // Adaptive: weak nodes get easy->medium scaffolding, strong nodes get medium->hard HOTS
+  if (nodeMastery < 0.45) {
+    return index % 2 === 0 ? "easy" : "medium";
+  }
+  if (nodeMastery < 0.78) {
+    return index % 3 === 0 ? "hard" : "medium";
+  }
+  return index % 4 === 0 ? "medium" : "hard";
+}
+
 export function generateOfflineQuizBatch(params: {
   weakNodes: {
     id: string;
     title: string;
     microLesson: string;
     workedExample?: string;
+    masteryScore?: number;
   }[];
   count?: number;
+  difficulty?: QuizDifficultySetting;
+  existingQuestions?: string[];
   language: "id" | "en" | "bilingual";
   quizFormat: "pilihan_ganda" | "esai" | "campuran";
   subjectDomain?: SubjectDomainHint;
 }): OfflineQuizItem[] {
-  const { weakNodes, language, quizFormat, subjectDomain = "conceptual" } = params;
-  const count = Math.max(1, params.count ?? 5);
+  const {
+    weakNodes,
+    language,
+    quizFormat,
+    subjectDomain = "conceptual",
+    difficulty = "medium",
+    existingQuestions = [],
+  } = params;
+  const count = Math.min(30, Math.max(1, params.count ?? 5));
   const isEn = language === "en";
+  const usedStems = new Set(
+    existingQuestions.map((q) => q.trim().toLowerCase())
+  );
 
   const results: OfflineQuizItem[] = [];
   for (let i = 0; i < count; i++) {
     const node = weakNodes[i % weakNodes.length];
     const otherNodes = weakNodes.filter((n) => n.id !== node.id);
+    const variant = Math.floor(i / weakNodes.length);
+    const itemDifficulty = resolveItemDifficulty(
+      difficulty,
+      node.masteryScore ?? 0.3,
+      i
+    );
 
     let type: OfflineQuizItem["type"];
     if (quizFormat === "pilihan_ganda") {
       type = "pilihan_ganda";
     } else if (quizFormat === "esai") {
-      type = i % 2 === 0 ? "esai" : "studi_kasus";
+      type =
+        itemDifficulty === "hard" || i % 2 === 1 ? "studi_kasus" : "esai";
     } else {
       const cycle: OfflineQuizItem["type"][] =
-        subjectDomain === "humanities"
-          ? ["studi_kasus", "pilihan_ganda", "esai", "benar_salah", "studi_kasus"]
-          : ["pilihan_ganda", "pilihan_ganda", "benar_salah", "studi_kasus", "esai"];
+        itemDifficulty === "hard"
+          ? ["studi_kasus", "pilihan_ganda", "esai", "pilihan_ganda", "studi_kasus"]
+          : itemDifficulty === "easy"
+            ? ["pilihan_ganda", "benar_salah", "pilihan_ganda", "benar_salah", "esai"]
+            : subjectDomain === "humanities"
+              ? ["studi_kasus", "pilihan_ganda", "esai", "benar_salah", "studi_kasus"]
+              : ["pilihan_ganda", "pilihan_ganda", "benar_salah", "studi_kasus", "esai"];
       type = cycle[i % cycle.length];
     }
 
-    const coreSnippet = node.microLesson.slice(0, 130).trim();
+    const coreSnippet = node.microLesson.slice(0, 140).trim();
+    const exampleSnippet = (node.workedExample || node.microLesson)
+      .slice(0, 140)
+      .trim();
+
+    let questionText = "";
 
     if (type === "pilihan_ganda") {
-      const correct = coreSnippet;
+      const correct = variant % 2 === 1 && node.workedExample ? exampleSnippet : coreSnippet;
       const distractors = [
-        otherNodes[0]?.microLesson.slice(0, 130).trim() ||
+        otherNodes[variant % Math.max(1, otherNodes.length)]?.microLesson
+          .slice(0, 140)
+          .trim() ||
           `Kebalikan dari prinsip ${node.title} tanpa mempertimbangkan prasyarat utamanya.`,
-        otherNodes[1]?.microLesson.slice(0, 130).trim() ||
+        otherNodes[(variant + 1) % Math.max(1, otherNodes.length)]?.microLesson
+          .slice(0, 140)
+          .trim() ||
           `Pendekatan pasif yang mengabaikan mekanisme inti pada ${node.title}.`,
         isEn
-          ? `None of the principles in ${node.title} depend on prior concepts.`
-          : `Konsep ${node.title} hanya berlaku sebagai hafalan lepas tanpa keterkaitan konsep lain.`,
+          ? `A surface assumption that separates "${node.title}" from its core mechanism (case #${variant + 1}).`
+          : `Asumsi permukaan yang memisahkan "${node.title}" dari syarat dan mekanisme utamanya.`,
       ];
 
-      // Deterministic rotation so correct answer isn't always option A
       const allOpts = [correct, ...distractors];
       const shift = i % 4;
       const rotated = [...allOpts.slice(shift), ...allOpts.slice(0, shift)];
+
+      const stemsId: Record<QuizDifficulty, string[]> = {
+        easy: [
+          `Manakah definisi atau pernyataan dasar yang paling tepat mengenai "${node.title}"?`,
+          `Identifikasi konsep inti yang menjadi ciri utama dari "${node.title}":`,
+          `Pernyataan manakah yang secara langsung menjelaskan pengertian "${node.title}"?`,
+        ],
+        medium: [
+          `Dalam penerapan standar, pernyataan manakah yang paling akurat mencerminkan cara kerja "${node.title}"?`,
+          `Bagaimana "${node.title}" diterapkan secara tepat dibandingkan konsep terkait lainnya?`,
+          `Manakah analisis penerapan yang benar terkait mekanisme "${node.title}"?`,
+        ],
+        hard: [
+          `Analisis HOTS: Jika suatu kasus gagal memenuhi prinsip "${node.title}", simpulan diagnostik manakah yang paling tepat?`,
+          `Evaluasi multi-langkah: Di antara skenario berikut, manakah yang secara kritis membuktikan berlakunya "${node.title}"?`,
+          `Bandingkan dampak kesalahan penerapan "${node.title}" — manakah evaluasi yang paling akurat secara konseptual?`,
+        ],
+      };
+
+      const stemsEn: Record<QuizDifficulty, string[]> = {
+        easy: [
+          `Which core statement most directly defines "${node.title}"?`,
+          `Identify the foundational concept behind "${node.title}":`,
+        ],
+        medium: [
+          `Which statement best reflects how "${node.title}" is applied in standard practice?`,
+          `How does "${node.title}" operate when applied to a concrete problem?`,
+        ],
+        hard: [
+          `Multi-step analysis: Which diagnostic conclusion best evaluates a failure in applying "${node.title}"?`,
+          `Critical evaluation: Which reasoning accurately distinguishes "${node.title}" under edge conditions?`,
+        ],
+      };
+
+      const pool = isEn ? stemsEn[itemDifficulty] : stemsId[itemDifficulty];
+      questionText = pool[variant % pool.length];
+      if (usedStems.has(questionText.toLowerCase())) {
+        questionText = `${questionText} (Fokus #${i + 1})`;
+      }
+      usedStems.add(questionText.toLowerCase());
 
       results.push({
         id: `offline-quiz-${Date.now()}-${i + 1}`,
         nodeId: node.id,
         type: "pilihan_ganda",
-        question: isEn
-          ? `Which statement most accurately describes "${node.title}"?`
-          : `Manakah pernyataan yang paling akurat menggambarkan konsep "${node.title}"?`,
+        difficulty: itemDifficulty,
+        question: questionText,
         options: rotated,
         correctAnswer: correct,
         explanation: `${node.title}: ${node.microLesson}`,
       });
     } else if (type === "benar_salah") {
       const opts = isEn ? ["True", "False"] : ["Benar", "Salah"];
+      const isFalseStatement = variant % 2 === 0;
+      questionText = isFalseStatement
+        ? isEn
+          ? `True or False: Mastering "${node.title}" only requires memorizing isolated terms without understanding its mechanism.`
+          : `Benar atau Salah: Memahami "${node.title}" cukup dilakukan dengan menghafal istilah luarnya tanpa memahami mekanisme dasarnya.`
+        : isEn
+          ? `True or False: "${node.title}" relies on understanding its underlying principle and applying it accurately.`
+          : `Benar atau Salah: Penerapan "${node.title}" yang tepat menuntut pemahaman atas prinsip dasar dan syarat berlakunya.`;
+      if (usedStems.has(questionText.toLowerCase())) {
+        questionText = `${questionText} (Butir #${i + 1})`;
+      }
+      usedStems.add(questionText.toLowerCase());
+
       results.push({
         id: `offline-quiz-${Date.now()}-${i + 1}`,
         nodeId: node.id,
         type: "benar_salah",
-        question: isEn
-          ? `True or False: Understanding "${node.title}" requires ignoring its core mechanism and relying solely on surface memorization.`
-          : `Benar atau Salah: Memahami "${node.title}" cukup dilakukan dengan menghafal istilah luarnya tanpa memahami mekanisme dasarnya.`,
+        difficulty: itemDifficulty,
+        question: questionText,
         options: opts,
-        correctAnswer: opts[1],
-        explanation: `Pernyataan tersebut keliru. Inti ${node.title} adalah: ${node.microLesson}`,
+        correctAnswer: isFalseStatement ? opts[1] : opts[0],
+        explanation: `Pembahasan ${node.title}: ${node.microLesson}`,
       });
     } else {
       const isCase = type === "studi_kasus";
+      questionText = isCase
+        ? isEn
+          ? `Case Scenario (${itemDifficulty.toUpperCase()}): A practitioner misapplies "${node.title}" in a real context. Diagnose the root cause and propose a step-by-step fix.`
+          : `Studi Kasus (${itemDifficulty === "hard" ? "HOTS" : "Analisis"}): Seseorang keliru menerapkan "${node.title}" dalam situasi nyata (kasus #${variant + 1}). Diagnosis akar kesalahannya dan susun perbaikan langkah demi langkah!`
+        : isEn
+          ? `Explain "${node.title}" in your own words and demonstrate one concrete application (#${variant + 1}).`
+          : `Jelaskan inti konsep "${node.title}" dengan bahasa Anda sendiri beserta satu contoh penerapan konkretnya!`;
+      if (usedStems.has(questionText.toLowerCase())) {
+        questionText = `${questionText} (Skenario #${i + 1})`;
+      }
+      usedStems.add(questionText.toLowerCase());
+
       results.push({
         id: `offline-quiz-${Date.now()}-${i + 1}`,
         nodeId: node.id,
         type,
-        question: isCase
-          ? isEn
-            ? `Case Scenario: A learner misapplies "${node.title}" in practice. Diagnose the mistake and show how to resolve it using Claim → Evidence → Reasoning.`
-            : `Studi Kasus: Seseorang keliru menerapkan "${node.title}" dalam situasi nyata. Identifikasi akar kesalahannya dan jelaskan perbaikan menggunakan alur Klaim → Bukti → Penalaran!`
-          : isEn
-            ? `Explain "${node.title}" in your own words and provide one concrete application.`
-            : `Jelaskan inti konsep "${node.title}" dengan bahasa Anda sendiri beserta satu contoh penerapannya!`,
+        difficulty: itemDifficulty,
+        question: questionText,
         options: [],
         correctAnswer: node.workedExample
           ? `${node.microLesson} Contoh: ${node.workedExample}`
