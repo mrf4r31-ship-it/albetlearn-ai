@@ -16,6 +16,7 @@ import { sanitizeModuleOutput, type ModuleOutput } from "@/lib/ai/schemas";
 export interface SaveModuleOptions {
   sourceType: ModuleSourceType;
   sourceName?: string;
+  sourceText?: string;
   storagePath?: string;
   subjectDomain?: SubjectDomain;
   aiProvider: string;
@@ -123,6 +124,7 @@ export async function saveModuleOutputToDb(
     mnemonics: output.mnemonics,
     sourceType: options.sourceType,
     sourceName: options.sourceName,
+    sourceText: options.sourceText?.slice(0, 60000),
     storagePath: options.storagePath,
     subjectDomain: options.subjectDomain ?? "conceptual",
     aiProvider: options.aiProvider,
@@ -233,7 +235,18 @@ export async function saveModuleOutputToDb(
 export async function deleteModuleCascade(moduleId: string): Promise<void> {
   await db.transaction(
     "rw",
-    [db.modules, db.nodes, db.edges, db.flashcards, db.quizzes, db.studyLogs],
+    [
+      db.modules,
+      db.nodes,
+      db.edges,
+      db.flashcards,
+      db.quizzes,
+      db.studyLogs,
+      db.moduleNotes,
+      db.quickCaptures,
+      db.tutorMessages,
+      db.podcastScripts,
+    ],
     async () => {
       await Promise.all([
         db.modules.delete(moduleId),
@@ -242,6 +255,10 @@ export async function deleteModuleCascade(moduleId: string): Promise<void> {
         db.flashcards.where("moduleId").equals(moduleId).delete(),
         db.quizzes.where("moduleId").equals(moduleId).delete(),
         db.studyLogs.where("moduleId").equals(moduleId).delete(),
+        db.moduleNotes.where("moduleId").equals(moduleId).delete(),
+        db.quickCaptures.where("moduleId").equals(moduleId).delete(),
+        db.tutorMessages.where("moduleId").equals(moduleId).delete(),
+        db.podcastScripts.where("moduleId").equals(moduleId).delete(),
       ]);
     }
   );

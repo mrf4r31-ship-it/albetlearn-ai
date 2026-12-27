@@ -430,6 +430,9 @@ export function FeynmanTutor({
                   bktAfter * 100
                 )}% di AlbetLearnDB.`
           );
+          useSettingsStore
+            .getState()
+            .awardXp(20, "Lulus Sesi Feynman");
         } else if (evaluation.score >= 45) {
           bktAfter = Math.min(
             Math.max(0, cognitive.bktThreshold - 0.05),

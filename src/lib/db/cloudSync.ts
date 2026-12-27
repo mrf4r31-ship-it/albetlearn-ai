@@ -4,7 +4,9 @@ import { db } from "@/lib/db/dexie";
 import { BackupFileSchema, importAlbetLearnBackup } from "@/lib/db/backup";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import {
+  computeLevelFromXp,
   useSettingsStore,
+  type GamificationState,
   type PresetId,
   type SettingsConfig,
 } from "@/store/useSettingsStore";
@@ -22,8 +24,15 @@ export interface CloudSyncPayload {
     flashcards: unknown[];
     quizzes: unknown[];
     studyLogs: unknown[];
+    moduleNotes?: unknown[];
+    quickCaptures?: unknown[];
+    tutorMessages?: unknown[];
+    podcastScripts?: unknown[];
   };
-  settings?: SettingsConfig & { activePreset: PresetId };
+  settings?: SettingsConfig & {
+    activePreset: PresetId;
+    gamification?: GamificationState;
+  };
 }
 
 export interface CloudSyncResult {
@@ -60,15 +69,29 @@ async function buildLocalSnapshot(): Promise<{
   latestLocalMs: number;
 }> {
   await db.open();
-  const [modules, nodes, edges, flashcards, quizzes, studyLogs] =
-    await Promise.all([
-      db.modules.toArray(),
-      db.nodes.toArray(),
-      db.edges.toArray(),
-      db.flashcards.toArray(),
-      db.quizzes.toArray(),
-      db.studyLogs.toArray(),
-    ]);
+  const [
+    modules,
+    nodes,
+    edges,
+    flashcards,
+    quizzes,
+    studyLogs,
+    moduleNotes,
+    quickCaptures,
+    tutorMessages,
+    podcastScripts,
+  ] = await Promise.all([
+    db.modules.toArray(),
+    db.nodes.toArray(),
+    db.edges.toArray(),
+    db.flashcards.toArray(),
+    db.quizzes.toArray(),
+    db.studyLogs.toArray(),
+    db.moduleNotes.toArray(),
+    db.quickCaptures.toArray(),
+    db.tutorMessages.toArray(),
+    db.podcastScripts.toArray(),
+  ]);
 
   const settingsState = useSettingsStore.getState();
   const latestEntityMs = Math.max(
@@ -77,15 +100,24 @@ async function buildLocalSnapshot(): Promise<{
     ...nodes.map((n) => n.updatedAt || n.createdAt || 0),
     ...flashcards.map((f) => f.updatedAt || f.createdAt || 0),
     ...quizzes.map((q) => q.updatedAt || q.createdAt || 0),
-    ...studyLogs.map((l) => l.createdAt || 0)
+    ...studyLogs.map((l) => l.createdAt || 0),
+    ...moduleNotes.map((n) => n.updatedAt || n.createdAt || 0),
+    ...quickCaptures.map((c) => c.updatedAt || c.createdAt || 0),
+    ...tutorMessages.map((t) => t.createdAt || 0),
+    ...podcastScripts.map((p) => p.updatedAt || p.createdAt || 0)
   );
 
   const storedTouch = getLocalUpdatedAt();
   const latestLocalMs = Math.max(storedTouch, latestEntityMs);
-  const hasLocalData = modules.length > 0 || studyLogs.length > 0;
+  const hasLocalData =
+    modules.length > 0 ||
+    studyLogs.length > 0 ||
+    moduleNotes.length > 0 ||
+    quickCaptures.length > 0 ||
+    podcastScripts.length > 0;
 
   const payload: CloudSyncPayload = {
-    schemaVersion: 3,
+    schemaVersion: 5,
     exportedAt: new Date(latestLocalMs || Date.now()).toISOString(),
     app: "AlbetLearn.ai",
     data: {
@@ -95,9 +127,14 @@ async function buildLocalSnapshot(): Promise<{
       flashcards,
       quizzes,
       studyLogs,
+      moduleNotes,
+      quickCaptures,
+      tutorMessages,
+      podcastScripts,
     },
     settings: {
       activePreset: settingsState.activePreset,
+      gamification: settingsState.gamification,
       learningModes: settingsState.learningModes,
       extraction: settingsState.extraction,
       cognitive: settingsState.cognitive,
@@ -110,11 +147,23 @@ async function buildLocalSnapshot(): Promise<{
 }
 
 function applySettingsSnapshot(
-  settings?: SettingsConfig & { activePreset: PresetId }
+  settings?: SettingsConfig & {
+    activePreset: PresetId;
+    gamification?: GamificationState;
+  }
 ) {
   if (!settings) return;
   useSettingsStore.setState((prev) => ({
     activePreset: settings.activePreset ?? prev.activePreset,
+    gamification: settings.gamification
+      ? {
+          ...prev.gamification,
+          ...settings.gamification,
+          level: computeLevelFromXp(
+            Number(settings.gamification.xp ?? prev.gamification.xp) || 0
+          ),
+        }
+      : prev.gamification,
     learningModes: settings.learningModes
       ? { ...prev.learningModes, ...settings.learningModes }
       : prev.learningModes,

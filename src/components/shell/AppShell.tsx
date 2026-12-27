@@ -4,22 +4,34 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { MotionConfig } from "framer-motion";
 import {
   AlertCircle,
+  Award,
   BarChart3,
   BrainCircuit,
   ChevronDown,
   Compass,
   FileUp,
+  Flame,
   Home,
   Maximize2,
   Minimize2,
   SlidersHorizontal,
+  Sparkles,
   WifiOff,
   X,
 } from "lucide-react";
-import { db, type LearningModeId, type StudyModule } from "@/lib/db/dexie";
+import {
+  db,
+  type StudyModule,
+  type WorkspaceTabId,
+} from "@/lib/db/dexie";
 import { saveModuleOutputToDb } from "@/lib/db/modulePersistence";
-import { DEMO_MODULE_OUTPUT } from "@/lib/ai/demoModule";
-import { LEARNING_MODES, type SettingsTabId } from "@/lib/modes";
+import { DEMO_MODULE_OUTPUT, DEMO_SOURCE_TEXT } from "@/lib/ai/demoModule";
+import {
+  LEARNING_MODES,
+  STUDY_TOOL_TABS,
+  isStudyToolTab,
+  type SettingsTabId,
+} from "@/lib/modes";
 import { PRESET_DEFINITIONS, useSettingsStore } from "@/store/useSettingsStore";
 import { ModeIcon } from "@/components/shell/ModeIcon";
 import { ModeWorkspace, type DbSnapshot } from "@/components/shell/ModeWorkspace";
@@ -32,6 +44,7 @@ import { AuthModal } from "@/components/auth/AuthModal";
 import { AccountMenu } from "@/components/auth/AccountMenu";
 import { QuickOnboardingModal } from "@/components/onboarding/QuickOnboardingModal";
 import { LandingShowcase } from "@/components/landing/LandingShowcase";
+import { XpToast } from "@/components/common/XpToast";
 
 const WORKSPACE_ENTERED_KEY = "albetlearn-entered-workspace-v1";
 
@@ -72,6 +85,7 @@ export function AppShell() {
 function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number }) {
   const {
     activePreset,
+    gamification,
     learningModes,
     extraction,
     cognitive,
@@ -82,7 +96,7 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
   const [aiStatus, setAiStatus] = useState<HeaderAiStatus | null>(null);
 
   const [activeView, setActiveView] = useState<ShellView>("landing");
-  const [selectedMode, setSelectedMode] = useState<LearningModeId>("graph");
+  const [selectedMode, setSelectedMode] = useState<WorkspaceTabId>("graph");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTabId>("modes");
 
@@ -253,8 +267,9 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
     [learningModes]
   );
 
-  // If the selected mode was turned off in Settings Studio, fall back cleanly
-  const activeMode: LearningModeId | null = useMemo(() => {
+  // If the selected learning mode was turned off in Settings Studio, fall back cleanly
+  const activeMode: WorkspaceTabId | null = useMemo(() => {
+    if (isStudyToolTab(selectedMode)) return selectedMode;
     if (enabledModes.length === 0) return null;
     if (learningModes[selectedMode]) return selectedMode;
     return enabledModes[0].id;
@@ -270,7 +285,7 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
     setSettingsOpen(true);
   };
 
-  const handleSelectMode = (mode: LearningModeId) => {
+  const handleSelectMode = (mode: WorkspaceTabId) => {
     setSelectedMode(mode);
     setAllModulesRecall(false);
     if (mode !== "recall") setFocusNodeId(null);
@@ -320,11 +335,12 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
     const saved = await saveModuleOutputToDb(DEMO_MODULE_OUTPUT, {
       sourceType: "text",
       sourceName: "Modul Demo Instan",
+      sourceText: DEMO_SOURCE_TEXT,
       subjectDomain: "conceptual",
       aiProvider: "demo-offline",
       language: "id",
       depth: extraction.depth,
-      rawContentLength: 2400,
+      rawContentLength: DEMO_SOURCE_TEXT.length,
       masteryGating: cognitive.masteryGating,
     });
     await refreshDatabase(saved.id);
@@ -363,41 +379,41 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
     <MotionConfig reducedMotion={appearance.reducedMotion ? "always" : "user"}>
       <QuickOnboardingModal />
       <div className="flex min-h-dvh w-full bg-[var(--surface-bg)] text-[var(--text-primary)]">
-        {/* Desktop Sidebar (hidden in Mode Zen) */}
+        {/* Desktop Slim Sidebar Rail (hidden in Mode Zen) */}
         {!appearance.zenMode && (
-          <aside className="hidden md:flex md:w-64 md:shrink-0 md:flex-col border-r border-[var(--border-subtle)] bg-[var(--surface-panel)]">
+          <aside className="no-print hidden md:flex md:w-56 md:shrink-0 md:flex-col border-r border-[var(--border-subtle)] bg-[var(--surface-panel)]">
             {/* Brand */}
-            <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-4">
+            <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-3.5 py-3.5">
               <button
                 type="button"
                 onClick={() => setActiveView("home")}
                 className="flex items-center gap-2.5 min-w-0 text-left"
               >
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--border-strong)] bg-[var(--accent-bg)] text-[var(--accent-fg)]">
-                  <BrainCircuit className="h-5 w-5" />
+                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-[var(--border-strong)] bg-[var(--accent-bg)] text-[var(--accent-fg)]">
+                  <BrainCircuit className="h-4 w-4" />
                 </div>
                 <div className="min-w-0">
                   <div className="truncate text-sm font-bold tracking-tight text-[var(--text-primary)]">
                     AlbetLearn.ai
                   </div>
-                  <div className="flex items-center gap-1 font-mono text-[10px] text-[var(--text-muted)]">
+                  <div className="flex items-center gap-1 font-mono text-[9px] text-[var(--text-muted)]">
                     <WifiOff className="h-2.5 w-2.5" />
-                    <span>OFFLINE-FIRST · v2.0</span>
+                    <span>OFFLINE-FIRST · v2.1</span>
                   </div>
                 </div>
               </button>
             </div>
 
-            {/* Primary Navigation + Dynamic 5-Mode Navigation */}
+            {/* Primary Navigation + 3 Study Tools + Dynamic 5-Mode Navigation */}
             <nav
               aria-label="Navigasi Utama"
-              className="flex-1 space-y-4 overflow-y-auto px-3 py-4"
+              className="flex-1 space-y-4 overflow-y-auto px-2.5 py-3.5"
             >
-              <div className="space-y-1.5">
+              <div className="space-y-1">
                 <button
                   type="button"
                   onClick={() => setActiveView("home")}
-                  className={`flex w-full items-center gap-2.5 rounded-xl border px-3 py-2.5 text-left transition-colors ${
+                  className={`flex w-full items-center gap-2.5 rounded-xl border px-2.5 py-2 text-left transition-colors ${
                     activeView === "home"
                       ? "border-[var(--accent-bg)] bg-[var(--accent-bg)] text-[var(--accent-fg)]"
                       : "border-transparent text-[var(--text-secondary)] hover:border-[var(--border-subtle)] hover:bg-[var(--surface-elevated)] hover:text-[var(--text-primary)]"
@@ -410,7 +426,7 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
                 <button
                   type="button"
                   onClick={() => setActiveView("upload")}
-                  className={`flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-left transition-colors ${
+                  className={`flex w-full items-center justify-between gap-2 rounded-xl border px-2.5 py-2 text-left transition-colors ${
                     activeView === "upload"
                       ? "border-[var(--accent-bg)] bg-[var(--accent-bg)] text-[var(--accent-fg)]"
                       : "border-[var(--border-subtle)] bg-[var(--surface-elevated)] text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
@@ -434,7 +450,7 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
                 <button
                   type="button"
                   onClick={() => setActiveView("analytics")}
-                  className={`flex w-full items-center gap-2.5 rounded-xl border px-3 py-2.5 text-left transition-colors ${
+                  className={`flex w-full items-center gap-2.5 rounded-xl border px-2.5 py-2 text-left transition-colors ${
                     activeView === "analytics"
                       ? "border-[var(--accent-bg)] bg-[var(--accent-bg)] text-[var(--accent-fg)]"
                       : "border-transparent text-[var(--text-secondary)] hover:border-[var(--border-subtle)] hover:bg-[var(--surface-elevated)] hover:text-[var(--text-primary)]"
@@ -445,7 +461,39 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
                 </button>
               </div>
 
-              <div className="space-y-1.5">
+              {/* Workspace Study Tools: Catatan, Sumber, Tempel, Podcast, Blurting */}
+              <div className="space-y-1">
+                <div className="px-2 pb-1 font-mono text-[10px] font-semibold uppercase tracking-widest text-[var(--highlight)]">
+                  Ruang Materi ({STUDY_TOOL_TABS.length})
+                </div>
+                {STUDY_TOOL_TABS.map((tool) => {
+                  const isActive =
+                    activeView === "mode" && activeMode === tool.id;
+                  return (
+                    <button
+                      key={tool.id}
+                      type="button"
+                      onClick={() => handleSelectMode(tool.id)}
+                      className={`group flex w-full items-center gap-2.5 rounded-xl border px-2.5 py-2 text-left transition-colors ${
+                        isActive
+                          ? "border-[var(--accent-bg)] bg-[var(--accent-bg)] text-[var(--accent-fg)]"
+                          : "border-transparent bg-transparent text-[var(--text-secondary)] hover:border-[var(--border-subtle)] hover:bg-[var(--surface-elevated)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      <ModeIcon
+                        mode={tool.id}
+                        className="h-4 w-4 shrink-0"
+                        strokeWidth={isActive ? 2.25 : 1.9}
+                      />
+                      <span className="truncate text-xs font-semibold">
+                        {tool.label}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="space-y-1">
                 <div className="px-2 pb-1 font-mono text-[10px] font-semibold uppercase tracking-widest text-[var(--text-muted)]">
                   Mode Belajar ({enabledModes.length}/5)
                 </div>
@@ -463,7 +511,7 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
                         key={mode.id}
                         type="button"
                         onClick={() => handleSelectMode(mode.id)}
-                        className={`group flex w-full items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition-colors ${
+                        className={`group flex w-full items-center gap-2.5 rounded-xl border px-2.5 py-2 text-left transition-colors ${
                           isActive
                             ? "border-[var(--accent-bg)] bg-[var(--accent-bg)] text-[var(--accent-fg)]"
                             : "border-transparent bg-transparent text-[var(--text-secondary)] hover:border-[var(--border-subtle)] hover:bg-[var(--surface-elevated)] hover:text-[var(--text-primary)]"
@@ -527,6 +575,7 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
               <button
                 type="button"
                 onClick={() => setActiveView("home")}
+                aria-label="AlbetLearn.ai Focus Home"
                 className={`items-center gap-2 text-left ${
                   appearance.zenMode ? "flex" : "flex md:hidden"
                 }`}
@@ -534,7 +583,7 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
                 <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--border-strong)] bg-[var(--accent-bg)] text-[var(--accent-fg)]">
                   <BrainCircuit className="h-4 w-4" />
                 </div>
-                <span className="truncate text-sm font-bold tracking-tight text-[var(--text-primary)]">
+                <span className="hidden sm:inline truncate text-sm font-bold tracking-tight text-[var(--text-primary)]">
                   AlbetLearn.ai
                 </span>
               </button>
@@ -598,6 +647,26 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
                     <FileUp className="h-3.5 w-3.5" />
                     <span>Upload</span>
                   </button>
+                  {STUDY_TOOL_TABS.map((tool) => {
+                    const isActive =
+                      activeView === "mode" && activeMode === tool.id;
+                    return (
+                      <button
+                        key={tool.id}
+                        type="button"
+                        onClick={() => handleSelectMode(tool.id)}
+                        title={tool.label}
+                        className={`inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-semibold transition-colors ${
+                          isActive
+                            ? "bg-[var(--accent-bg)] text-[var(--accent-fg)]"
+                            : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                        }`}
+                      >
+                        <ModeIcon mode={tool.id} className="h-3.5 w-3.5" />
+                        <span className="hidden xl:inline">{tool.shortLabel}</span>
+                      </button>
+                    );
+                  })}
                   {enabledModes.map((mode) => {
                     const isActive =
                       activeView === "mode" && activeMode === mode.id;
@@ -622,12 +691,44 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
               )}
             </div>
 
-            {/* Right Controls */}
+            {/* Right Controls + Minimalist Streak, Level & XP Badges */}
             <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+              <div
+                data-testid="gamification-badges"
+                aria-label={`Streak ${gamification.streakDays} hari, Level ${gamification.level}, ${gamification.xp} XP`}
+                className="flex shrink-0 items-center gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2 py-1 font-mono text-[10px] font-bold"
+              >
+                <span
+                  title="Streak Belajar Harian"
+                  className="inline-flex items-center gap-0.5 text-[var(--highlight)]"
+                >
+                  <Flame className="h-3 w-3 shrink-0" />
+                  <span>{gamification.streakDays}</span>
+                </span>
+                <span className="text-[var(--border-strong)]">·</span>
+                <span
+                  title="Level Belajar"
+                  className="inline-flex items-center gap-0.5 text-[var(--text-primary)]"
+                >
+                  <Award className="h-3 w-3 shrink-0 text-[var(--highlight)]" />
+                  <span>Lv.{gamification.level}</span>
+                </span>
+                <span className="hidden sm:inline text-[var(--border-strong)]">
+                  ·
+                </span>
+                <span
+                  title="Total XP"
+                  className="hidden sm:inline-flex items-center gap-0.5 text-[#22c55e]"
+                >
+                  <Sparkles className="h-3 w-3 shrink-0" />
+                  <span>{gamification.xp} XP</span>
+                </span>
+              </div>
+
               {aiStatus && (
                 <span
                   title={`Status Mesin AI: ${aiStatus.modeLabel}`}
-                  className="hidden xl:inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2.5 py-1.5 font-mono text-[10px] font-semibold text-[var(--text-secondary)]"
+                  className="hidden 2xl:inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2.5 py-1.5 font-mono text-[10px] font-semibold text-[var(--text-secondary)]"
                 >
                   <span
                     className="h-1.5 w-1.5 shrink-0 rounded-full"
@@ -673,7 +774,7 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
                 type="button"
                 onClick={() => updateAppearance({ zenMode: !appearance.zenMode })}
                 title={appearance.zenMode ? "Keluar Mode Zen" : "Aktifkan Mode Zen"}
-                className={`inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                className={`hidden sm:inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
                   appearance.zenMode
                     ? "border-[var(--accent-bg)] bg-[var(--accent-bg)] text-[var(--accent-fg)]"
                     : "border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
@@ -758,6 +859,7 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
                 onExitAllModulesRecall={() => setAllModulesRecall(false)}
                 onPracticeNode={handlePracticeNode}
                 onSwitchMode={handleSelectMode}
+                onGoHome={() => setActiveView("home")}
                 onDataUpdated={() => refreshDatabase()}
                 onOpenSettings={handleOpenSettings}
                 onOpenUploadHub={() => setActiveView("upload")}
@@ -807,6 +909,7 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
           onDataChanged={() => refreshDatabase()}
           onClose={() => setSettingsOpen(false)}
         />
+        <XpToast />
       </div>
     </MotionConfig>
   );

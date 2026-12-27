@@ -121,6 +121,7 @@ export function CramMode({ activeModule, onDataUpdated }: CramModeProps) {
         if (prev <= 1) {
           window.clearInterval(interval);
           setDrillState("finished");
+          useSettingsStore.getState().awardXp(20, "Selesai Drill Cram H-1");
           return 0;
         }
         return prev - 1;
@@ -226,7 +227,10 @@ export function CramMode({ activeModule, onDataUpdated }: CramModeProps) {
       setBestCombo((prev) => Math.max(prev, nextCombo));
       setScore((prev) => prev + pointsGained);
       setAnsweredCount((prev) => prev + 1);
-      if (isCorrect) setCorrectCount((prev) => prev + 1);
+      if (isCorrect) {
+        setCorrectCount((prev) => prev + 1);
+        useSettingsStore.getState().awardXp(5, "Drill Kilat Benar");
+      }
 
       // Advance smoothly (looping deck continuously until timer finishes)
       setDrillIdx((prev) => prev + 1);

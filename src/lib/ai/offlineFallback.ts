@@ -828,3 +828,466 @@ export function generateOfflineExplain(params: {
       .join("\n"),
   };
 }
+
+export interface OfflineChatReplyResult {
+  reply: string;
+  suggestedFollowUps: string[];
+}
+
+export function generateOfflineChatReply(params: {
+  moduleTitle: string;
+  moduleSummary: string;
+  sourceExcerpt?: string;
+  nodeSummaries?: { title: string; summary: string }[];
+  message: string;
+  language?: "id" | "en" | "bilingual";
+}): OfflineChatReplyResult {
+  const {
+    moduleTitle,
+    moduleSummary,
+    sourceExcerpt = "",
+    nodeSummaries = [],
+    message,
+    language = "id",
+  } = params;
+
+  const isEn = language === "en";
+  const qLower = message.toLowerCase();
+
+  // 1. 5-line summary request
+  if (/(ringkas|5 baris|rangkum|summary|summarize)/i.test(qLower)) {
+    const lines = nodeSummaries
+      .slice(0, 5)
+      .map(
+        (n, i) =>
+          `${i + 1}. **${n.title}**: ${n.summary.slice(0, 120)}${
+            n.summary.length > 120 ? "..." : ""
+          }`
+      );
+    const body =
+      lines.length > 0
+        ? lines.join("\n")
+        : splitSentences(`${moduleSummary} ${sourceExcerpt}`)
+            .slice(0, 5)
+            .map((s, i) => `${i + 1}. ${s}`)
+            .join("\n");
+    return {
+      reply: [
+        isEn
+          ? `### 5-Line Summary: ${moduleTitle}`
+          : `### Ringkasan 5 Baris: ${moduleTitle}`,
+        body,
+      ].join("\n\n"),
+      suggestedFollowUps: [
+        "Beri contoh soal",
+        "Jelaskan konsep utama",
+        "Apa kesalahan umum di materi ini?",
+      ],
+    };
+  }
+
+  // 2. Sample question request
+  if (/(contoh soal|latihan|kuis|pertanyaan ujian|question|quiz)/i.test(qLower)) {
+    const focusNode = nodeSummaries[0];
+    const focusTitle = focusNode?.title ?? moduleTitle;
+    const focusAnswer = focusNode?.summary ?? moduleSummary;
+    return {
+      reply: [
+        isEn
+          ? `### Practice Question: ${focusTitle}`
+          : `### Contoh Soal Latihan: ${focusTitle}`,
+        isEn
+          ? `**Question:** Explain how **${focusTitle}** operates in practice and why ignoring its core prerequisite leads to errors.`
+          : `**Soal:** Jelaskan cara kerja **${focusTitle}** dalam penerapan nyata serta dampak yang muncul jika prinsip dasarnya diabaikan!`,
+        "",
+        isEn ? "**Key Answer Guide:**" : "**Kunci Pembahasan Singkat:**",
+        `> ${focusAnswer.slice(0, 260)}`,
+      ].join("\n"),
+      suggestedFollowUps: [
+        "Buat ringkasan 5 baris",
+        "Jelaskan dengan analogi sederhana",
+        "Tanya soal yang lebih sulit",
+      ],
+    };
+  }
+
+  // 3. Match user query against nodes or source excerpt
+  const queryTerms = extractKeyTerms(message, 5).map((t) => t.toLowerCase());
+  const matchedNode = nodeSummaries.find((n) =>
+    queryTerms.some(
+      (t) =>
+        n.title.toLowerCase().includes(t) || n.summary.toLowerCase().includes(t)
+    )
+  );
+
+  if (matchedNode) {
+    return {
+      reply: [
+        `### ${matchedNode.title}`,
+        `> **Inti:** ${matchedNode.summary}`,
+        "",
+        isEn
+          ? `This concept sits inside **${moduleTitle}**. Try restating it in your own words or turning it into a Cloze flashcard.`
+          : `Konsep ini adalah bagian kunci dari modul **${moduleTitle}**. Coba uji pemahamanmu dengan membuat 1 kartu recall atau menjelaskan ulang tanpa melihat catatan.`,
+      ].join("\n"),
+      suggestedFollowUps: [
+        "Beri contoh soal",
+        "Buat ringkasan 5 baris",
+        "Jelaskan lebih sederhana",
+      ],
+    };
+  }
+
+  // 4. General core concept explanation
+  const topNodes = nodeSummaries
+    .slice(0, 3)
+    .map((n) => `- **${n.title}**: ${n.summary.slice(0, 140)}`)
+    .join("\n");
+
+  return {
+    reply: [
+      isEn
+        ? `### Core Concept Overview: ${moduleTitle}`
+        : `### Penjelasan Konsep Utama: ${moduleTitle}`,
+      `> **Inti:** ${moduleSummary}`,
+      topNodes ? `\n${topNodes}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n"),
+    suggestedFollowUps: [
+      "Buat ringkasan 5 baris",
+      "Beri contoh soal",
+      "Apa hubungan antar konsepnya?",
+    ],
+  };
+}
+
+export interface OfflinePodcastResult {
+  title: string;
+  estimatedMinutes: number;
+  segments: {
+    id: string;
+    title: string;
+    summaryPoints: string[];
+    lines: {
+      id: string;
+      speaker: "Host" | "Mentor";
+      text: string;
+    }[];
+  }[];
+}
+
+export function generateOfflinePodcastScript(params: {
+  moduleTitle: string;
+  moduleSummary: string;
+  nodes: { title: string; microLesson: string; workedExample?: string }[];
+  language?: "id" | "en" | "bilingual";
+}): OfflinePodcastResult {
+  const { moduleTitle, moduleSummary, nodes, language = "id" } = params;
+  const isEn = language === "en";
+  const picked = nodes.slice(0, 4);
+
+  const segments: OfflinePodcastResult["segments"] = [
+    {
+      id: "seg-intro",
+      title: isEn ? "Opening & Big Picture" : "Pembukaan & Gambaran Besar",
+      summaryPoints: [
+        moduleTitle,
+        moduleSummary.slice(0, 110) + (moduleSummary.length > 110 ? "..." : ""),
+      ],
+      lines: [
+        {
+          id: "l-intro-1",
+          speaker: "Host",
+          text: isEn
+            ? `Welcome back to AlbetLearn Podcast! Today we're unpacking "${moduleTitle}". Honestly, at first glance this topic feels pretty dense. Where should we start?`
+            : `Halo pendengar AlbetLearn Podcast! Hari ini kita bakal ngobrol santai soal "${moduleTitle}". Jujur, kalau baca teks panjangnya lumayan bikin pusing ya. Mulai dari mana dulu nih, Mentor?`,
+        },
+        {
+          id: "l-intro-2",
+          speaker: "Mentor",
+          text: isEn
+            ? `Great question! Think of it like looking at a city map before zooming into street level. In short: ${moduleSummary}`
+            : `Pertanyaan bagus! Bayangkan seperti melihat peta kota dulu sebelum masuk ke gang kecil. Intinya begini: ${moduleSummary}`,
+        },
+      ],
+    },
+  ];
+
+  picked.forEach((node, idx) => {
+    const cleanLesson = node.microLesson.replace(/\s+/g, " ").trim();
+    const cleanExample = (node.workedExample || "").replace(/\s+/g, " ").trim();
+    segments.push({
+      id: `seg-${idx + 1}`,
+      title: `${idx + 1}. ${node.title}`,
+      summaryPoints: [
+        cleanLesson.slice(0, 120) + (cleanLesson.length > 120 ? "..." : ""),
+        cleanExample
+          ? cleanExample.slice(0, 110) + (cleanExample.length > 110 ? "..." : "")
+          : isEn
+            ? `Real-world mental model for ${node.title}`
+            : `Analogi & penerapan nyata ${node.title}`,
+      ],
+      lines: [
+        {
+          id: `l-${idx + 1}-1`,
+          speaker: "Host",
+          text: isEn
+            ? `Now let's tackle "${node.title}". Why do learners often get tripped up by this part?`
+            : `Sekarang kita masuk ke bagian "${node.title}". Bagian ini sering banget bikin ketuker saat ujian, sebenarnya cara kerja intinya gimana sih?`,
+        },
+        {
+          id: `l-${idx + 1}-2`,
+          speaker: "Mentor",
+          text: isEn
+            ? `Here is the key idea: ${cleanLesson}`
+            : `Kuncinya sederhana kok: ${cleanLesson}`,
+        },
+        {
+          id: `l-${idx + 1}-3`,
+          speaker: "Host",
+          text: isEn
+            ? `Wait, could you give a concrete real-life example so it sticks faster?`
+            : `Biar makin nempel di kepala, ada analogi atau contoh nyata yang gampang dibayangin nggak?`,
+        },
+        {
+          id: `l-${idx + 1}-4`,
+          speaker: "Mentor",
+          text: cleanExample
+            ? isEn
+              ? `Sure! Look at this example: ${cleanExample}`
+              : `Ada banget! Coba bayangkan contoh ini: ${cleanExample}`
+            : isEn
+              ? `Think of "${node.title}" like training a muscle: short, focused repetitions beat cramming everything in one night.`
+              : `Bayangkan "${node.title}" seperti menyusun pondasi rumah: kalau prinsip dasarnya kokoh, konsep lanjutannya bakal jauh lebih mudah dipahami.`,
+        },
+      ],
+    });
+  });
+
+  segments.push({
+    id: "seg-outro",
+    title: isEn ? "Quick Recap & Action Step" : "Penutup & Langkah Praktik",
+    summaryPoints: [
+      isEn
+        ? "Recap the core connections without looking at notes"
+        : "Uji ulang inti materi tanpa melihat catatan",
+      isEn
+        ? "Continue to Blurting or Active Recall FSRS"
+        : "Lanjut ke mode Blurting atau Active Recall FSRS",
+    ],
+    lines: [
+      {
+        id: "l-outro-1",
+        speaker: "Host",
+        text: isEn
+          ? `That actually makes so much more sense now! What's our best next move right after listening?`
+          : `Wah, ternyata kalau dibahas pakai analogi begini langsung kebayang jelas ya! Habis dengerin ini, langkah paling ampuh buat ngunci ingatan apa nih?`,
+      },
+      {
+        id: "l-outro-2",
+        speaker: "Mentor",
+        text: isEn
+          ? `Jump straight into Blurting Mode for 3 minutes and write down everything you remember from "${moduleTitle}"—that locks it into long-term memory!`
+          : `Langsung buka tab Blurting selama 3 menit, lalu tulis semua hal yang barusan kita obrolin tentang "${moduleTitle}" tanpa menyontek. Dijamin langsung nempel!`,
+      },
+    ],
+  });
+
+  return {
+    title: isEn
+      ? `Podcast Deep Dive: ${moduleTitle}`
+      : `Podcast Santai: ${moduleTitle}`,
+    estimatedMinutes: Math.max(3, Math.min(5, segments.length)),
+    segments,
+  };
+}
+
+export interface OfflineBlurtingResult {
+  score: number;
+  summaryFeedback: string;
+  alreadyCorrect: string[];
+  needsDeepening: string[];
+  missedConcepts: {
+    concept: string;
+    explanation: string;
+    flashcardFront: string;
+    flashcardBack: string;
+  }[];
+}
+
+export function evaluateOfflineBlurting(params: {
+  topicTitle: string;
+  targetNodes: { title: string; microLesson: string; workedExample?: string }[];
+  userText: string;
+  language?: "id" | "en" | "bilingual";
+}): OfflineBlurtingResult {
+  const { topicTitle, targetNodes, userText, language = "id" } = params;
+  const isEn = language === "en";
+  const lowerInput = userText.toLowerCase();
+
+  const alreadyCorrect: string[] = [];
+  const needsDeepening: string[] = [];
+  const missedConcepts: OfflineBlurtingResult["missedConcepts"] = [];
+
+  for (const node of targetNodes) {
+    const terms = extractKeyTerms(
+      `${node.title} ${node.microLesson}`,
+      6
+    ).map((t) => t.toLowerCase());
+    const matched = terms.filter((t) => lowerInput.includes(t));
+    const ratio = terms.length > 0 ? matched.length / terms.length : 0;
+
+    if (ratio >= 0.45) {
+      alreadyCorrect.push(
+        isEn
+          ? `${node.title}: You accurately recalled key ideas (${matched.slice(0, 3).join(", ")}).`
+          : `${node.title}: Anda sudah menangkap poin kuncinya (${matched.slice(0, 3).join(", ")}).`
+      );
+    } else if (ratio > 0) {
+      needsDeepening.push(
+        isEn
+          ? `${node.title}: Partially recalled (${matched.join(", ")}), expand on the core mechanism: ${node.microLesson.slice(0, 120)}`
+          : `${node.title}: Baru tersentuh sebagian (${matched.join(", ")}); perdalam mekanisme intinya: ${node.microLesson.slice(0, 120)}`
+      );
+    } else {
+      missedConcepts.push({
+        concept: node.title,
+        explanation: node.microLesson,
+        flashcardFront: isEn
+          ? `Explain the core principle of "${node.title}" (${topicTitle})`
+          : `Apa prinsip inti dan cara kerja dari "${node.title}"?`,
+        flashcardBack: node.microLesson,
+      });
+    }
+  }
+
+  if (alreadyCorrect.length === 0 && userText.trim().length >= 30) {
+    alreadyCorrect.push(
+      isEn
+        ? `Good active retrieval effort on ${topicTitle} from a blank page.`
+        : `Upaya memanggil ingatan mandiri untuk "${topicTitle}" sudah mulai terbentuk.`
+    );
+  }
+
+  const total = Math.max(1, targetNodes.length);
+  const rawScore = Math.round(
+    ((alreadyCorrect.length * 1 + needsDeepening.length * 0.5) / total) * 100
+  );
+  const score = Math.min(100, Math.max(15, rawScore));
+
+  return {
+    score,
+    summaryFeedback: isEn
+      ? `You recalled ${alreadyCorrect.length} core concepts clearly, with ${needsDeepening.length} to deepen and ${missedConcepts.length} missed items ready for Flashcards.`
+      : `Anda sudah mengingat ${alreadyCorrect.length} konsep dengan baik, ${needsDeepening.length} perlu diperdalam, dan ${missedConcepts.length} konsep terlewat siap dijadikan Flashcard.`,
+    alreadyCorrect,
+    needsDeepening,
+    missedConcepts,
+  };
+}
+
+export interface OfflineEssayRubricResult {
+  overallScore: number;
+  passed: boolean;
+  conceptAccuracy: { score: number; feedback: string };
+  pointCompleteness: { score: number; feedback: string };
+  applicationExample: { score: number; feedback: string };
+  specificFeedback: string;
+  modelAnswerHighlights: string[];
+}
+
+export function evaluateOfflineEssayRubric(params: {
+  question: string;
+  expectedAnswer: string;
+  explanation: string;
+  userAnswer: string;
+  language?: "id" | "en" | "bilingual";
+}): OfflineEssayRubricResult {
+  const { expectedAnswer, explanation, userAnswer, language = "id" } = params;
+  const isEn = language === "en";
+  const lower = userAnswer.toLowerCase();
+  const wordCount = userAnswer.trim().split(/\s+/).filter(Boolean).length;
+
+  const refTerms = extractKeyTerms(`${expectedAnswer} ${explanation}`, 8).map(
+    (t) => t.toLowerCase()
+  );
+  const matched = refTerms.filter((t) => lower.includes(t));
+  const coverage = refTerms.length > 0 ? matched.length / refTerms.length : 0.5;
+
+  const hasExample =
+    /(contoh|misal|seperti|kasus|ketika|saat|penerapan|example|instance|scenario|when|case)/i.test(
+      userAnswer
+    );
+  const hasReasoning =
+    /(karena|sehingga|akibat|menyebabkan|artinya|maka|because|therefore|leads to|means)/i.test(
+      userAnswer
+    );
+
+  const conceptScore = Math.min(
+    100,
+    Math.max(20, Math.round(coverage * 75 + (hasReasoning ? 22 : 8)))
+  );
+  const completenessScore = Math.min(
+    100,
+    Math.max(20, Math.round(coverage * 60 + Math.min(38, wordCount * 1.1)))
+  );
+  const exampleScore = Math.min(
+    100,
+    Math.max(20, hasExample ? 82 + Math.min(15, matched.length * 4) : 45)
+  );
+
+  const overallScore = Math.round(
+    conceptScore * 0.4 + completenessScore * 0.35 + exampleScore * 0.25
+  );
+  const missingTerms = refTerms.filter((t) => !lower.includes(t)).slice(0, 3);
+
+  return {
+    overallScore,
+    passed: overallScore >= 70,
+    conceptAccuracy: {
+      score: conceptScore,
+      feedback:
+        conceptScore >= 75
+          ? isEn
+            ? "Core concept terminology and causal logic are accurate."
+            : "Ketepatan istilah konsep dan alur sebab-akibat sudah kuat."
+          : isEn
+            ? `Anchor your explanation tighter around core ideas: ${missingTerms.join(", ") || "key mechanism"}.`
+            : `Pertegas konsep inti terutama terkait: ${missingTerms.join(", ") || "mekanisme utama"}.`,
+    },
+    pointCompleteness: {
+      score: completenessScore,
+      feedback:
+        completenessScore >= 75
+          ? isEn
+            ? "Answer covers the main rubric points thoroughly."
+            : "Cakupan poin jawaban sudah lengkap dan terstruktur."
+          : isEn
+            ? "Add 1–2 supporting points to make the reasoning more complete."
+            : "Tambahkan 1–2 poin pendukung agar argumen lebih utuh dan tidak melompat.",
+    },
+    applicationExample: {
+      score: exampleScore,
+      feedback: hasExample
+        ? isEn
+          ? "Concrete example/application is clearly integrated."
+          : "Sudah menyertakan contoh/penerapan nyata yang membantu verifikasi pemahaman."
+        : isEn
+          ? "Include one concrete case or real-world example to earn full marks."
+          : "Sertakan 1 contoh kasus atau penerapan nyata agar skor rubrik maksimal.",
+    },
+    specificFeedback:
+      overallScore >= 70
+        ? isEn
+          ? "Solid essay response! To push closer to 100, sharpen any missing key terms and connect your example explicitly to the underlying principle."
+          : "Jawaban uraian Anda sudah baik dan lulus ambang rubrik! Untuk skor lebih maksimal, pertajam istilah kunci yang belum disebut dan kaitkan contoh langsung ke prinsip dasarnya."
+        : isEn
+          ? `Revise your answer by explaining ${missingTerms.join(", ") || "the main cause-effect mechanism"} and adding a concrete example.`
+          : `Perbaiki jawaban dengan menegaskan mekanisme sebab-akibat (${missingTerms.join(", ") || "poin inti"}) serta menambahkan 1 contoh penerapan konkret.`,
+    modelAnswerHighlights: splitSentences(`${expectedAnswer} ${explanation}`).slice(
+      0,
+      3
+    ),
+  };
+}

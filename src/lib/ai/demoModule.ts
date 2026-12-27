@@ -1,5 +1,25 @@
 import type { ModuleOutput } from "@/lib/ai/schemas";
 
+export const DEMO_SOURCE_TEXT = `BAB 1 — ARSITEKTUR MEMORI & NEUROPLASTISITAS
+
+1. Memori Kerja vs Memori Jangka Panjang
+Memori kerja (working memory) memiliki kapasitas sangat terbatas, yaitu sekitar ±4 potong informasi aktif sekaligus, dan sangat rentan mengalami beban kognitif berlebih (cognitive overload). Sebaliknya, memori jangka panjang (Long-Term Memory / LTM) mampu menyimpan skema pengetahuan terorganisir hampir tanpa batas. Tujuan utama belajar efektif adalah memindahkan pola dari memori kerja ke skema LTM menggunakan teknik chunking dan elaborasi bermakna.
+
+2. Long-Term Potentiation (LTP) & Prinsip Hebbian
+Neuroplastisitas terjadi ketika jalur sinapsis antar neuron berulang kali diaktifkan secara sinkron (prinsip Hebbian: "neurons that fire together, wire together"). Penguatan koneksi sinaptik yang persisten ini disebut Long-Term Potentiation (LTP). Setiap kali kita memanggil ulang suatu konsep secara aktif tanpa melihat buku, reseptor AMPA bertambah sehingga jalur memori semakin stabil dan cepat diakses kembali.
+
+3. Kurva Lupa Ebbinghaus & Model DSR pada FSRS
+Tanpa pengulangan berjeda, probabilitas mengingat (Retrievability, R) menurun secara eksponensial terhadap waktu. Algoritma modern Free Spaced Repetition Scheduler (FSRS) memodelkan memori menggunakan tiga variabel utama: Difficulty (D), Stability (S — jumlah hari hingga R turun ke 90%), dan Retrievability (R). Mengulang materi tepat sebelum ambang lupa memicu lonjakan Stability terbesar.
+
+4. Active Recall & Efek Pengujian (Testing Effect)
+Membaca ulang pasif atau memberi stabilo berulang kali menciptakan ilusi kompetensi (illusion of competence): teks terasa familier (recognition), padahal otak belum tentu mampu merekonstruksi jawaban secara mandiri (recall). Active Recall menciptakan desirable difficulty (kesulitan yang diinginkan) yang memperkuat jalur retrieval hingga 40–50% lebih baik dalam uji retensi jangka panjang.
+
+5. Interleaving & Diskriminasi Pola
+Blocked practice melatih satu tipe soal berulang-ulang sehingga terasa mulus, tetapi gagal melatih pemilihan strategi saat ujian campuran. Interleaving mencampur topik A, B, dan C dalam satu sesi sehingga otak dilatih mendiagnosis ciri masalah terlebih dahulu.
+
+6. Efek Feynman & Kalibrasi Metakognitif
+Teknik Feynman menguji pemahaman sejati dengan menjelaskan ulang suatu konsep dengan bahasa awam seolah mengajar pemula. Bagian di mana penjelasan mulai berbelit atau bersembunyi di balik jargon menandai celah pemahaman nyata. Dikombinasikan dengan kalibrasi keyakinan (Tebak / Ragu / Yakin), kita dapat mendeteksi miskonsepsi aktif (Salah + Yakin) sebelum hari ujian.`;
+
 export const DEMO_MODULE_OUTPUT: ModuleOutput = {
   title: "Neuroplastisitas & Ilmu Memori Adaptif",
   summary:

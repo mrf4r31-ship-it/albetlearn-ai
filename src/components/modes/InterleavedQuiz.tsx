@@ -34,11 +34,13 @@ import {
 import { syncModuleMasteryGating, updateBktMastery } from "@/lib/cognitive/bkt";
 import { propagateFireCredit } from "@/lib/cognitive/fire";
 import { getSubjectPromptInstruction } from "@/lib/ai/subjectProfiles";
+import type { OfflineEssayRubricResult } from "@/lib/ai/offlineFallback";
 import { RichContent } from "@/components/common/RichContent";
 import { ContextualExplain } from "@/components/common/ContextualExplain";
 import { useSettingsStore } from "@/store/useSettingsStore";
 
 type QuizPhase = "setup" | "active" | "finished";
+type QuizPracticeMode = "standard" | "essay_case";
 
 interface QuizAnswerRecord {
   quiz: QuizItem;
@@ -46,6 +48,7 @@ interface QuizAnswerRecord {
   isCorrect: boolean;
   timedOut: boolean;
   durationMs: number;
+  rubricGrade?: OfflineEssayRubricResult;
 }
 
 interface QuizAiStatus {
@@ -304,9 +307,14 @@ export function InterleavedQuiz({
   const [aiStatus, setAiStatus] = useState<QuizAiStatus | null>(null);
 
   // Per-question interaction state
+  const [practiceMode, setPracticeMode] =
+    useState<QuizPracticeMode>("standard");
+  const [essayCaseCount, setEssayCaseCount] = useState<2 | 3 | 4 | 5>(3);
   const [selectedOption, setSelectedOption] = useState<string | null>(null);
   const [essayInput, setEssayInput] = useState("");
   const [essayRevealed, setEssayRevealed] = useState(false);
+  const [gradingEssay, setGradingEssay] = useState(false);
+  const [essayGradeError, setEssayGradeError] = useState<string | null>(null);
   const [instantFeedback, setInstantFeedback] =
     useState<QuizAnswerRecord | null>(null);
   const [fireNotice, setFireNotice] = useState<string | null>(null);
@@ -450,6 +458,7 @@ export function InterleavedQuiz({
       if (nextIndex >= deck.length) {
         setPhase("finished");
         setInstantFeedback(null);
+        useSettingsStore.getState().awardXp(20, "Selesai Sesi Kuis");
       } else {
         setCurrentIndex(nextIndex);
         setSelectedOption(null);
@@ -468,7 +477,8 @@ export function InterleavedQuiz({
       quiz: QuizItem,
       userAnswer: string,
       isCorrect: boolean,
-      timedOut: boolean
+      timedOut: boolean,
+      rubricGrade?: OfflineEssayRubricResult
     ) => {
       const nowMs = new Date().getTime();
       const durationMs = Math.max(
@@ -565,8 +575,12 @@ export function InterleavedQuiz({
         isCorrect,
         timedOut,
         durationMs,
+        rubricGrade,
       };
       setAnswers((prev) => [...prev, record]);
+      if (isCorrect) {
+        useSettingsStore.getState().awardXp(10, "Jawaban Kuis Benar");
+      }
 
       const refreshedNodes = await db.nodes
         .where("moduleId")
@@ -828,9 +842,11 @@ export function InterleavedQuiz({
   const requestGeneratedQuizzes = useCallback(
     async (
       requestedCount: number,
-      targetNodesOverride?: ConceptNode[]
+      targetNodesOverride?: ConceptNode[],
+      quizFormatOverride?: "pilihan_ganda" | "esai" | "campuran"
     ): Promise<{ items: QuizItem[]; engineLabel: string }> => {
       const clampedCount = Math.max(3, Math.min(30, Math.round(requestedCount)));
+      const effectiveFormat = quizFormatOverride ?? extraction.quizFormat;
       const sessionWeak = nodeWeaknessStats
         .filter((s) => s.accuracy < 80 || s.wrong > 0)
         .map((s) => s.node);
@@ -859,7 +875,7 @@ export function InterleavedQuiz({
             "quiz"
           ),
           language: extraction.language,
-          quizFormat: extraction.quizFormat,
+          quizFormat: effectiveFormat,
           focusNodes: targetNodes.map((n) => ({
             id: n.id,
             title: n.title,
@@ -871,7 +887,7 @@ export function InterleavedQuiz({
           existingQuestions: allQuizzes.map((q) => q.question).slice(0, 40),
           settings: {
             language: extraction.language,
-            quizFormat: extraction.quizFormat,
+            quizFormat: effectiveFormat,
             depth: extraction.depth,
             tutorStyle: extraction.tutorStyle,
           },
@@ -1055,6 +1071,107 @@ export function InterleavedQuiz({
     }
   };
 
+  const handleStartEssayCaseMode = async () => {
+    if (generating || nodes.length === 0) return;
+    setGenError(null);
+    setGenSuccessMsg(null);
+    setEssayGradeError(null);
+
+    const savedEssays = allQuizzes.filter(
+      (q) => q.format === "esai" || q.format === "studi_kasus"
+    );
+
+    if (savedEssays.length >= essayCaseCount) {
+      const picked = buildOrderedQuizzes(
+        savedEssays,
+        nodes,
+        session.quizOrder
+      ).slice(0, essayCaseCount);
+      startRoundWithQuizzes(picked, nodes);
+      return;
+    }
+
+    const shortage = Math.max(3, essayCaseCount - savedEssays.length);
+    setGenerating(true);
+    setGeneratingLabel(
+      `Menyiapkan ${essayCaseCount} soal Uraian & Studi Kasus...`
+    );
+
+    try {
+      const { items, engineLabel } = await requestGeneratedQuizzes(
+        shortage,
+        undefined,
+        "esai"
+      );
+      const combined = [...savedEssays, ...items].slice(0, essayCaseCount);
+      setGenSuccessMsg(
+        `Sesi Esai & Studi Kasus (${combined.length} soal) siap dinilai dengan Rubrik AI (${engineLabel}).`
+      );
+      startRoundWithQuizzes(combined, nodes);
+    } catch (err) {
+      if (savedEssays.length > 0) {
+        startRoundWithQuizzes(savedEssays.slice(0, essayCaseCount), nodes);
+      } else {
+        setGenError(
+          err instanceof Error
+            ? err.message
+            : "Gagal menyiapkan soal Esai & Studi Kasus."
+        );
+      }
+    } finally {
+      setGenerating(false);
+      setGeneratingLabel("");
+    }
+  };
+
+  const handleGradeEssayWithAI = async () => {
+    if (!currentQuiz || essayInput.trim().length < 5 || gradingEssay) return;
+    setGradingEssay(true);
+    setEssayGradeError(null);
+
+    try {
+      const res = await fetch("/api/ai/essay-grade", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          topicTitle: currentNode?.title ?? activeModule.title,
+          question: currentQuiz.question,
+          expectedAnswer: currentQuiz.correctAnswer,
+          explanation: currentQuiz.explanation,
+          userAnswer: essayInput.trim(),
+          language: extraction.language,
+        }),
+      });
+
+      const data = (await res.json()) as {
+        grade?: OfflineEssayRubricResult;
+        error?: string;
+      };
+
+      if (!res.ok || !data.grade) {
+        throw new Error(
+          data.error || "Penilaian rubrik AI gagal diproses."
+        );
+      }
+
+      await persistQuizOutcome(
+        currentQuiz,
+        essayInput.trim(),
+        data.grade.passed,
+        false,
+        data.grade
+      );
+    } catch (err) {
+      setEssayGradeError(
+        err instanceof Error
+          ? err.message
+          : "Gagal menilai jawaban dengan Rubrik AI."
+      );
+    } finally {
+      setGradingEssay(false);
+    }
+  };
+
   const handleRetryWrong = () => {
     if (wrongRecords.length === 0) return;
     setGenError(null);
@@ -1115,6 +1232,118 @@ export function InterleavedQuiz({
           )}
         </div>
 
+        {/* 0. Pilih Mode Latihan: Kuis Interaktif vs Esai & Studi Kasus (Rubrik AI) */}
+        <div
+          role="tablist"
+          aria-label="Mode Latihan Kuis"
+          className="grid grid-cols-2 gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] p-1"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={practiceMode === "standard"}
+            onClick={() => setPracticeMode("standard")}
+            className={`rounded-lg px-3 py-2 text-xs font-bold transition-colors ${
+              practiceMode === "standard"
+                ? "bg-[var(--accent-bg)] text-[var(--accent-fg)]"
+                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            }`}
+          >
+            Kuis Interaktif (3–30 Soal)
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={practiceMode === "essay_case"}
+            onClick={() => setPracticeMode("essay_case")}
+            className={`rounded-lg px-3 py-2 text-xs font-bold transition-colors ${
+              practiceMode === "essay_case"
+                ? "bg-[var(--accent-bg)] text-[var(--accent-fg)]"
+                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            }`}
+          >
+            Esai &amp; Studi Kasus (Rubrik AI)
+          </button>
+        </div>
+
+        {practiceMode === "essay_case" ? (
+          <div className="space-y-4">
+            <div className="rounded-xl border border-[var(--highlight)]/40 bg-[var(--accent-soft)] p-3.5 text-xs text-[var(--text-primary)] space-y-1">
+              <div className="font-mono text-[10px] font-bold uppercase text-[var(--highlight)]">
+                Penilaian Rubrik AI 3 Aspek (Skor 0–100)
+              </div>
+              <p className="text-[var(--text-secondary)]">
+                Setiap jawaban uraian &amp; studi kasus dinilai pada{" "}
+                <strong className="text-[var(--text-primary)]">
+                  Ketepatan Konsep
+                </strong>
+                ,{" "}
+                <strong className="text-[var(--text-primary)]">
+                  Kelengkapan Poin
+                </strong>
+                , dan{" "}
+                <strong className="text-[var(--text-primary)]">
+                  Contoh/Penerapan
+                </strong>{" "}
+                disertai feedback perbaikan spesifik.
+              </p>
+            </div>
+
+            <div className="space-y-2">
+              <div className="text-xs font-bold text-[var(--text-primary)]">
+                Jumlah Soal Uraian / Studi Kasus (2–5 Soal)
+              </div>
+              <div className="grid grid-cols-4 gap-2">
+                {([2, 3, 4, 5] as const).map((cnt) => (
+                  <button
+                    key={cnt}
+                    type="button"
+                    disabled={generating}
+                    onClick={() => setEssayCaseCount(cnt)}
+                    className={`rounded-xl border px-3 py-2 font-mono text-xs font-bold transition-colors ${
+                      essayCaseCount === cnt
+                        ? "border-[var(--accent-bg)] bg-[var(--accent-bg)] text-[var(--accent-fg)]"
+                        : "border-[var(--border-subtle)] bg-[var(--surface-bg)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]"
+                    }`}
+                  >
+                    {cnt} Soal
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {generating && (
+              <div className="flex items-center gap-2.5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-bg)] px-4 py-3 text-xs font-semibold text-[var(--text-primary)]">
+                <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
+                <span>{generatingLabel || "Menyiapkan soal uraian..."}</span>
+              </div>
+            )}
+
+            {genError && (
+              <div className="flex items-start gap-2 rounded-xl border border-[#ef4444] bg-[rgba(239,68,68,0.1)] p-3 text-xs text-[var(--text-primary)]">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#ef4444]" />
+                <span>{genError}</span>
+              </div>
+            )}
+
+            <button
+              type="button"
+              disabled={generating || nodes.length === 0}
+              onClick={() => void handleStartEssayCaseMode()}
+              className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-[var(--accent-bg)] bg-[var(--accent-bg)] px-4 py-3 text-xs font-bold text-[var(--accent-fg)] transition-opacity hover:opacity-90 disabled:opacity-50"
+            >
+              {generating ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Sparkles className="h-4 w-4" />
+              )}
+              <span>
+                Mulai Esai &amp; Studi Kasus ({essayCaseCount} Soal · Rubrik AI)
+              </span>
+            </button>
+          </div>
+        ) : (
+          <>
         {/* 1. Jumlah Soal */}
         <div className="space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1310,6 +1539,8 @@ export function InterleavedQuiz({
             <span>Generate Soal Baru (AI)</span>
           </button>
         </div>
+          </>
+        )}
       </section>
     );
   };
@@ -1837,19 +2068,45 @@ export function InterleavedQuiz({
             />
 
             {!essayRevealed && !instantFeedback && (
-              <button
-                type="button"
-                disabled={essayInput.trim().length < 5}
-                onClick={handleEssayAction}
-                className="flex w-full items-center justify-center gap-2 rounded-xl border border-[var(--accent-bg)] bg-[var(--accent-bg)] px-4 py-3 text-sm font-bold text-[var(--accent-fg)] disabled:opacity-40"
-              >
-                <span>
-                  {session.feedbackTiming === "instan"
-                    ? "Bandingkan dengan Kunci Rubrik"
-                    : "Simpan Jawaban & Lanjut"}
-                </span>
-                <ArrowRight className="h-4 w-4" />
-              </button>
+              <div className="space-y-2">
+                {essayGradeError && (
+                  <div className="rounded-xl border border-[#ef4444]/60 bg-[#ef4444]/10 px-3 py-2 text-xs text-[var(--text-primary)]">
+                    {essayGradeError}
+                  </div>
+                )}
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <button
+                    type="button"
+                    disabled={essayInput.trim().length < 5 || gradingEssay}
+                    onClick={() => void handleGradeEssayWithAI()}
+                    className="flex w-full items-center justify-center gap-2 rounded-xl border border-[var(--accent-bg)] bg-[var(--accent-bg)] px-4 py-3 text-xs font-bold text-[var(--accent-fg)] transition-opacity hover:opacity-90 disabled:opacity-40"
+                  >
+                    {gradingEssay ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Sparkles className="h-4 w-4" />
+                    )}
+                    <span>
+                      {gradingEssay
+                        ? "Menilai Rubrik AI..."
+                        : "Nilai dengan Rubrik AI (0–100)"}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={essayInput.trim().length < 5 || gradingEssay}
+                    onClick={handleEssayAction}
+                    className="flex w-full items-center justify-center gap-2 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-bg)] px-4 py-3 text-xs font-bold text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-hover)] disabled:opacity-40"
+                  >
+                    <span>
+                      {session.feedbackTiming === "instan"
+                        ? "Bandingkan dengan Kunci Rubrik"
+                        : "Simpan Jawaban & Lanjut"}
+                    </span>
+                    <ArrowRight className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
             )}
 
             {essayRevealed && !instantFeedback && (
@@ -1923,7 +2180,11 @@ export function InterleavedQuiz({
                 {instantFeedback.isCorrect ? (
                   <>
                     <CheckCircle2 className="h-4 w-4" />
-                    <span>Jawaban Tepat!</span>
+                    <span>
+                      {instantFeedback.rubricGrade
+                        ? `Lulus Rubrik AI (${instantFeedback.rubricGrade.overallScore}/100)`
+                        : "Jawaban Tepat!"}
+                    </span>
                   </>
                 ) : (
                   <>
@@ -1931,12 +2192,65 @@ export function InterleavedQuiz({
                     <span>
                       {instantFeedback.timedOut
                         ? "Waktu Habis"
-                        : "Belum Tepat — Koreksi Miskonsepsi"}
+                        : instantFeedback.rubricGrade
+                          ? `Perlu Perbaikan Rubrik (${instantFeedback.rubricGrade.overallScore}/100)`
+                          : "Belum Tepat — Koreksi Miskonsepsi"}
                     </span>
                   </>
                 )}
               </span>
             </div>
+
+            {instantFeedback.rubricGrade && (
+              <div
+                data-testid="essay-rubric-scorecard"
+                className="rounded-xl border border-[var(--border-strong)] bg-[var(--surface-bg)] p-3.5 space-y-3"
+              >
+                <div className="grid gap-2 sm:grid-cols-3">
+                  {[
+                    {
+                      label: "Ketepatan Konsep",
+                      aspect: instantFeedback.rubricGrade.conceptAccuracy,
+                    },
+                    {
+                      label: "Kelengkapan Poin",
+                      aspect: instantFeedback.rubricGrade.pointCompleteness,
+                    },
+                    {
+                      label: "Contoh / Penerapan",
+                      aspect: instantFeedback.rubricGrade.applicationExample,
+                    },
+                  ].map((row) => (
+                    <div
+                      key={row.label}
+                      className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-2.5 space-y-1.5"
+                    >
+                      <div className="flex items-center justify-between font-mono text-[10px] font-bold">
+                        <span className="text-[var(--text-secondary)]">
+                          {row.label}
+                        </span>
+                        <span className="text-[var(--highlight)]">
+                          {row.aspect.score}/100
+                        </span>
+                      </div>
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface-elevated)]">
+                        <div
+                          className="h-full rounded-full bg-[var(--highlight)]"
+                          style={{ width: `${row.aspect.score}%` }}
+                        />
+                      </div>
+                      <p className="text-[11px] leading-snug text-[var(--text-secondary)]">
+                        {row.aspect.feedback}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+                <div className="rounded-lg border-l-2 border-[var(--highlight)] bg-[var(--accent-soft)] px-3 py-2 text-xs text-[var(--text-primary)]">
+                  <strong>Feedback Perbaikan Spesifik:</strong>{" "}
+                  {instantFeedback.rubricGrade.specificFeedback}
+                </div>
+              </div>
+            )}
             <div className="text-xs leading-relaxed text-[var(--text-primary)]">
               <RichContent content={currentQuiz.explanation} />
             </div>

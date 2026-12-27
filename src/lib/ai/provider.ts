@@ -389,44 +389,68 @@ async function incrementPoolKeyUsage(keyId: string, currentCount: number) {
  * Supports GOOGLE_GENERATIVE_AI_API_KEYS, GOOGLE_GENERATIVE_AI_API_KEY,
  * GEMINI_API_KEY, GOOGLE_API_KEY, GROQ_API_KEYS, GROQ_API_KEY, and OPENROUTER_API_KEY seamlessly.
  */
+function readRuntimeEnv(key: string): string | undefined {
+  return process.env[key];
+}
+
 function loadTier2EnvCandidates(hasImage: boolean): ResolvedCandidate[] {
   const list: ResolvedCandidate[] = [];
 
-  const geminiKeys = splitEnvKeys(
-    process.env.GOOGLE_GENERATIVE_AI_API_KEYS,
-    process.env.GOOGLE_GENERATIVE_AI_API_KEY,
-    process.env.GEMINI_API_KEY,
-    process.env.GOOGLE_API_KEY
-  );
+  try {
+    const geminiKeys = splitEnvKeys(
+      readRuntimeEnv("GOOGLE_GENERATIVE_AI_API_KEYS"),
+      readRuntimeEnv("GOOGLE_GENERATIVE_AI_API_KEY"),
+      readRuntimeEnv("GEMINI_API_KEY"),
+      readRuntimeEnv("GOOGLE_API_KEY")
+    );
 
-  const geminiModels = resolveGeminiModelSequence(process.env.GEMINI_MODEL);
+    const geminiModels = resolveGeminiModelSequence(
+      readRuntimeEnv("GEMINI_MODEL")
+    );
 
-  for (const key of geminiKeys) {
-    for (const modelId of geminiModels) {
+    for (const key of geminiKeys) {
+      for (const modelId of geminiModels) {
+        list.push({
+          tier: 2,
+          ...buildModelForProvider("gemini", key, modelId, hasImage),
+        });
+      }
+    }
+  } catch (err) {
+    console.warn(
+      `[AlbetLearn AI] Tier 2 Gemini env load warning: ${summarizeErrorForLog(err)}`
+    );
+  }
+
+  try {
+    const groqKeys = splitEnvKeys(
+      readRuntimeEnv("GROQ_API_KEYS"),
+      readRuntimeEnv("GROQ_API_KEY")
+    );
+    for (const groqKey of groqKeys) {
+      const built = buildModelForProvider("groq", groqKey, null, hasImage);
+      if (!hasImage || built.supportsVision) {
+        list.push({ tier: 2, ...built });
+      }
+    }
+  } catch (err) {
+    console.warn(
+      `[AlbetLearn AI] Tier 2 Groq env load warning: ${summarizeErrorForLog(err)}`
+    );
+  }
+
+  try {
+    const openrouterKeys = splitEnvKeys(readRuntimeEnv("OPENROUTER_API_KEY"));
+    for (const openrouterKey of openrouterKeys) {
       list.push({
         tier: 2,
-        ...buildModelForProvider("gemini", key, modelId, hasImage),
+        ...buildModelForProvider("openrouter", openrouterKey, null, hasImage),
       });
     }
-  }
-
-  const groqKeys = splitEnvKeys(
-    process.env.GROQ_API_KEYS,
-    process.env.GROQ_API_KEY
-  );
-  for (const groqKey of groqKeys) {
-    const built = buildModelForProvider("groq", groqKey, null, hasImage);
-    if (!hasImage || built.supportsVision) {
-      list.push({ tier: 2, ...built });
-    }
-  }
-
-  const openrouterKeys = splitEnvKeys(process.env.OPENROUTER_API_KEY);
-  for (const openrouterKey of openrouterKeys) {
-    list.push({
-      tier: 2,
-      ...buildModelForProvider("openrouter", openrouterKey, null, hasImage),
-    });
+  } catch (err) {
+    console.warn(
+      `[AlbetLearn AI] Tier 2 OpenRouter env load warning: ${summarizeErrorForLog(err)}`
+    );
   }
 
   return list;

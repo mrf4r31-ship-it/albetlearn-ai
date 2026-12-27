@@ -1,4 +1,4 @@
-import type { LearningModeId } from "@/lib/db/dexie";
+import type { LearningModeId, StudyToolTabId, WorkspaceTabId } from "@/lib/db/dexie";
 
 export type SettingsTabId =
   | "modes"
@@ -15,6 +15,76 @@ export interface LearningModeMeta {
   description: string;
   defaultSettingsTab: SettingsTabId;
   milestoneLabel: string;
+}
+
+export interface StudyToolMeta {
+  id: StudyToolTabId;
+  label: string;
+  shortLabel: string;
+  tagline: string;
+  defaultSettingsTab: SettingsTabId;
+}
+
+export const STUDY_TOOL_TABS: StudyToolMeta[] = [
+  {
+    id: "notes",
+    label: "Catatan",
+    shortLabel: "Catatan",
+    tagline:
+      "Catatan terstruktur AI, Cornell Notes, diagram Mermaid, LaTeX & Ekspor PDF",
+    defaultSettingsTab: "extraction",
+  },
+  {
+    id: "source",
+    label: "Sumber",
+    shortLabel: "Sumber",
+    tagline:
+      "Verifikasi teks dokumen asli modul dengan highlight pencarian kata kunci",
+    defaultSettingsTab: "extraction",
+  },
+  {
+    id: "capture",
+    label: "Tempel",
+    shortLabel: "Tempel",
+    tagline:
+      "Quick Capture catatan/rumus cepat — ubah 1-klik jadi Flashcard, Soal, atau Tanya AI",
+    defaultSettingsTab: "extraction",
+  },
+  {
+    id: "podcast",
+    label: "Podcast",
+    shortLabel: "Podcast",
+    tagline:
+      "Audio dialog 2 peran (Host & Mentor) via Web Speech API gratis + transkrip sinkron",
+    defaultSettingsTab: "extraction",
+  },
+  {
+    id: "blurting",
+    label: "Blurting",
+    shortLabel: "Blurting",
+    tagline:
+      "Uji ingatan dari kertas kosong 3/5 menit, diagnosis AI & tambah konsep terlewat ke Flashcard",
+    defaultSettingsTab: "session",
+  },
+];
+
+export const STUDY_TOOL_MAP: Record<StudyToolTabId, StudyToolMeta> =
+  STUDY_TOOL_TABS.reduce(
+    (acc, item) => {
+      acc[item.id] = item;
+      return acc;
+    },
+    {} as Record<StudyToolTabId, StudyToolMeta>
+  );
+
+export function isStudyToolTab(tab: WorkspaceTabId): tab is StudyToolTabId {
+  return (
+    tab === "notes" ||
+    tab === "source" ||
+    tab === "capture" ||
+    tab === "podcast" ||
+    tab === "blurting"
+  );
 }
 
 export const LEARNING_MODES: LearningModeMeta[] = [

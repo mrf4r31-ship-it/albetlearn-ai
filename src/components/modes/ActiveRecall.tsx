@@ -453,6 +453,9 @@ export function ActiveRecall({
         );
         setReviewedCount((c) => c + 1);
         if (isCorrect) setCorrectCount((c) => c + 1);
+        useSettingsStore
+          .getState()
+          .awardXp(5, isCorrect ? "Recall Benar" : "Latihan Recall");
 
         const refreshedNodes = allModulesMode
           ? await db.nodes.toArray()

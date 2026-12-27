@@ -33,7 +33,10 @@ import {
   deleteModuleCascade,
   saveModuleOutputToDb,
 } from "@/lib/db/modulePersistence";
-import { DEMO_MODULE_OUTPUT } from "@/lib/ai/demoModule";
+import {
+  DEMO_MODULE_OUTPUT,
+  DEMO_SOURCE_TEXT,
+} from "@/lib/ai/demoModule";
 import {
   SUBJECT_DOMAIN_ORDER,
   SUBJECT_PROFILES,
@@ -375,6 +378,7 @@ export function UploadHub({
     const saved = await saveModuleOutputToDb(json.module, {
       sourceType: payload.sourceType,
       sourceName: payload.sourceName,
+      sourceText: payload.textContent,
       subjectDomain: effectiveDomain,
       aiProvider: json.meta?.engineUsed || "auto-ai",
       language: extraction.language,
@@ -532,6 +536,7 @@ export function UploadHub({
       const saved = await saveModuleOutputToDb(DEMO_MODULE_OUTPUT, {
         sourceType: "text",
         sourceName: "Modul Demo Instan",
+        sourceText: DEMO_SOURCE_TEXT,
         subjectDomain: selectedDomain === "auto" ? "conceptual" : selectedDomain,
         aiProvider: "demo-offline",
         language: "id",

@@ -1,30 +1,47 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   BookOpen,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
   Database,
   FileUp,
   Gauge,
   HardDrive,
+  Home,
   SlidersHorizontal,
   Sparkles,
 } from "lucide-react";
 import {
   db,
   type ConceptNode,
-  type LearningModeId,
   type StudyModule,
+  type WorkspaceTabId,
 } from "@/lib/db/dexie";
-import { LEARNING_MODE_MAP, type SettingsTabId } from "@/lib/modes";
+import {
+  LEARNING_MODE_MAP,
+  STUDY_TOOL_MAP,
+  STUDY_TOOL_TABS,
+  isStudyToolTab,
+  type SettingsTabId,
+} from "@/lib/modes";
 import { ModeIcon } from "@/components/shell/ModeIcon";
 import { KnowledgeGraph } from "@/components/modes/KnowledgeGraph";
 import { ActiveRecall } from "@/components/modes/ActiveRecall";
 import { InterleavedQuiz } from "@/components/modes/InterleavedQuiz";
 import { FeynmanTutor } from "@/components/modes/FeynmanTutor";
 import { CramMode } from "@/components/modes/CramMode";
+import { NotesTab } from "@/components/modes/NotesTab";
+import { SourceTab } from "@/components/modes/SourceTab";
+import { QuickCaptureTab } from "@/components/modes/QuickCaptureTab";
+import { PodcastMode } from "@/components/modes/PodcastMode";
+import { BlurtingMode } from "@/components/modes/BlurtingMode";
+import {
+  TutorChatSidebar,
+  TutorToggleButton,
+} from "@/components/common/TutorChatSidebar";
 import { PRESET_DEFINITIONS, useSettingsStore } from "@/store/useSettingsStore";
 
 export interface DbSnapshot {
@@ -38,7 +55,7 @@ export interface DbSnapshot {
 }
 
 interface ModeWorkspaceProps {
-  activeMode: LearningModeId | null;
+  activeMode: WorkspaceTabId | null;
   activeModule: StudyModule | null;
   allModulesRecall?: boolean;
   focusNodeId: string | null;
@@ -46,7 +63,8 @@ interface ModeWorkspaceProps {
   onClearFocusNode: () => void;
   onExitAllModulesRecall?: () => void;
   onPracticeNode: (nodeId: string) => void;
-  onSwitchMode: (mode: LearningModeId) => void;
+  onSwitchMode: (mode: WorkspaceTabId) => void;
+  onGoHome: () => void;
   onDataUpdated: () => Promise<void>;
   onOpenSettings: (tab?: SettingsTabId) => void;
   onOpenUploadHub: () => void;
@@ -62,6 +80,7 @@ export function ModeWorkspace({
   onExitAllModulesRecall,
   onPracticeNode,
   onSwitchMode,
+  onGoHome,
   onDataUpdated,
   onOpenSettings,
   onOpenUploadHub,
@@ -71,7 +90,48 @@ export function ModeWorkspace({
   const [summaryOpen, setSummaryOpen] = useState(false);
   const [moduleNodes, setModuleNodes] = useState<ConceptNode[]>([]);
 
+  // Persistent Split-Screen AI Tutor Sidebar state
+  const [tutorOpen, setTutorOpen] = useState(false);
+  const [userClosedTutor, setUserClosedTutor] = useState(false);
+  const [pendingTutorPrompt, setPendingTutorPrompt] = useState<{
+    id: number;
+    text: string;
+  } | null>(null);
+
   const activeModuleId = activeModule?.id ?? null;
+
+  // Auto-open Tutor AI sidebar by default on wide desktop (xl >= 1280px) for Catatan & Sumber
+  useEffect(() => {
+    if (!activeMode || userClosedTutor) return;
+    const isDesktopWide =
+      typeof window !== "undefined" && window.innerWidth >= 1280;
+    if (isDesktopWide && (activeMode === "notes" || activeMode === "source")) {
+      const id = window.requestAnimationFrame(() => {
+        setTutorOpen(true);
+      });
+      return () => window.cancelAnimationFrame(id);
+    }
+  }, [activeMode, userClosedTutor]);
+
+  const handleToggleTutor = () => {
+    setTutorOpen((prev) => {
+      const next = !prev;
+      if (!next) setUserClosedTutor(true);
+      else setUserClosedTutor(false);
+      return next;
+    });
+  };
+
+  const handleCloseTutor = () => {
+    setTutorOpen(false);
+    setUserClosedTutor(true);
+  };
+
+  const handleAskTutor = useCallback((prompt: string) => {
+    setTutorOpen(true);
+    setUserClosedTutor(false);
+    setPendingTutorPrompt({ id: Date.now(), text: prompt });
+  }, []);
 
   useEffect(() => {
     if (!activeModuleId || !summaryOpen) return;
@@ -126,10 +186,73 @@ export function ModeWorkspace({
     );
   }
 
-  const meta = LEARNING_MODE_MAP[activeMode];
+  const meta = isStudyToolTab(activeMode)
+    ? STUDY_TOOL_MAP[activeMode]
+    : LEARNING_MODE_MAP[activeMode];
 
   const liveParams: { label: string; value: string }[] = (() => {
     switch (activeMode) {
+      case "notes":
+        return [
+          {
+            label: "Tampilan",
+            value: "Baca · Cornell · Split",
+          },
+          {
+            label: "Diagram & Rumus",
+            value: "Mermaid + LaTeX",
+          },
+          {
+            label: "Ekspor",
+            value: "PDF Bersih (Print)",
+          },
+          {
+            label: "Sub-Bab Konsep",
+            value: activeModule ? `${activeModule.nodeCount} konsep` : "0",
+          },
+        ];
+      case "podcast":
+        return [
+          { label: "Format Audio", value: "Dialog Host & Mentor" },
+          { label: "Mesin Suara", value: "Web Speech Gratis" },
+          { label: "Kecepatan", value: "0.8× – 1.5×" },
+          { label: "Penyimpanan", value: "Simpan ke AlbetLearnDB" },
+        ];
+      case "blurting":
+        return [
+          { label: "Timer Uji", value: "3 atau 5 Menit" },
+          { label: "Diagnosis AI", value: "3 Kategori Cakupan" },
+          { label: "Aksi Terlewat", value: "1-Klik ke Flashcard" },
+          { label: "Reward Sesi", value: "+15 XP" },
+        ];
+      case "source":
+        return [
+          {
+            label: "Tipe Sumber",
+            value: activeModule?.sourceType.toUpperCase() ?? "TEKS",
+          },
+          {
+            label: "Pencarian",
+            value: "Highlight Real-Time",
+          },
+          {
+            label: "Verifikasi AI",
+            value: "Teks Sumber Asli",
+          },
+          {
+            label: "Panjang Sumber",
+            value: activeModule
+              ? `${activeModule.rawContentLength.toLocaleString("id-ID")} kar`
+              : "0",
+          },
+        ];
+      case "capture":
+        return [
+          { label: "Quick Capture", value: "Tersimpan Lokal" },
+          { label: "Konversi 1-Klik", value: "Flashcard / Soal" },
+          { label: "Asisten", value: "Jelaskan AI" },
+          { label: "Notasi", value: "LaTeX & Cloze" },
+        ];
       case "graph":
         return [
           {
@@ -240,273 +363,372 @@ export function ModeWorkspace({
   ];
 
   return (
-    <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-5 px-4 py-5 sm:px-8 sm:py-6">
-      {/* Mode Hero Header */}
-      <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-4 sm:p-5">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-start gap-3.5">
-            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[var(--border-strong)] bg-[var(--accent-bg)] text-[var(--accent-fg)]">
-              <ModeIcon mode={activeMode} className="h-5 w-5" />
-            </div>
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <h1 className="text-lg font-bold tracking-tight text-[var(--text-primary)] sm:text-xl">
-                  {meta.label}
-                </h1>
-                {activeModule && (
-                  <span className="max-w-[260px] truncate rounded-md border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-2 py-0.5 text-[11px] font-semibold text-[var(--text-primary)]">
-                    {activeModule.title}
-                  </span>
-                )}
-              </div>
-              <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-                {meta.tagline}
-              </p>
-            </div>
-          </div>
+    <div className="flex w-full flex-1 items-start">
+      {/* Main Content Column */}
+      <div className="mx-auto flex min-w-0 w-full max-w-6xl flex-1 flex-col gap-4 px-4 py-4 sm:px-6 sm:py-5">
+        {/* Compact Breadcrumb + Mobile Study Tools Strip */}
+        <div className="no-print flex flex-wrap items-center justify-between gap-2">
+          <nav
+            aria-label="Breadcrumb Workspace"
+            className="flex min-w-0 items-center gap-1.5 text-xs text-[var(--text-muted)]"
+          >
+            <button
+              type="button"
+              onClick={onGoHome}
+              className="inline-flex shrink-0 items-center gap-1 font-semibold text-[var(--text-secondary)] transition-colors hover:text-[var(--highlight)]"
+            >
+              <Home className="h-3.5 w-3.5" />
+              <span>Beranda</span>
+            </button>
+            <ChevronRight className="h-3.5 w-3.5 shrink-0 opacity-60" />
+            <span className="max-w-[160px] truncate font-medium text-[var(--text-secondary)] sm:max-w-[260px]">
+              {activeModule ? activeModule.title : "Belum ada modul"}
+            </span>
+            <ChevronRight className="h-3.5 w-3.5 shrink-0 opacity-60" />
+            <span className="truncate font-bold text-[var(--highlight)]">
+              {meta.shortLabel}
+            </span>
+          </nav>
 
-          <div className="flex shrink-0 items-center gap-2">
-            <button
-              type="button"
-              onClick={onOpenUploadHub}
-              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--accent-bg)] bg-[var(--accent-bg)] px-3 py-2 text-xs font-bold text-[var(--accent-fg)] transition-opacity hover:opacity-90"
-            >
-              <FileUp className="h-3.5 w-3.5" />
-              <span>Upload Hub</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onOpenSettings(meta.defaultSettingsTab)}
-              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3 py-2 text-xs font-semibold text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-hover)]"
-            >
-              <SlidersHorizontal className="h-3.5 w-3.5" />
-              <span>Parameter</span>
-            </button>
+          {/* Mobile/Compact Quick Strip for Catatan / Sumber / Tempel / Podcast / Blurting */}
+          <div className="flex max-w-full items-center gap-1 overflow-x-auto pb-0.5 md:hidden">
+            {STUDY_TOOL_TABS.map((tool) => {
+              const active = activeMode === tool.id;
+              return (
+                <button
+                  key={tool.id}
+                  type="button"
+                  onClick={() => onSwitchMode(tool.id)}
+                  className={`inline-flex shrink-0 items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold transition-colors ${
+                    active
+                      ? "border-[var(--accent-bg)] bg-[var(--accent-bg)] text-[var(--accent-fg)]"
+                      : "border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--text-secondary)]"
+                  }`}
+                >
+                  <ModeIcon mode={tool.id} className="h-3 w-3" />
+                  <span>{tool.shortLabel}</span>
+                </button>
+              );
+            })}
           </div>
         </div>
 
-        {/* Real-Time Parameter Telemetry */}
-        <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
-          {liveParams.map((param) => (
-            <div
-              key={param.label}
-              className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-3 py-2.5"
-            >
-              <div className="flex items-center gap-1.5 text-[10px] text-[var(--text-muted)]">
-                <Gauge className="h-3 w-3 shrink-0" />
-                <span className="truncate">{param.label}</span>
+        {/* Mode Hero Header */}
+        <section className="no-print rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-4 sm:p-5">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-3.5 min-w-0">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[var(--border-strong)] bg-[var(--accent-bg)] text-[var(--accent-fg)]">
+                <ModeIcon mode={activeMode} className="h-5 w-5" />
               </div>
-              <div className="mt-0.5 font-mono text-xs font-bold capitalize text-[var(--text-primary)]">
-                {param.value}
-              </div>
-            </div>
-          ))}
-        </div>
-
-        {/* Ringkasan Instan & Peta Konsep Cepat (Collapsible 1-Click Bar) */}
-        {activeModule && (
-          <div className="mt-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)]">
-            <button
-              type="button"
-              onClick={() => setSummaryOpen((prev) => !prev)}
-              aria-expanded={summaryOpen}
-              className="flex w-full items-center justify-between gap-2 px-3.5 py-2 text-left text-xs font-semibold text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"
-            >
-              <span className="inline-flex items-center gap-2 min-w-0">
-                <BookOpen className="h-3.5 w-3.5 shrink-0 text-[var(--highlight)]" />
-                <span className="truncate">
-                  Ringkasan Instan & Daftar Konsep ({activeModule.nodeCount} konsep)
-                </span>
-              </span>
-              {summaryOpen ? (
-                <ChevronUp className="h-3.5 w-3.5 shrink-0" />
-              ) : (
-                <ChevronDown className="h-3.5 w-3.5 shrink-0" />
-              )}
-            </button>
-
-            {summaryOpen && (
-              <div className="border-t border-[var(--border-subtle)] px-3.5 py-3 space-y-3">
-                <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
-                  {activeModule.summary}
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h1 className="text-lg font-bold tracking-tight text-[var(--text-primary)] sm:text-xl">
+                    {meta.label}
+                  </h1>
+                  {activeModule && (
+                    <span className="max-w-[240px] truncate rounded-md border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-2 py-0.5 text-[11px] font-semibold text-[var(--text-primary)]">
+                      {activeModule.title}
+                    </span>
+                  )}
+                </div>
+                <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+                  {meta.tagline}
                 </p>
-                {moduleNodes.length > 0 && (
-                  <div className="flex flex-wrap gap-1.5">
-                    {moduleNodes.map((node) => {
-                      const pct = Math.round(node.masteryScore * 100);
-                      const dotColor = node.hasMisconception
-                        ? "#ef4444"
-                        : node.masteryScore >= cognitive.bktThreshold
-                          ? "#22c55e"
-                          : "#eab308";
-                      return (
-                        <button
-                          key={node.id}
-                          type="button"
-                          onClick={() => onPracticeNode(node.id)}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--highlight)]"
-                        >
-                          <span
-                            className="h-2 w-2 rounded-full shrink-0"
-                            style={{ backgroundColor: dotColor }}
-                          />
-                          <span className="max-w-[180px] truncate">
-                            {node.title}
-                          </span>
-                          <span className="font-mono text-[10px] text-[var(--text-muted)]">
-                            {pct}%
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
               </div>
-            )}
-          </div>
-        )}
-      </section>
-
-      {/* Active Learning Modes (1–5) */}
-      {activeModule || (activeMode === "recall" && allModulesRecall) ? (
-        <>
-          {activeMode === "graph" && activeModule && (
-            <KnowledgeGraph
-              activeModule={activeModule}
-              onPracticeNode={onPracticeNode}
-              onDataUpdated={onDataUpdated}
-            />
-          )}
-
-          {activeMode === "recall" && (
-            <ActiveRecall
-              activeModule={activeModule}
-              allModulesMode={allModulesRecall}
-              focusNodeId={focusNodeId}
-              onClearFocusNode={onClearFocusNode}
-              onExitAllModulesMode={onExitAllModulesRecall}
-              onOpenGraph={() => onSwitchMode("graph")}
-              onDataUpdated={onDataUpdated}
-            />
-          )}
-
-          {activeMode === "quiz" && activeModule && (
-            <InterleavedQuiz
-              activeModule={activeModule}
-              onDataUpdated={onDataUpdated}
-            />
-          )}
-
-          {activeMode === "feynman" && activeModule && (
-            <FeynmanTutor
-              activeModule={activeModule}
-              onDataUpdated={onDataUpdated}
-            />
-          )}
-
-          {activeMode === "cram" && activeModule && (
-            <CramMode
-              activeModule={activeModule}
-              onDataUpdated={onDataUpdated}
-            />
-          )}
-        </>
-      ) : (
-        /* Empty Module State + AlbetLearnDB Snapshot */
-        <section className="grid gap-4 md:grid-cols-5">
-          <div className="flex flex-col justify-between rounded-2xl border border-dashed border-[var(--border-strong)] bg-[var(--surface-panel)] p-6 md:col-span-3">
-            <div>
-              <div className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-3 py-1 font-mono text-[11px] font-semibold text-[var(--text-secondary)]">
-                <Sparkles className="h-3 w-3 text-[var(--text-primary)]" />
-                <span>5 Mode Belajar Siap Digunakan</span>
-              </div>
-              <h2 className="mt-4 text-lg font-bold tracking-tight text-[var(--text-primary)]">
-                Belum ada modul di AlbetLearnDB
-              </h2>
-              <p className="mt-2 text-sm leading-relaxed text-[var(--text-secondary)]">
-                Buka <strong>Upload Hub</strong> untuk mengekstrak PDF, DOCX,
-                TXT/MD, teks, atau foto catatan — atau klik{" "}
-                <strong>Muat Modul Demo Instan</strong> agar langsung mencoba
-                seluruh 5 mode belajar.
-              </p>
             </div>
 
-            <div className="mt-6 flex flex-wrap items-center gap-2.5">
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
+              <TutorToggleButton open={tutorOpen} onClick={handleToggleTutor} />
               <button
                 type="button"
                 onClick={onOpenUploadHub}
-                className="inline-flex items-center gap-2 rounded-xl border border-[var(--accent-bg)] bg-[var(--accent-bg)] px-4 py-2 text-xs font-semibold text-[var(--accent-fg)] transition-opacity hover:opacity-90"
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--accent-bg)] bg-[var(--accent-bg)] px-3 py-2 text-xs font-bold text-[var(--accent-fg)] transition-opacity hover:opacity-90"
               >
                 <FileUp className="h-3.5 w-3.5" />
-                <span>Buka Upload Hub</span>
+                <span>Upload Hub</span>
               </button>
               <button
                 type="button"
-                onClick={() => onOpenSettings("appearance")}
-                className="inline-flex items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-4 py-2 text-xs font-semibold text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)]"
+                onClick={() => onOpenSettings(meta.defaultSettingsTab)}
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3 py-2 text-xs font-semibold text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-hover)]"
               >
-                <span>
-                  Tema: {appearance.theme.toUpperCase()} · Teks:{" "}
-                  {appearance.textSize.toUpperCase()}
-                </span>
+                <SlidersHorizontal className="h-3.5 w-3.5" />
+                <span>Parameter</span>
               </button>
             </div>
           </div>
 
-          <div className="flex flex-col justify-between rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-5 md:col-span-2">
-            <div>
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <Database className="h-4 w-4 text-[var(--text-primary)]" />
-                  <h3 className="text-sm font-bold text-[var(--text-primary)]">
-                    AlbetLearnDB
-                  </h3>
+          {/* Real-Time Parameter Telemetry */}
+          <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
+            {liveParams.map((param) => (
+              <div
+                key={param.label}
+                className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-3 py-2.5"
+              >
+                <div className="flex items-center gap-1.5 text-[10px] text-[var(--text-muted)]">
+                  <Gauge className="h-3 w-3 shrink-0" />
+                  <span className="truncate">{param.label}</span>
                 </div>
-                <span className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-2 py-0.5 font-mono text-[10px] font-semibold text-[var(--text-secondary)]">
-                  <span
-                    className="h-1.5 w-1.5 rounded-full"
-                    style={{
-                      backgroundColor: dbSnapshot.ready
-                        ? "var(--status-ok)"
-                        : "var(--status-warn)",
-                    }}
-                  />
-                  {dbSnapshot.ready ? "INDEXEDDB OK" : "MEMUAT..."}
+                <div className="mt-0.5 font-mono text-xs font-bold capitalize text-[var(--text-primary)]">
+                  {param.value}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {/* Ringkasan Instan & Peta Konsep Cepat (Collapsible 1-Click Bar) */}
+          {activeModule && (
+            <div className="mt-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)]">
+              <button
+                type="button"
+                onClick={() => setSummaryOpen((prev) => !prev)}
+                aria-expanded={summaryOpen}
+                className="flex w-full items-center justify-between gap-2 px-3.5 py-2 text-left text-xs font-semibold text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"
+              >
+                <span className="inline-flex items-center gap-2 min-w-0">
+                  <BookOpen className="h-3.5 w-3.5 shrink-0 text-[var(--highlight)]" />
+                  <span className="truncate">
+                    Ringkasan Instan &amp; Daftar Konsep ({activeModule.nodeCount} konsep)
+                  </span>
+                </span>
+                {summaryOpen ? (
+                  <ChevronUp className="h-3.5 w-3.5 shrink-0" />
+                ) : (
+                  <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+                )}
+              </button>
+
+              {summaryOpen && (
+                <div className="border-t border-[var(--border-subtle)] px-3.5 py-3 space-y-3">
+                  <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
+                    {activeModule.summary}
+                  </p>
+                  {moduleNodes.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {moduleNodes.map((node) => {
+                        const pct = Math.round(node.masteryScore * 100);
+                        const dotColor = node.hasMisconception
+                          ? "#ef4444"
+                          : node.masteryScore >= cognitive.bktThreshold
+                            ? "#22c55e"
+                            : "#eab308";
+                        return (
+                          <button
+                            key={node.id}
+                            type="button"
+                            onClick={() => onPracticeNode(node.id)}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--highlight)]"
+                          >
+                            <span
+                              className="h-2 w-2 rounded-full shrink-0"
+                              style={{ backgroundColor: dotColor }}
+                            />
+                            <span className="max-w-[180px] truncate">
+                              {node.title}
+                            </span>
+                            <span className="font-mono text-[10px] text-[var(--text-muted)]">
+                              {pct}%
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+        </section>
+
+        {/* Active Study Tabs (Catatan, Sumber, Tempel) & Learning Modes (1–5) */}
+        {activeModule || (activeMode === "recall" && allModulesRecall) ? (
+          <>
+            {activeMode === "notes" && activeModule && (
+              <NotesTab
+                activeModule={activeModule}
+                onAskTutor={handleAskTutor}
+                onDataUpdated={onDataUpdated}
+              />
+            )}
+
+            {activeMode === "source" && activeModule && (
+              <SourceTab
+                activeModule={activeModule}
+                onAskTutor={handleAskTutor}
+                onDataUpdated={onDataUpdated}
+              />
+            )}
+
+            {activeMode === "capture" && activeModule && (
+              <QuickCaptureTab
+                activeModule={activeModule}
+                onAskTutor={handleAskTutor}
+                onDataUpdated={onDataUpdated}
+              />
+            )}
+
+            {activeMode === "podcast" && activeModule && (
+              <PodcastMode
+                activeModule={activeModule}
+                onDataUpdated={onDataUpdated}
+              />
+            )}
+
+            {activeMode === "blurting" && activeModule && (
+              <BlurtingMode
+                activeModule={activeModule}
+                onDataUpdated={onDataUpdated}
+              />
+            )}
+
+            {activeMode === "graph" && activeModule && (
+              <KnowledgeGraph
+                activeModule={activeModule}
+                onPracticeNode={onPracticeNode}
+                onDataUpdated={onDataUpdated}
+              />
+            )}
+
+            {activeMode === "recall" && (
+              <ActiveRecall
+                activeModule={activeModule}
+                allModulesMode={allModulesRecall}
+                focusNodeId={focusNodeId}
+                onClearFocusNode={onClearFocusNode}
+                onExitAllModulesMode={onExitAllModulesRecall}
+                onOpenGraph={() => onSwitchMode("graph")}
+                onDataUpdated={onDataUpdated}
+              />
+            )}
+
+            {activeMode === "quiz" && activeModule && (
+              <InterleavedQuiz
+                activeModule={activeModule}
+                onDataUpdated={onDataUpdated}
+              />
+            )}
+
+            {activeMode === "feynman" && activeModule && (
+              <FeynmanTutor
+                activeModule={activeModule}
+                onDataUpdated={onDataUpdated}
+              />
+            )}
+
+            {activeMode === "cram" && activeModule && (
+              <CramMode
+                activeModule={activeModule}
+                onDataUpdated={onDataUpdated}
+              />
+            )}
+          </>
+        ) : (
+          /* Empty Module State + AlbetLearnDB Snapshot */
+          <section className="grid gap-4 md:grid-cols-5">
+            <div className="flex flex-col justify-between rounded-2xl border border-dashed border-[var(--border-strong)] bg-[var(--surface-panel)] p-6 md:col-span-3">
+              <div>
+                <div className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-3 py-1 font-mono text-[11px] font-semibold text-[var(--text-secondary)]">
+                  <Sparkles className="h-3 w-3 text-[var(--text-primary)]" />
+                  <span>Catatan, Sumber, Tempel &amp; 5 Mode Belajar Siap</span>
+                </div>
+                <h2 className="mt-4 text-lg font-bold tracking-tight text-[var(--text-primary)]">
+                  Belum ada modul di AlbetLearnDB
+                </h2>
+                <p className="mt-2 text-sm leading-relaxed text-[var(--text-secondary)]">
+                  Buka <strong>Upload Hub</strong> untuk mengekstrak PDF, DOCX,
+                  TXT/MD, teks, atau foto catatan — atau klik{" "}
+                  <strong>Muat Modul Demo Instan</strong> agar langsung mencoba
+                  seluruh ruang belajar AlbetLearn.ai.
+                </p>
+              </div>
+
+              <div className="mt-6 flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={onOpenUploadHub}
+                  className="inline-flex items-center gap-2 rounded-xl border border-[var(--accent-bg)] bg-[var(--accent-bg)] px-4 py-2 text-xs font-semibold text-[var(--accent-fg)] transition-opacity hover:opacity-90"
+                >
+                  <FileUp className="h-3.5 w-3.5" />
+                  <span>Buka Upload Hub</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenSettings("appearance")}
+                  className="inline-flex items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-4 py-2 text-xs font-semibold text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)]"
+                >
+                  <span>
+                    Tema: {appearance.theme.toUpperCase()} · Teks:{" "}
+                    {appearance.textSize.toUpperCase()}
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-col justify-between rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-5 md:col-span-2">
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Database className="h-4 w-4 text-[var(--text-primary)]" />
+                    <h3 className="text-sm font-bold text-[var(--text-primary)]">
+                      AlbetLearnDB
+                    </h3>
+                  </div>
+                  <span className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-2 py-0.5 font-mono text-[10px] font-semibold text-[var(--text-secondary)]">
+                    <span
+                      className="h-1.5 w-1.5 rounded-full"
+                      style={{
+                        backgroundColor: dbSnapshot.ready
+                          ? "var(--status-ok)"
+                          : "var(--status-warn)",
+                      }}
+                    />
+                    {dbSnapshot.ready ? "INDEXEDDB OK" : "MEMUAT..."}
+                  </span>
+                </div>
+                <p className="mt-1 text-xs text-[var(--text-secondary)]">
+                  Penyimpanan lokal offline-first via Dexie.js.
+                </p>
+
+                <div className="mt-4 grid grid-cols-3 gap-2">
+                  {dbStats.map((item) => (
+                    <div
+                      key={item.label}
+                      className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-2.5 py-2.5 text-center"
+                    >
+                      <div className="font-mono text-base font-bold text-[var(--text-primary)]">
+                        {item.count}
+                      </div>
+                      <div className="mt-0.5 truncate text-[10px] text-[var(--text-muted)]">
+                        {item.label}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="mt-4 flex items-center justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-3 py-2 text-[11px] text-[var(--text-secondary)]">
+                <span className="inline-flex items-center gap-1.5">
+                  <HardDrive className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                  <span>Preset</span>
+                </span>
+                <span className="font-semibold text-[var(--text-primary)]">
+                  {PRESET_DEFINITIONS[activePreset].label}
                 </span>
               </div>
-              <p className="mt-1 text-xs text-[var(--text-secondary)]">
-                Penyimpanan lokal offline-first via Dexie.js.
-              </p>
-
-              <div className="mt-4 grid grid-cols-3 gap-2">
-                {dbStats.map((item) => (
-                  <div
-                    key={item.label}
-                    className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-2.5 py-2.5 text-center"
-                  >
-                    <div className="font-mono text-base font-bold text-[var(--text-primary)]">
-                      {item.count}
-                    </div>
-                    <div className="mt-0.5 truncate text-[10px] text-[var(--text-muted)]">
-                      {item.label}
-                    </div>
-                  </div>
-                ))}
-              </div>
             </div>
+          </section>
+        )}
+      </div>
 
-            <div className="mt-4 flex items-center justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-3 py-2 text-[11px] text-[var(--text-secondary)]">
-              <span className="inline-flex items-center gap-1.5">
-                <HardDrive className="h-3.5 w-3.5 text-[var(--text-muted)]" />
-                <span>Preset</span>
-              </span>
-              <span className="font-semibold text-[var(--text-primary)]">
-                {PRESET_DEFINITIONS[activePreset].label}
-              </span>
-            </div>
-          </div>
-        </section>
-      )}
+      {/* Persistent Split-Screen AI Tutor Sidebar (Desktop Right / Mobile Drawer) */}
+      <TutorChatSidebar
+        open={tutorOpen}
+        onClose={handleCloseTutor}
+        activeModule={activeModule}
+        pendingPrompt={pendingTutorPrompt}
+        onPendingPromptConsumed={() => setPendingTutorPrompt(null)}
+        onDataUpdated={onDataUpdated}
+      />
     </div>
   );
 }

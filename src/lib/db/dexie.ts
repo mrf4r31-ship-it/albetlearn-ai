@@ -3,6 +3,15 @@ import type { Rating, State } from "ts-fsrs";
 
 export type LearningModeId = "graph" | "recall" | "quiz" | "feynman" | "cram";
 
+export type StudyToolTabId =
+  | "notes"
+  | "source"
+  | "capture"
+  | "podcast"
+  | "blurting";
+
+export type WorkspaceTabId = LearningModeId | StudyToolTabId;
+
 export type ModuleSourceType = "pdf" | "docx" | "txt" | "md" | "text" | "image";
 
 export type ContentLanguage = "id" | "en" | "bilingual";
@@ -54,6 +63,7 @@ export interface StudyModule {
   mnemonics?: ModuleMnemonic[];
   sourceType: ModuleSourceType;
   sourceName?: string;
+  sourceText?: string;
   storagePath?: string;
   subjectDomain?: SubjectDomain;
   aiProvider?: string;
@@ -159,6 +169,57 @@ export interface StudyLog {
   createdAt: number;
 }
 
+export interface ModuleNote {
+  id: string;
+  moduleId: string;
+  title: string;
+  content: string;
+  xpClaimed?: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface QuickCapture {
+  id: string;
+  moduleId: string;
+  text: string;
+  tags: string[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface TutorMessage {
+  id: string;
+  moduleId: string;
+  role: "user" | "assistant";
+  content: string;
+  createdAt: number;
+}
+
+export interface PodcastDialogueLine {
+  id: string;
+  speaker: "Host" | "Mentor";
+  text: string;
+}
+
+export interface PodcastSegment {
+  id: string;
+  title: string;
+  summaryPoints: string[];
+  lines: PodcastDialogueLine[];
+}
+
+export interface PodcastScript {
+  id: string;
+  moduleId: string;
+  title: string;
+  estimatedMinutes: number;
+  segments: PodcastSegment[];
+  engineLabel?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
 export interface AlbetLearnBackupPayload {
   schemaVersion: number;
   exportedAt: string;
@@ -170,6 +231,10 @@ export interface AlbetLearnBackupPayload {
     flashcards: Flashcard[];
     quizzes: QuizItem[];
     studyLogs: StudyLog[];
+    moduleNotes?: ModuleNote[];
+    quickCaptures?: QuickCapture[];
+    tutorMessages?: TutorMessage[];
+    podcastScripts?: PodcastScript[];
   };
 }
 
@@ -180,6 +245,10 @@ export class AlbetLearnDB extends Dexie {
   flashcards!: EntityTable<Flashcard, "id">;
   quizzes!: EntityTable<QuizItem, "id">;
   studyLogs!: EntityTable<StudyLog, "id">;
+  moduleNotes!: EntityTable<ModuleNote, "id">;
+  quickCaptures!: EntityTable<QuickCapture, "id">;
+  tutorMessages!: EntityTable<TutorMessage, "id">;
+  podcastScripts!: EntityTable<PodcastScript, "id">;
 
   constructor() {
     super("AlbetLearnDB");
@@ -209,6 +278,31 @@ export class AlbetLearnDB extends Dexie {
       flashcards: "id, moduleId, nodeId, due, state, stability, difficulty",
       quizzes: "id, moduleId, nodeId, format, difficulty, misconceptionCount",
       studyLogs: "id, moduleId, nodeId, mode, rating, confidence, createdAt",
+    });
+
+    this.version(4).stores({
+      modules: "id, title, sourceType, subjectDomain, createdAt, updatedAt",
+      nodes: "id, moduleId, masteryScore, unlocked, updatedAt",
+      edges: "id, moduleId, sourceNodeId, targetNodeId, weight",
+      flashcards: "id, moduleId, nodeId, due, state, stability, difficulty",
+      quizzes: "id, moduleId, nodeId, format, difficulty, misconceptionCount",
+      studyLogs: "id, moduleId, nodeId, mode, rating, confidence, createdAt",
+      moduleNotes: "id, moduleId, updatedAt",
+      quickCaptures: "id, moduleId, createdAt, updatedAt",
+      tutorMessages: "id, moduleId, createdAt",
+    });
+
+    this.version(5).stores({
+      modules: "id, title, sourceType, subjectDomain, createdAt, updatedAt",
+      nodes: "id, moduleId, masteryScore, unlocked, updatedAt",
+      edges: "id, moduleId, sourceNodeId, targetNodeId, weight",
+      flashcards: "id, moduleId, nodeId, due, state, stability, difficulty",
+      quizzes: "id, moduleId, nodeId, format, difficulty, misconceptionCount",
+      studyLogs: "id, moduleId, nodeId, mode, rating, confidence, createdAt",
+      moduleNotes: "id, moduleId, updatedAt",
+      quickCaptures: "id, moduleId, createdAt, updatedAt",
+      tutorMessages: "id, moduleId, createdAt",
+      podcastScripts: "id, moduleId, updatedAt",
     });
   }
 }

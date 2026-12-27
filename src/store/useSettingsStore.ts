@@ -75,12 +75,48 @@ export interface AppearanceSettings {
   reducedMotion: boolean;
 }
 
+export interface GamificationState {
+  xp: number;
+  level: number;
+  streakDays: number;
+  lastStudyDate: string | null;
+}
+
+export interface XpRewardEvent {
+  id: number;
+  amount: number;
+  reason: string;
+}
+
 export interface SettingsConfig {
   learningModes: LearningModesSettings;
   extraction: ExtractionSettings;
   cognitive: CognitiveSettings;
   session: SessionSettings;
   appearance: AppearanceSettings;
+}
+
+export const DEFAULT_GAMIFICATION: GamificationState = {
+  xp: 0,
+  level: 1,
+  streakDays: 0,
+  lastStudyDate: null,
+};
+
+function getLocalDateKey(date: Date = new Date()): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function getYesterdayKey(date: Date = new Date()): string {
+  const prev = new Date(date.getTime() - 24 * 60 * 60 * 1000);
+  return getLocalDateKey(prev);
+}
+
+export function computeLevelFromXp(xp: number): number {
+  return Math.max(1, Math.floor(Math.max(0, xp) / 100) + 1);
 }
 
 export interface PresetDefinition {
@@ -284,6 +320,8 @@ const INITIAL_CONFIG: SettingsConfig = {
 
 export interface SettingsStoreState extends SettingsConfig {
   activePreset: PresetId;
+  gamification: GamificationState;
+  lastXpEvent: XpRewardEvent | null;
   hasHydrated: boolean;
 
   applyPreset: (presetId: PresetId) => void;
@@ -293,6 +331,8 @@ export interface SettingsStoreState extends SettingsConfig {
   updateCognitive: (patch: Partial<CognitiveSettings>) => void;
   updateSession: (patch: Partial<SessionSettings>) => void;
   updateAppearance: (patch: Partial<AppearanceSettings>) => void;
+  awardXp: (amount: number, reason: string) => void;
+  clearLastXpEvent: () => void;
   resetDefaults: () => void;
   setHasHydrated: (hydrated: boolean) => void;
 }
@@ -303,6 +343,8 @@ export const useSettingsStore = create<SettingsStoreState>()(
   persist(
     (set) => ({
       activePreset: "mastery_penuh",
+      gamification: { ...DEFAULT_GAMIFICATION },
+      lastXpEvent: null,
       hasHydrated: false,
       ...INITIAL_CONFIG,
 
@@ -361,6 +403,45 @@ export const useSettingsStore = create<SettingsStoreState>()(
           appearance: { ...state.appearance, ...patch },
         })),
 
+      awardXp: (amount, reason) =>
+        set((state) => {
+          const safeAmount = Math.max(1, Math.round(amount));
+          const now = new Date();
+          const today = getLocalDateKey(now);
+          const yesterday = getYesterdayKey(now);
+          const prevDate = state.gamification.lastStudyDate;
+
+          let nextStreak = state.gamification.streakDays;
+          if (!prevDate) {
+            nextStreak = 1;
+          } else if (prevDate === today) {
+            nextStreak = Math.max(1, state.gamification.streakDays);
+          } else if (prevDate === yesterday) {
+            nextStreak = Math.max(1, state.gamification.streakDays) + 1;
+          } else {
+            nextStreak = 1;
+          }
+
+          const nextXp = Math.max(0, state.gamification.xp) + safeAmount;
+          const nextLevel = computeLevelFromXp(nextXp);
+
+          return {
+            gamification: {
+              xp: nextXp,
+              level: nextLevel,
+              streakDays: nextStreak,
+              lastStudyDate: today,
+            },
+            lastXpEvent: {
+              id: now.getTime() + Math.floor(Math.random() * 1000),
+              amount: safeAmount,
+              reason,
+            },
+          };
+        }),
+
+      clearLastXpEvent: () => set({ lastXpEvent: null }),
+
       resetDefaults: () =>
         set({
           activePreset: "mastery_penuh",
@@ -379,6 +460,7 @@ export const useSettingsStore = create<SettingsStoreState>()(
       skipHydration: true,
       partialize: (state) => ({
         activePreset: state.activePreset,
+        gamification: state.gamification,
         learningModes: state.learningModes,
         extraction: state.extraction,
         cognitive: state.cognitive,
@@ -407,9 +489,23 @@ export const useSettingsStore = create<SettingsStoreState>()(
               : legacyQuizCount ?? currentState.session.quizQuestionCount,
         };
 
+        const mergedGamification: GamificationState = {
+          ...currentState.gamification,
+          ...(persisted.gamification ?? {}),
+          xp: Math.max(0, Number(persisted.gamification?.xp ?? currentState.gamification.xp) || 0),
+          streakDays: Math.max(
+            0,
+            Number(persisted.gamification?.streakDays ?? currentState.gamification.streakDays) || 0
+          ),
+          level: computeLevelFromXp(
+            Number(persisted.gamification?.xp ?? currentState.gamification.xp) || 0
+          ),
+        };
+
         return {
           ...currentState,
           ...persisted,
+          gamification: mergedGamification,
           learningModes: {
             ...currentState.learningModes,
             ...(persisted.learningModes ?? {}),

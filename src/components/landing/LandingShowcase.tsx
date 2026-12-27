@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { motion } from "framer-motion";
 import {
   ArrowRight,
   BookOpen,
@@ -11,15 +12,16 @@ import {
   Cpu,
   FileCode2,
   FileText,
-  FileUp,
-  Flame,
-  HelpCircle,
+  Headphones,
   Layers,
   ListChecks,
   LogIn,
+  MessageSquare,
   Mic,
   Moon,
   Network,
+  RotateCw,
+  Send,
   ShieldCheck,
   Sparkles,
   Sun,
@@ -31,94 +33,86 @@ import {
 import { useAuth } from "@/components/auth/AuthProvider";
 import { useSettingsStore } from "@/store/useSettingsStore";
 
-type ShowcaseFeatureId = "upload" | "graph" | "recall" | "quiz" | "feynman";
-
-interface ShowcaseFeatureItem {
-  id: ShowcaseFeatureId;
-  num: string;
-  title: string;
-  shortTitle: string;
-  tagline: string;
-  badge: string;
-  highlights: string[];
-  icon: typeof FileUp;
+interface DemoTutorMessage {
+  id: string;
+  role: "user" | "assistant";
+  text: string;
 }
 
-const SHOWCASE_FEATURES: ShowcaseFeatureItem[] = [
+const TUTOR_QUICK_PROMPTS: { label: string; prompt: string; reply: string }[] =
+  [
+    {
+      label: "Analogi singkat",
+      prompt: "Jelaskan FSRS dengan analogi singkat!",
+      reply:
+        "Bayangkan FSRS seperti pengingat menyiram tanaman tepat sebelum layu — bukan setiap jam (boros waktu) dan bukan setelah kering (lupa total).",
+    },
+    {
+      label: "Ringkas 3 baris",
+      prompt: "Buat ringkasan 3 baris bab memori kerja.",
+      reply:
+        "1) Memori kerja hanya memuat ±4 unit aktif.\n2) Chunking menggabungkan detail jadi 1 pola utuh.\n3) Active Recall memindahkan pola itu ke memori jangka panjang.",
+    },
+    {
+      label: "Contoh soal",
+      prompt: "Beri 1 contoh soal cepat!",
+      reply:
+        "Soal: Mengapa interleaving unggul saat ujian campuran? Jawaban: Karena melatih otak memilih strategi yang tepat, bukan sekadar mengulang 1 rumus.",
+    },
+  ];
+
+const BENTO_QUIZ_OPTIONS = [
   {
-    id: "upload",
-    num: "01",
-    title: "Upload Multi-Format & Deteksi Materi Otomatis",
-    shortTitle: "Upload Multi-Format",
-    tagline:
-      "Unggah PDF (dengan pemilih bab jika >15 hal), DOCX, TXT/MD, tempel teks, atau foto catatan — otomatis disesuaikan ke 5 profil materi (STEM/LaTeX, Pemrograman, Konseptual, Bahasa, Humanities).",
-    badge: "Zero-Config AI",
-    highlights: [
-      "Parsing lokal cepat di browser sebelum dikirim ke AI",
-      "Auto-detect rumus LaTeX, blok kode, hingga kosakata bahasa",
-      "Tetap jalan 100% dengan Smart Engine Lokal saat offline",
-    ],
-    icon: FileUp,
+    id: "A",
+    text: "Membaca ulang catatan dengan stabilo 4 kali",
+    isCorrect: false,
+    feedback:
+      "Membaca ulang pasif memicu ilusi kefasihan. Coba pilih strategi yang memaksa otak menarik jawaban mandiri!",
   },
   {
-    id: "graph",
-    num: "02",
-    title: "Peta Konsep Interaktif (Knowledge Graph + FIRe)",
-    shortTitle: "Knowledge Graph & FIRe",
-    tagline:
-      "Visualisasi DAG prasyarat dengan 4 warna status penguasaan. Kuasai konsep lanjutan dan kredit FIRe otomatis mengalir ke prasyaratnya — lengkap dengan Edit Konsep & Catatan Pribadi auto-save.",
-    badge: "BKT + FIRe",
-    highlights: [
-      "Mastery Gating mencegah loncat materi sebelum fondasi kuat",
-      "Kredit FIRe mengalir mundur ke prasyarat secara proporsional",
-      "Catatan Pribadi auto-save & tambah node manual kapan saja",
-    ],
+    id: "B",
+    text: "Active Recall + jadwal FSRS tepat sebelum lupa",
+    isCorrect: true,
+    feedback:
+      "Tepat! Active Recall memperkuat jalur retrieval dan FSRS melipatgandakan Memory Stability.",
+  },
+  {
+    id: "C",
+    text: "Menghafal 1 bab penuh sekaligus di malam ujian",
+    isCorrect: false,
+    feedback:
+      "Cramming tanpa jeda cepat memudar oleh kurva lupa Ebbinghaus.",
+  },
+];
+
+const EXTRA_FLAGSHIP_MODES = [
+  {
+    id: "peta-konsep",
+    title: "Peta Konsep",
+    badge: "DAG + FIRe",
+    desc: "Graf prasyarat interaktif dengan Mastery Gating & kredit repetisi mundur otomatis.",
     icon: Network,
   },
   {
-    id: "recall",
-    num: "03",
-    title: "Active Recall FSRS + Cloze Deletion + Audio",
-    shortTitle: "Active Recall FSRS",
-    tagline:
-      "Jadwal pengulangan ilmiah berbasis ts-fsrs, kartu isian {{Cloze Deletion}}, audio pelafalan Web Speech TTS, kalibrasi keyakinan (Tebak/Ragu/Yakin), serta Loop Miskonsepsi otomatis.",
-    badge: "ts-fsrs + TTS",
-    highlights: [
-      "Salah + Yakin otomatis ditandai merah & diulang 2 langkah lagi",
-      "Keyboard shortcuts cepat: 1/2/3, Space balik kartu, ← / → nilai",
-      "Edit, hapus, dan buat kartu Cloze manual dalam 1 klik",
-    ],
-    icon: Layers,
+    id: "podcast-ai",
+    title: "Podcast AI",
+    badge: "2 Peran TTS",
+    desc: "Dialog santai Host & Mentor gratis via Web Speech API dengan transkrip sinkron & kecepatan 0.8×–1.5×.",
+    icon: Headphones,
   },
   {
-    id: "quiz",
-    num: "04",
-    title: "Kuis Adaptif (3–30 Soal, Mudah–Sulit HOTS)",
-    shortTitle: "Kuis Adaptif & Diagnosis",
-    tagline:
-      "Atur jumlah 3–30 soal, pilih tingkat kesulitan (Mudah, Sedang, Sulit HOTS, atau Adaptif berbasis BKT), fokus semua topik atau topik lemah saja, lalu lihat grafik kelemahan per konsep.",
-    badge: "Bloom C1–C6",
-    highlights: [
-      "Pembagian 2 batch otomatis untuk >15 soal tanpa terpotong",
-      "Mode Pembahasan Langsung atau Mode Ujian dengan timer",
-      "Tanya AI 'Jelaskan Lebih Sederhana' langsung pada soal salah",
-    ],
-    icon: ListChecks,
-  },
-  {
-    id: "feynman",
-    num: "05",
-    title: "Tutor Feynman Socratic & Mode Kebut H-1",
-    shortTitle: "Feynman AI & Cram H-1",
-    tagline:
-      "Jelaskan ulang konsep dengan suara atau teks; Tutor Socratic menilai akurasi & celah logika tanpa membocorkan jawaban. Jelang ujian, aktifkan Cram H-1 dengan intisari prioritas, mnemonics & Drill Kilat.",
-    badge: "Voice + H-1",
-    highlights: [
-      "Input suara Web Speech API (Indonesia & English) + fallback teks",
-      "Tanya AI kontekstual: Bahasa Awam, Beri Analogi, Contoh Nyata",
-      "Drill Kilat berbatas waktu dengan combo counter & prioritas ujian",
-    ],
+    id: "blurting",
+    title: "Blurting",
+    badge: "Kertas Kosong",
+    desc: "Uji ingatan 3/5 menit tanpa catatan; AI memetakan konsep terlewat & tambah 1-klik ke Flashcard (+15 XP).",
     icon: Mic,
+  },
+  {
+    id: "mode-h1",
+    title: "Mode H-1",
+    badge: "Cram & Rubrik",
+    desc: "Drill kilat berbatas waktu, mnemonics, plus latihan Esai & Studi Kasus dinilai Rubrik AI 3 aspek.",
+    icon: Zap,
   },
 ];
 
@@ -149,9 +143,9 @@ const SUPPORTED_FORMATS = [
   },
   {
     label: "Paste Teks Instan",
-    sub: "Langsung pecah ke 5 mode",
+    sub: "Langsung pecah ke mode belajar",
     icon: Upload,
-    accent: "#fbbf24",
+    accent: "#2563eb",
   },
 ];
 
@@ -192,18 +186,53 @@ export function LandingShowcase({
   const { user, openAuthModal } = useAuth();
   const { appearance, updateAppearance } = useSettingsStore();
 
-  const [activeFeature, setActiveFeature] =
-    useState<ShowcaseFeatureId>("upload");
+  const [notesCompactView, setNotesCompactView] = useState(true);
+  const [tutorMessages, setTutorMessages] = useState<DemoTutorMessage[]>([
+    {
+      id: "m1",
+      role: "assistant",
+      text: "Halo! Saya Tutor AI AlbetLearn. Klik salah satu chip prompt di bawah atau ketik pertanyaan untuk mencoba.",
+    },
+  ]);
+  const [tutorInput, setTutorInput] = useState("");
   const [previewCardFlipped, setPreviewCardFlipped] = useState(false);
-  const [previewDifficulty, setPreviewDifficulty] = useState<
-    "easy" | "medium" | "hard"
-  >("hard");
+  const [selectedQuizOption, setSelectedQuizOption] = useState<string | null>(
+    null
+  );
   const [openFaqIndex, setOpenFaqIndex] = useState<number | null>(0);
   const [loadingDemo, setLoadingDemo] = useState(false);
 
-  const selectedFeature =
-    SHOWCASE_FEATURES.find((f) => f.id === activeFeature) ??
-    SHOWCASE_FEATURES[0];
+  const msgSeqRef = useRef(2);
+  const selectedQuizChoice =
+    BENTO_QUIZ_OPTIONS.find((opt) => opt.id === selectedQuizOption) ?? null;
+
+  const handleTutorQuickPrompt = (item: (typeof TUTOR_QUICK_PROMPTS)[number]) => {
+    msgSeqRef.current += 1;
+    const seq = msgSeqRef.current;
+    setTutorMessages((prev) => [
+      ...prev.slice(-2),
+      { id: `u_${seq}`, role: "user", text: item.prompt },
+      { id: `a_${seq}`, role: "assistant", text: item.reply },
+    ]);
+  };
+
+  const handleTutorCustomSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const q = tutorInput.trim();
+    if (!q) return;
+    msgSeqRef.current += 1;
+    const seq = msgSeqRef.current;
+    setTutorMessages((prev) => [
+      ...prev.slice(-2),
+      { id: `u_${seq}`, role: "user", text: q },
+      {
+        id: `a_${seq}`,
+        role: "assistant",
+        text: `Inti jawaban untuk "${q}": Hubungkan definisi dasarnya dengan 1 contoh kasus, lalu uji lewat Active Recall agar tersimpan permanen di memori jangka panjang.`,
+      },
+    ]);
+    setTutorInput("");
+  };
 
   const handleToggleLightNavy = () => {
     updateAppearance({
@@ -376,8 +405,8 @@ export function LandingShowcase({
           <div className="mx-auto mt-10 max-w-4xl rounded-3xl border border-[var(--border-strong)] bg-[var(--surface-panel)] p-4 sm:p-6 text-left shadow-2xl shadow-black/30">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-3">
               <div className="flex items-center gap-2">
-                <span className="h-2.5 w-2.5 rounded-full bg-[#ef4444]" />
-                <span className="h-2.5 w-2.5 rounded-full bg-[#f59e0b]" />
+                <span className="h-2.5 w-2.5 rounded-full bg-[#2563eb]" />
+                <span className="h-2.5 w-2.5 rounded-full bg-[#38bdf8]" />
                 <span className="h-2.5 w-2.5 rounded-full bg-[#22c55e]" />
                 <span className="ml-2 font-mono text-[11px] font-semibold text-[var(--text-secondary)]">
                   AlbetLearn.ai Workspace · Deep Navy
@@ -433,7 +462,7 @@ export function LandingShowcase({
         </div>
       </section>
 
-      {/* INTERACTIVE FEATURE SHOWCASE (#fitur) */}
+      {/* ASYMMETRIC BENTO FEATURE SHOWCASE (#fitur) */}
       <section
         id="fitur"
         className="scroll-mt-24 border-t border-[var(--border-subtle)] px-4 py-16 sm:px-6 sm:py-20"
@@ -448,360 +477,419 @@ export function LandingShowcase({
               Semua Mode Belajar dalam Satu Sistem Terpadu
             </h2>
             <p className="mx-auto mt-2.5 max-w-2xl text-sm text-[var(--text-secondary)]">
-              Klik salah satu dari 5 pilar fitur di bawah untuk melihat
-              pratinjau interaktif cara kerja AlbetLearn.ai.
+              Coba langsung setiap kartu interaktif di bawah — dari ringkasan
+              otomatis, Tutor AI 24/7, Smart Flashcards FSRS, hingga kuis
+              adaptif berhadiah XP.
             </p>
           </div>
 
-          {/* Interactive Tabs + Live Preview Stage */}
-          <div className="mt-10 grid gap-6 lg:grid-cols-12">
-            {/* Left Selector Column (5 Numbered Feature Cards) */}
-            <div
-              role="tablist"
-              aria-label="Showcase Fitur AlbetLearn.ai"
-              className="flex flex-col gap-2.5 lg:col-span-5"
-            >
-              {SHOWCASE_FEATURES.map((feat) => {
-                const Icon = feat.icon;
-                const isActive = activeFeature === feat.id;
-                return (
-                  <button
-                    key={feat.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={isActive}
-                    onClick={() => setActiveFeature(feat.id)}
-                    className={`group flex w-full items-start gap-3.5 rounded-2xl border p-4 text-left transition-all ${
-                      isActive
-                        ? "border-[var(--highlight)] bg-[var(--surface-elevated)] shadow-md shadow-blue-950/25"
-                        : "border-[var(--border-subtle)] bg-[var(--surface-panel)] hover:border-[var(--border-strong)] hover:bg-[var(--surface-elevated)]/60"
-                    }`}
-                  >
-                    <div
-                      className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border transition-colors ${
-                        isActive
-                          ? "border-[var(--accent-bg)] bg-[var(--accent-bg)] text-[var(--accent-fg)]"
-                          : "border-[var(--border-subtle)] bg-[var(--surface-bg)] text-[var(--highlight)]"
-                      }`}
-                    >
-                      <Icon className="h-5 w-5" />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-mono text-[10px] font-bold text-[var(--highlight)]">
-                          {feat.num} · {feat.badge}
-                        </span>
-                      </div>
-                      <div className="mt-0.5 text-sm font-bold text-[var(--text-primary)]">
-                        {feat.shortTitle}
-                      </div>
-                      <p className="mt-1 line-clamp-2 text-xs text-[var(--text-secondary)]">
-                        {feat.tagline}
-                      </p>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Right Interactive Live Preview Stage */}
-            <div className="flex flex-col justify-between rounded-3xl border-2 border-[var(--border-strong)] bg-[var(--surface-panel)] p-5 sm:p-7 lg:col-span-7">
-              <div className="space-y-5">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-4">
-                  <div>
-                    <span className="font-mono text-[11px] font-bold uppercase tracking-wider text-[var(--highlight)]">
-                      Fitur {selectedFeature.num} · {selectedFeature.badge}
+          {/* Asymmetric Bento Grid: 01 Wide, 02 Tall (deep slate accent), 03 & 04 below 01 */}
+          <div
+            aria-label="Grid Bento Fitur AlbetLearn.ai"
+            className="mt-10 grid grid-cols-1 gap-4 lg:grid-cols-12"
+          >
+            {/* KARTU 01 — WIDE: Ringkasan & Catatan Otomatis */}
+            <article className="flex flex-col justify-between rounded-3xl border border-[var(--border-strong)] bg-[var(--surface-panel)] p-5 sm:p-6 shadow-lg shadow-blue-950/15 lg:col-span-8">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="max-w-xl">
+                  <div className="flex items-center gap-2">
+                    <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--accent-bg)] font-mono text-xs font-extrabold text-[var(--accent-fg)]">
+                      01
                     </span>
-                    <h3 className="mt-1 text-xl font-bold text-[var(--text-primary)]">
-                      {selectedFeature.title}
-                    </h3>
+                    <span className="rounded-md border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-2 py-0.5 font-mono text-[10px] font-bold uppercase text-[var(--highlight)]">
+                      Cornell · Mermaid · LaTeX · PDF
+                    </span>
                   </div>
+                  <h3 className="mt-3 text-xl font-extrabold tracking-tight text-[var(--text-primary)]">
+                    Ringkasan &amp; Catatan Otomatis
+                  </h3>
+                  <p className="mt-1.5 text-xs sm:text-sm leading-relaxed text-[var(--text-secondary)]">
+                    Pecah ratusan halaman PDF atau slide kuliah menjadi catatan
+                    terstruktur dengan blok{" "}
+                    <strong className="text-[var(--text-primary)]">Inti:</strong>
+                    , heading bernomor, rumus LaTeX, dan verifikasi teks sumber.
+                  </p>
                 </div>
 
-                <p className="text-sm leading-relaxed text-[var(--text-secondary)]">
-                  {selectedFeature.tagline}
-                </p>
-
-                {/* Live Interactive Preview Widget per Feature */}
-                <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] p-4 sm:p-5">
-                  {activeFeature === "upload" && (
-                    <div className="space-y-3">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="font-mono font-bold text-[var(--highlight)]">
-                          CONTOH EKSTRAKSI INSTAN
-                        </span>
-                        <span className="rounded-md bg-[var(--accent-soft)] px-2 py-0.5 font-mono text-[10px] font-bold text-[var(--highlight)]">
-                          Auto-Detect: STEM
-                        </span>
-                      </div>
-                      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-                        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-3">
-                          <div className="font-mono text-[10px] text-[var(--text-muted)]">
-                            Dokumen Sumber
-                          </div>
-                          <div className="mt-1 text-xs font-bold text-[var(--text-primary)]">
-                            Termodinamika_Bab4.pdf
-                          </div>
-                          <div className="mt-0.5 font-mono text-[10px] text-[var(--highlight)]">
-                            Hal 1–12 terpilih
-                          </div>
-                        </div>
-                        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-3">
-                          <div className="font-mono text-[10px] text-[var(--text-muted)]">
-                            Hasil Pecahan AI
-                          </div>
-                          <div className="mt-1 text-xs font-bold text-[var(--text-primary)]">
-                            10 Node · 20 Kartu · 10 Soal
-                          </div>
-                          <div className="mt-0.5 font-mono text-[10px] text-[#22c55e]">
-                            Lolos validasi DAG + Zod
-                          </div>
-                        </div>
-                        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-3">
-                          <div className="font-mono text-[10px] text-[var(--text-muted)]">
-                            Status Mesin AI
-                          </div>
-                          <div className="mt-1 text-xs font-bold text-[var(--text-primary)]">
-                            Zero-Config Siap Pakai
-                          </div>
-                          <div className="mt-0.5 font-mono text-[10px] text-[var(--text-secondary)]">
-                            Cloud + Fallback Offline
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
-                  {activeFeature === "graph" && (
-                    <div className="space-y-3">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="font-mono font-bold text-[var(--highlight)]">
-                          SIMULASI PETA PRASYARAT & FIRE
-                        </span>
-                        <span className="inline-flex items-center gap-1 font-mono text-[10px] font-bold text-[#f59e0b]">
-                          <Flame className="h-3 w-3" /> FIRe +35%
-                        </span>
-                      </div>
-                      <div className="grid gap-2.5 sm:grid-cols-3">
-                        <div className="rounded-xl border-2 border-[#22c55e] bg-[var(--surface-panel)] p-3">
-                          <span className="rounded bg-[rgba(34,197,94,0.16)] px-1.5 py-0.5 font-mono text-[9px] font-bold text-[#22c55e]">
-                            MASTERED · 92%
-                          </span>
-                          <div className="mt-1.5 text-xs font-bold text-[var(--text-primary)]">
-                            1. Potensial Aksi
-                          </div>
-                          <div className="mt-1 font-mono text-[10px] text-[#f59e0b]">
-                            +14% kredit FIRe masuk
-                          </div>
-                        </div>
-                        <div className="rounded-xl border-2 border-[#eab308] bg-[var(--surface-panel)] p-3">
-                          <span className="rounded bg-[rgba(234,179,8,0.16)] px-1.5 py-0.5 font-mono text-[9px] font-bold text-[#eab308]">
-                            LEARNING · 64%
-                          </span>
-                          <div className="mt-1.5 text-xs font-bold text-[var(--text-primary)]">
-                            2. Plastisitas Sinaptik
-                          </div>
-                          <div className="mt-1 font-mono text-[10px] text-[var(--text-secondary)]">
-                            Catatan pribadi tersimpan
-                          </div>
-                        </div>
-                        <div className="rounded-xl border-2 border-[#71717a] bg-[var(--surface-panel)] p-3 opacity-80">
-                          <span className="rounded bg-[rgba(113,113,122,0.2)] px-1.5 py-0.5 font-mono text-[9px] font-bold text-[#a1a1aa]">
-                            LOCKED · GATING
-                          </span>
-                          <div className="mt-1.5 text-xs font-bold text-[var(--text-primary)]">
-                            3. Konsolidasi Memori
-                          </div>
-                          <div className="mt-1 font-mono text-[10px] text-[var(--text-muted)]">
-                            Terbuka di BKT ≥ 85%
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
-                  {activeFeature === "recall" && (
-                    <div className="space-y-3">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="font-mono font-bold text-[var(--highlight)]">
-                          COBA BALIK KARTU CLOZE INTERAKTIF
-                        </span>
-                        <span className="inline-flex items-center gap-1 font-mono text-[10px] text-[var(--text-secondary)]">
-                          <Volume2 className="h-3 w-3 text-[var(--highlight)]" />
-                          Audio TTS Siap
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setPreviewCardFlipped((f) => !f)}
-                        className="w-full rounded-xl border-2 border-[var(--border-strong)] bg-[var(--surface-panel)] p-4 text-left transition-colors hover:border-[var(--highlight)]"
-                      >
-                        <div className="flex items-center justify-between text-[10px] font-mono text-[var(--text-muted)]">
-                          <span>
-                            {previewCardFlipped ? "JAWABAN TERBUKA" : "PERTANYAAN CLOZE"}
-                          </span>
-                          <span className="text-[var(--highlight)] font-bold">
-                            Klik untuk balik ↻
-                          </span>
-                        </div>
-                        <div className="mt-2 text-sm font-bold text-[var(--text-primary)]">
-                          {previewCardFlipped ? (
-                            <>
-                              Proses penguatan koneksi antar neuron akibat
-                              stimulasi berulang disebut{" "}
-                              <span className="rounded bg-[rgba(34,197,94,0.18)] px-1.5 py-0.5 text-[#22c55e]">
-                                Long-Term Potentiation (LTP)
-                              </span>
-                              .
-                            </>
-                          ) : (
-                            <>
-                              Proses penguatan koneksi antar neuron akibat
-                              stimulasi berulang disebut{" "}
-                              <span className="rounded border border-dashed border-[var(--highlight)] px-2 py-0.5 font-mono text-[var(--highlight)]">
-                                [ ... ]
-                              </span>
-                              .
-                            </>
-                          )}
-                        </div>
-                      </button>
-                    </div>
-                  )}
-
-                  {activeFeature === "quiz" && (
-                    <div className="space-y-3">
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                        <span className="font-mono font-bold text-[var(--highlight)]">
-                          ATUR KESULITAN & JUMLAH SOAL (3–30)
-                        </span>
-                        <div className="flex gap-1">
-                          {(
-                            [
-                              { id: "easy", label: "Mudah" },
-                              { id: "medium", label: "Sedang" },
-                              { id: "hard", label: "Sulit HOTS" },
-                            ] as const
-                          ).map((lvl) => (
-                            <button
-                              key={lvl.id}
-                              type="button"
-                              onClick={() => setPreviewDifficulty(lvl.id)}
-                              className={`rounded-md border px-2 py-0.5 font-mono text-[10px] font-bold transition-colors ${
-                                previewDifficulty === lvl.id
-                                  ? "border-[var(--accent-bg)] bg-[var(--accent-bg)] text-[var(--accent-fg)]"
-                                  : "border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--text-secondary)]"
-                              }`}
-                            >
-                              {lvl.label}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                      <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-3.5 space-y-2">
-                        <div className="flex items-center justify-between text-[10px] font-mono">
-                          <span className="text-[var(--text-secondary)]">
-                            SOAL 1/15 · INTERLEAVED
-                          </span>
-                          <span
-                            className="rounded px-1.5 py-0.5 font-bold uppercase"
-                            style={{
-                              color:
-                                previewDifficulty === "easy"
-                                  ? "#22c55e"
-                                  : previewDifficulty === "medium"
-                                    ? "#eab308"
-                                    : "#ef4444",
-                              backgroundColor:
-                                previewDifficulty === "easy"
-                                  ? "rgba(34,197,94,0.16)"
-                                  : previewDifficulty === "medium"
-                                    ? "rgba(234,179,8,0.16)"
-                                    : "rgba(239,68,68,0.16)",
-                            }}
-                          >
-                            {previewDifficulty === "easy"
-                              ? "Mudah · C1–C2"
-                              : previewDifficulty === "medium"
-                                ? "Sedang · C3"
-                                : "Sulit · HOTS C4–C6"}
-                          </span>
-                        </div>
-                        <p className="text-xs font-semibold text-[var(--text-primary)]">
-                          {previewDifficulty === "easy"
-                            ? "Manakah definisi yang paling tepat menggambarkan Spaced Repetition?"
-                            : previewDifficulty === "medium"
-                              ? "Jika seorang mahasiswa belajar 3 bab berbeda secara bergantian, metode apa yang diterapkan?"
-                              : "Sebuah kartu dijawab salah dengan keyakinan tinggi 2x berturut-turut. Bagaimana penyesuaian jadwal FSRS dan status node BKT yang paling tepat?"}
-                        </p>
-                      </div>
-                    </div>
-                  )}
-
-                  {activeFeature === "feynman" && (
-                    <div className="space-y-3">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="font-mono font-bold text-[var(--highlight)]">
-                          TUTOR SOCRATIC & DRILL CRAM H-1
-                        </span>
-                        <span className="inline-flex items-center gap-1 font-mono text-[10px] font-bold text-[#22c55e]">
-                          <Zap className="h-3 w-3" /> Skor Rubrik 88/100
-                        </span>
-                      </div>
-                      <div className="space-y-2">
-                        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-3 text-xs text-[var(--text-secondary)]">
-                          <span className="font-bold text-[var(--text-primary)]">
-                            Pertanyaan Pemandu Socratic:
-                          </span>{" "}
-                          &quot;Penjelasanmu tentang mekanisme inti sudah tepat.
-                          Kalau salah satu syarat awalnya dihilangkan, bagian
-                          mana yang akan gagal terlebih dulu?&quot;
-                        </div>
-                        <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-mono">
-                          <span className="inline-flex items-center gap-1 rounded-md border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-2 py-1 text-[var(--highlight)]">
-                            <HelpCircle className="h-3 w-3" />
-                            Bingung? Jelaskan Lebih Sederhana
-                          </span>
-                          <span className="rounded-md border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2 py-1 text-[var(--text-secondary)]">
-                            Beri Analogi
-                          </span>
-                          <span className="rounded-md border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2 py-1 text-[var(--text-secondary)]">
-                            Drill Kilat H-1
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                {/* Highlights Checklist */}
-                <ul className="space-y-2">
-                  {selectedFeature.highlights.map((item) => (
-                    <li
-                      key={item}
-                      className="flex items-start gap-2 text-xs text-[var(--text-primary)]"
-                    >
-                      <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[var(--highlight)]" />
-                      <span>{item}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-
-              <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border-subtle)] pt-4">
-                <span className="text-xs text-[var(--text-muted)]">
-                  Semua 5 mode terhubung langsung ke AlbetLearnDB lokal Anda.
-                </span>
                 <button
                   type="button"
-                  onClick={onStartLearning}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--accent-bg)] bg-[var(--accent-bg)] px-4 py-2 text-xs font-bold text-[var(--accent-fg)] transition-opacity hover:opacity-90"
+                  onClick={() => setNotesCompactView((v) => !v)}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3 py-1.5 font-mono text-[11px] font-bold text-[var(--highlight)] transition-colors hover:bg-[var(--surface-hover)]"
                 >
-                  <span>Coba Fitur Ini Sekarang</span>
-                  <ArrowRight className="h-3.5 w-3.5" />
+                  <Sparkles className="h-3.5 w-3.5" />
+                  <span>
+                    {notesCompactView ? "Lihat Teks Mentah" : "Ringkas ke 6 Inti"}
+                  </span>
                 </button>
               </div>
-            </div>
+
+              {/* Animated Visual: 184 hal -> 6 poin inti */}
+              <div className="mt-5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="flex items-center gap-2">
+                    <span className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2.5 py-1 font-mono text-[11px] font-bold text-[var(--text-secondary)]">
+                      <FileText className="h-3.5 w-3.5 text-[var(--highlight)]" />
+                      184 hal
+                    </span>
+                    <ArrowRight className="h-4 w-4 text-[var(--highlight)]" />
+                    <span className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--highlight)]/40 bg-[var(--accent-soft)] px-2.5 py-1 font-mono text-[11px] font-extrabold text-[var(--highlight)]">
+                      <Sparkles className="h-3.5 w-3.5" />6 poin inti
+                    </span>
+                  </div>
+                  <span className="font-mono text-[10px] font-bold text-[#22c55e]">
+                    Kompresi Kognitif 96%
+                  </span>
+                </div>
+
+                {/* Animated Progress Pipeline Bar */}
+                <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-[var(--surface-elevated)]">
+                  <motion.div
+                    initial={{ width: "28%" }}
+                    animate={{ width: notesCompactView ? "96%" : "42%" }}
+                    transition={{ duration: 0.7, ease: "easeOut" }}
+                    className="h-full rounded-full bg-gradient-to-r from-[#2563eb] via-[#38bdf8] to-[#22c55e]"
+                  />
+                </div>
+
+                <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                  <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-3.5">
+                    <div className="font-mono text-[10px] font-bold uppercase text-[var(--highlight)]">
+                      {notesCompactView
+                        ? "Catatan Terstruktur AI"
+                        : "Sumber Mentah (Hal 1–184)"}
+                    </div>
+                    {notesCompactView ? (
+                      <div className="mt-2 space-y-2 text-xs">
+                        <div className="rounded-lg border-l-2 border-[var(--highlight)] bg-[var(--surface-elevated)] px-2.5 py-1.5 text-[var(--text-primary)]">
+                          <span className="font-bold text-[var(--highlight)]">
+                            Inti:
+                          </span>{" "}
+                          Retensi memuncak saat review dilakukan tepat sebelum
+                          ambang lupa (R ≈ 90%).
+                        </div>
+                        <div className="space-y-1 text-[11px] text-[var(--text-secondary)]">
+                          <div>1. Kapasitas Memori Kerja (±4 unit)</div>
+                          <div>2. Long-Term Potentiation (LTP)</div>
+                          <div>3. Stabilitas Memori FSRS (D-S-R)</div>
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="mt-2 text-[11px] leading-relaxed text-[var(--text-muted)]">
+                        &ldquo;Bab IV — Konsolidasi Memori dan Mekanisme
+                        Sinaptik. Dalam eksperimen longitudinal 184 halaman,
+                        subjek yang melakukan pembacaan pasif berulang
+                        menunjukkan penurunan skor signifikan...&rdquo;
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="flex flex-col justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-3.5">
+                    <div>
+                      <div className="font-mono text-[10px] font-bold uppercase text-[var(--text-muted)]">
+                        Toolbar &amp; Aksi Cepat
+                      </div>
+                      <div className="mt-2 flex flex-wrap gap-1.5 font-mono text-[10px]">
+                        {["Cornell", "Mermaid", "B/I/U", "Tabel", "LaTeX"].map((tool) => (
+                          <span
+                            key={tool}
+                            className="rounded-md border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-2 py-0.5 font-bold text-[var(--text-primary)]"
+                          >
+                            {tool}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="mt-3 flex items-center justify-between border-t border-[var(--border-subtle)] pt-2.5 text-[11px]">
+                      <span className="text-[var(--text-secondary)]">
+                        Sinkron AlbetLearnDB
+                      </span>
+                      <span className="rounded-md bg-[var(--accent-bg)] px-2 py-0.5 font-mono text-[10px] font-bold text-[var(--accent-fg)]">
+                        Ekspor PDF Bersih
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </article>
+
+            {/* KARTU 02 — TALL (Deep Slate Accent): Tutor AI 24/7 */}
+            <article className="flex flex-col justify-between rounded-3xl border-2 border-[#2e4d8a] bg-gradient-to-b from-[#0b1936] via-[#09152d] to-[#060d1f] p-5 sm:p-6 text-[#f1f5f9] shadow-xl shadow-blue-950/30 lg:col-span-4 lg:row-span-2">
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-[#2563eb] font-mono text-xs font-extrabold text-white">
+                      02
+                    </span>
+                    <span className="rounded-md border border-[#38bdf8]/35 bg-[#38bdf8]/15 px-2 py-0.5 font-mono text-[10px] font-bold uppercase text-[#38bdf8]">
+                      Split-Screen Tutor
+                    </span>
+                  </div>
+                  <span className="inline-flex items-center gap-1 font-mono text-[10px] text-[#4ade80]">
+                    <span className="h-1.5 w-1.5 rounded-full bg-[#4ade80]" />
+                    24/7 Aktif
+                  </span>
+                </div>
+
+                <h3 className="mt-3 text-xl font-extrabold tracking-tight text-white">
+                  Tutor AI 24/7
+                </h3>
+                <p className="mt-1.5 text-xs leading-relaxed text-[#cbd5e1]">
+                  Tanya bagian catatan atau dokumen sumber yang membingungkan
+                  langsung di panel kanan — lengkap dengan konteks modul Anda.
+                </p>
+
+                {/* Interactive Chat Preview */}
+                <div
+                  aria-label="Pratinjau Chat Tutor AI"
+                  className="mt-4 flex flex-col gap-2.5 rounded-2xl border border-[#1e3460] bg-[#060d1f]/80 p-3.5"
+                >
+                  <div className="flex items-center gap-1.5 border-b border-[#1e3460] pb-2 font-mono text-[10px] font-bold uppercase tracking-wider text-[#38bdf8]">
+                    <MessageSquare className="h-3.5 w-3.5" />
+                    <span>Coba Klik Prompt Tutor</span>
+                  </div>
+
+                  <div className="max-h-56 space-y-2 overflow-y-auto pr-1">
+                    {tutorMessages.map((msg) => (
+                      <div
+                        key={msg.id}
+                        className={`rounded-xl px-3 py-2 text-xs leading-relaxed whitespace-pre-line ${
+                          msg.role === "user"
+                            ? "ml-6 bg-[#2563eb] text-white font-medium"
+                            : "mr-3 border border-[#1e3460] bg-[#132347] text-[#e2e8f0]"
+                        }`}
+                      >
+                        {msg.text}
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Clickable Quick Prompt Chips */}
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {TUTOR_QUICK_PROMPTS.map((item) => (
+                      <button
+                        key={item.label}
+                        type="button"
+                        onClick={() => handleTutorQuickPrompt(item)}
+                        className="rounded-lg border border-[#2e4d8a] bg-[#0c1730] px-2.5 py-1 text-[11px] font-semibold text-[#7dd3fc] transition-colors hover:border-[#38bdf8] hover:bg-[#132347] hover:text-white"
+                      >
+                        {item.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <form
+                    onSubmit={handleTutorCustomSubmit}
+                    className="mt-1 flex items-center gap-1.5"
+                  >
+                    <input
+                      type="text"
+                      value={tutorInput}
+                      onChange={(e) => setTutorInput(e.target.value)}
+                      placeholder="Coba ketik pertanyaan..."
+                      aria-label="Coba ketik pertanyaan ke Tutor AI"
+                      className="min-w-0 flex-1 rounded-xl border border-[#1e3460] bg-[#0c1730] px-3 py-2 text-xs text-white placeholder:text-[#7b91b0] focus:border-[#38bdf8] focus:outline-none"
+                    />
+                    <button
+                      type="submit"
+                      aria-label="Kirim prompt pratinjau"
+                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#2563eb] text-white transition-opacity hover:opacity-90"
+                    >
+                      <Send className="h-3.5 w-3.5" />
+                    </button>
+                  </form>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={onStartLearning}
+                className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#2563eb] px-4 py-2.5 text-xs font-bold text-white transition-opacity hover:opacity-90"
+              >
+                <span>Buka Tutor di Workspace</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            </article>
+
+            {/* KARTU 03: Smart Flashcards FSRS (Clickable Flip Card) */}
+            <article className="flex flex-col justify-between rounded-3xl border border-[var(--border-strong)] bg-[var(--surface-panel)] p-5 sm:p-6 shadow-lg shadow-blue-950/15 lg:col-span-4">
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--accent-bg)] font-mono text-xs font-extrabold text-[var(--accent-fg)]">
+                      03
+                    </span>
+                    <span className="font-mono text-[10px] font-bold uppercase text-[var(--highlight)]">
+                      ts-fsrs · Cloze · TTS
+                    </span>
+                  </div>
+                  <Layers className="h-4 w-4 text-[var(--highlight)]" />
+                </div>
+
+                <h3 className="mt-3 text-lg font-extrabold tracking-tight text-[var(--text-primary)]">
+                  Smart Flashcards FSRS
+                </h3>
+                <p className="mt-1 text-xs leading-relaxed text-[var(--text-secondary)]">
+                  Jadwal ilmiah tepat sebelum lupa dengan deteksi miskonsepsi
+                  Salah + Yakin.
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setPreviewCardFlipped((f) => !f)}
+                aria-pressed={previewCardFlipped}
+                className="mt-4 w-full rounded-2xl border-2 border-[var(--border-strong)] bg-[var(--surface-bg)] p-4 text-left transition-all hover:border-[var(--highlight)]"
+              >
+                <div className="flex items-center justify-between font-mono text-[10px] font-bold">
+                  <span className="text-[var(--highlight)]">
+                    {previewCardFlipped ? "BELAKANG · JAWABAN" : "DEPAN · CLOZE"}
+                  </span>
+                  <span className="inline-flex items-center gap-1 text-[var(--text-secondary)]">
+                    <RotateCw className="h-3 w-3 text-[var(--highlight)]" />
+                    Klik balik
+                  </span>
+                </div>
+
+                <div className="mt-2.5 min-h-[68px] text-xs sm:text-sm font-bold leading-relaxed text-[var(--text-primary)]">
+                  {previewCardFlipped ? (
+                    <>
+                      Penguatan sinapsis akibat stimulasi berulang disebut{" "}
+                      <span className="rounded bg-[rgba(34,197,94,0.18)] px-1.5 py-0.5 text-[#22c55e]">
+                        Long-Term Potentiation (LTP)
+                      </span>
+                      .
+                    </>
+                  ) : (
+                    <>
+                      Penguatan sinapsis akibat stimulasi berulang disebut{" "}
+                      <span className="rounded border border-dashed border-[var(--highlight)] px-2 py-0.5 font-mono text-[var(--highlight)]">
+                        [ ... ]
+                      </span>
+                      .
+                    </>
+                  )}
+                </div>
+
+                <div className="mt-3 flex items-center justify-between border-t border-[var(--border-subtle)] pt-2 font-mono text-[10px] text-[var(--text-muted)]">
+                  <span className="inline-flex items-center gap-1">
+                    <Volume2 className="h-3 w-3 text-[var(--highlight)]" />
+                    Audio Siap
+                  </span>
+                  <span className="font-bold text-[#22c55e]">
+                    Retensi 90% · +5 XP
+                  </span>
+                </div>
+              </button>
+            </article>
+
+            {/* KARTU 04: Kuis Interaktif Adaptif (+10 XP indicator) */}
+            <article className="flex flex-col justify-between rounded-3xl border border-[var(--border-strong)] bg-[var(--surface-panel)] p-5 sm:p-6 shadow-lg shadow-blue-950/15 lg:col-span-4">
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--accent-bg)] font-mono text-xs font-extrabold text-[var(--accent-fg)]">
+                      04
+                    </span>
+                    <span className="font-mono text-[10px] font-bold uppercase text-[var(--highlight)]">
+                      HOTS · Esai Rubrik AI
+                    </span>
+                  </div>
+
+                  {selectedQuizChoice?.isCorrect ? (
+                    <span className="inline-flex items-center gap-1 rounded-full border border-[#22c55e]/50 bg-[#22c55e]/15 px-2.5 py-0.5 font-mono text-[11px] font-extrabold text-[#22c55e]">
+                      <Sparkles className="h-3 w-3" />
+                      +10 XP
+                    </span>
+                  ) : (
+                    <ListChecks className="h-4 w-4 text-[var(--highlight)]" />
+                  )}
+                </div>
+
+                <h3 className="mt-3 text-lg font-extrabold tracking-tight text-[var(--text-primary)]">
+                  Kuis Interaktif Adaptif
+                </h3>
+                <p className="mt-1 text-xs leading-relaxed text-[var(--text-secondary)]">
+                  Coba pilih jawaban paling efektif untuk retensi jangka panjang:
+                </p>
+
+                <div className="mt-3 space-y-1.5">
+                  {BENTO_QUIZ_OPTIONS.map((opt) => {
+                    const isPicked = selectedQuizOption === opt.id;
+                    const stateClass = !isPicked
+                      ? "border-[var(--border-subtle)] bg-[var(--surface-bg)] text-[var(--text-primary)] hover:border-[var(--highlight)]"
+                      : opt.isCorrect
+                        ? "border-[#22c55e] bg-[rgba(34,197,94,0.14)] text-[var(--text-primary)]"
+                        : "border-[#ef4444] bg-[rgba(239,68,68,0.12)] text-[var(--text-primary)]";
+
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setSelectedQuizOption(opt.id)}
+                        className={`flex w-full items-center gap-2.5 rounded-xl border px-3 py-2 text-left text-xs font-semibold transition-colors ${stateClass}`}
+                      >
+                        <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md border border-[var(--border-strong)] bg-[var(--surface-panel)] font-mono text-[10px] font-bold text-[var(--highlight)]">
+                          {opt.id}
+                        </span>
+                        <span className="flex-1 leading-snug">{opt.text}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="mt-3 min-h-[40px] rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-3 py-2 text-[11px] leading-snug">
+                {selectedQuizChoice ? (
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="text-[var(--text-secondary)]">
+                      {selectedQuizChoice.feedback}
+                    </span>
+                    {selectedQuizChoice.isCorrect && (
+                      <span className="shrink-0 rounded-md bg-[#22c55e]/20 px-1.5 py-0.5 font-mono text-[10px] font-extrabold text-[#22c55e]">
+                        +10 XP
+                      </span>
+                    )}
+                  </div>
+                ) : (
+                  <span className="text-[var(--text-muted)]">
+                    Klik salah satu opsi di atas untuk melihat umpan balik
+                    instan &amp; raihan XP.
+                  </span>
+                )}
+              </div>
+            </article>
+          </div>
+
+          {/* Strip Tambahan Mode Unggulan Lain */}
+          <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {EXTRA_FLAGSHIP_MODES.map((mode) => {
+              const Icon = mode.icon;
+              return (
+                <button
+                  key={mode.id}
+                  type="button"
+                  onClick={onStartLearning}
+                  className="group flex items-start gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-4 text-left transition-all hover:border-[var(--highlight)] hover:bg-[var(--surface-elevated)]"
+                >
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--border-strong)] bg-[var(--surface-bg)] text-[var(--highlight)] transition-colors group-hover:bg-[var(--accent-bg)] group-hover:text-[var(--accent-fg)]">
+                    <Icon className="h-5 w-5" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-bold text-[var(--text-primary)]">
+                        {mode.title}
+                      </span>
+                      <span className="rounded bg-[var(--surface-bg)] px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-[var(--highlight)]">
+                        {mode.badge}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-xs leading-relaxed text-[var(--text-secondary)]">
+                      {mode.desc}
+                    </p>
+                  </div>
+                </button>
+              );
+            })}
           </div>
         </div>
       </section>

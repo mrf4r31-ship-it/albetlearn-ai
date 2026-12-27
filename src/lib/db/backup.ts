@@ -5,12 +5,18 @@ import {
   type ConceptEdge,
   type ConceptNode,
   type Flashcard,
+  type ModuleNote,
+  type PodcastScript,
+  type QuickCapture,
   type QuizItem,
   type StudyLog,
   type StudyModule,
+  type TutorMessage,
 } from "@/lib/db/dexie";
 import {
+  computeLevelFromXp,
   useSettingsStore,
+  type GamificationState,
   type PresetId,
   type SettingsConfig,
 } from "@/store/useSettingsStore";
@@ -29,6 +35,7 @@ const StudyModuleBackupSchema = z.object({
   mnemonics: z.array(ModuleMnemonicBackupSchema).optional(),
   sourceType: z.enum(["pdf", "docx", "txt", "md", "text", "image"]),
   sourceName: z.string().optional(),
+  sourceText: z.string().optional(),
   storagePath: z.string().optional(),
   subjectDomain: z
     .enum(["auto", "stem", "programming", "conceptual", "language", "humanities"])
@@ -171,6 +178,57 @@ const StudyLogBackupSchema = z.object({
   createdAt: z.number(),
 });
 
+const ModuleNoteBackupSchema = z.object({
+  id: z.string().min(1),
+  moduleId: z.string().min(1),
+  title: z.string(),
+  content: z.string(),
+  xpClaimed: z.boolean().optional(),
+  createdAt: z.number(),
+  updatedAt: z.number(),
+});
+
+const QuickCaptureBackupSchema = z.object({
+  id: z.string().min(1),
+  moduleId: z.string().min(1),
+  text: z.string(),
+  tags: z.array(z.string()),
+  createdAt: z.number(),
+  updatedAt: z.number(),
+});
+
+const TutorMessageBackupSchema = z.object({
+  id: z.string().min(1),
+  moduleId: z.string().min(1),
+  role: z.enum(["user", "assistant"]),
+  content: z.string(),
+  createdAt: z.number(),
+});
+
+const PodcastScriptBackupSchema = z.object({
+  id: z.string().min(1),
+  moduleId: z.string().min(1),
+  title: z.string(),
+  estimatedMinutes: z.number(),
+  segments: z.array(
+    z.object({
+      id: z.string(),
+      title: z.string(),
+      summaryPoints: z.array(z.string()),
+      lines: z.array(
+        z.object({
+          id: z.string(),
+          speaker: z.enum(["Host", "Mentor"]),
+          text: z.string(),
+        })
+      ),
+    })
+  ),
+  engineLabel: z.string().optional(),
+  createdAt: z.number(),
+  updatedAt: z.number(),
+});
+
 export const BackupFileSchema = z.object({
   schemaVersion: z.number().int().min(1),
   exportedAt: z.string().min(1),
@@ -182,6 +240,10 @@ export const BackupFileSchema = z.object({
     flashcards: z.array(FlashcardBackupSchema),
     quizzes: z.array(QuizItemBackupSchema),
     studyLogs: z.array(StudyLogBackupSchema),
+    moduleNotes: z.array(ModuleNoteBackupSchema).optional(),
+    quickCaptures: z.array(QuickCaptureBackupSchema).optional(),
+    tutorMessages: z.array(TutorMessageBackupSchema).optional(),
+    podcastScripts: z.array(PodcastScriptBackupSchema).optional(),
   }),
   settings: z.record(z.string(), z.unknown()).optional(),
 });
@@ -200,20 +262,34 @@ export async function exportAlbetLearnBackup(): Promise<{
   counts: BackupCounts;
 }> {
   await db.open();
-  const [modules, nodes, edges, flashcards, quizzes, studyLogs] =
-    await Promise.all([
-      db.modules.toArray(),
-      db.nodes.toArray(),
-      db.edges.toArray(),
-      db.flashcards.toArray(),
-      db.quizzes.toArray(),
-      db.studyLogs.toArray(),
-    ]);
+  const [
+    modules,
+    nodes,
+    edges,
+    flashcards,
+    quizzes,
+    studyLogs,
+    moduleNotes,
+    quickCaptures,
+    tutorMessages,
+    podcastScripts,
+  ] = await Promise.all([
+    db.modules.toArray(),
+    db.nodes.toArray(),
+    db.edges.toArray(),
+    db.flashcards.toArray(),
+    db.quizzes.toArray(),
+    db.studyLogs.toArray(),
+    db.moduleNotes.toArray(),
+    db.quickCaptures.toArray(),
+    db.tutorMessages.toArray(),
+    db.podcastScripts.toArray(),
+  ]);
 
   const settingsState = useSettingsStore.getState();
 
   const payload = {
-    schemaVersion: 3,
+    schemaVersion: 5,
     exportedAt: new Date().toISOString(),
     app: "AlbetLearn.ai" as const,
     data: {
@@ -223,9 +299,14 @@ export async function exportAlbetLearnBackup(): Promise<{
       flashcards,
       quizzes,
       studyLogs,
+      moduleNotes,
+      quickCaptures,
+      tutorMessages,
+      podcastScripts,
     },
     settings: {
       activePreset: settingsState.activePreset,
+      gamification: settingsState.gamification,
       learningModes: settingsState.learningModes,
       extraction: settingsState.extraction,
       cognitive: settingsState.cognitive,
@@ -304,11 +385,26 @@ export async function importAlbetLearnBackup(
   }));
   const quizzes: QuizItem[] = data.quizzes;
   const studyLogs: StudyLog[] = data.studyLogs;
+  const moduleNotes: ModuleNote[] = data.moduleNotes ?? [];
+  const quickCaptures: QuickCapture[] = data.quickCaptures ?? [];
+  const tutorMessages: TutorMessage[] = data.tutorMessages ?? [];
+  const podcastScripts: PodcastScript[] = data.podcastScripts ?? [];
 
   await db.open();
   await db.transaction(
     "rw",
-    [db.modules, db.nodes, db.edges, db.flashcards, db.quizzes, db.studyLogs],
+    [
+      db.modules,
+      db.nodes,
+      db.edges,
+      db.flashcards,
+      db.quizzes,
+      db.studyLogs,
+      db.moduleNotes,
+      db.quickCaptures,
+      db.tutorMessages,
+      db.podcastScripts,
+    ],
     async () => {
       await Promise.all([
         db.modules.clear(),
@@ -317,6 +413,10 @@ export async function importAlbetLearnBackup(
         db.flashcards.clear(),
         db.quizzes.clear(),
         db.studyLogs.clear(),
+        db.moduleNotes.clear(),
+        db.quickCaptures.clear(),
+        db.tutorMessages.clear(),
+        db.podcastScripts.clear(),
       ]);
 
       if (modules.length > 0) await db.modules.bulkPut(modules);
@@ -325,15 +425,34 @@ export async function importAlbetLearnBackup(
       if (flashcards.length > 0) await db.flashcards.bulkPut(flashcards);
       if (quizzes.length > 0) await db.quizzes.bulkPut(quizzes);
       if (studyLogs.length > 0) await db.studyLogs.bulkPut(studyLogs);
+      if (moduleNotes.length > 0) await db.moduleNotes.bulkPut(moduleNotes);
+      if (quickCaptures.length > 0)
+        await db.quickCaptures.bulkPut(quickCaptures);
+      if (tutorMessages.length > 0)
+        await db.tutorMessages.bulkPut(tutorMessages);
+      if (podcastScripts.length > 0)
+        await db.podcastScripts.bulkPut(podcastScripts);
     }
   );
 
   if (rawSettings && typeof rawSettings === "object") {
     const restored = rawSettings as Partial<
-      SettingsConfig & { activePreset: PresetId }
+      SettingsConfig & {
+        activePreset: PresetId;
+        gamification?: GamificationState;
+      }
     >;
     useSettingsStore.setState((prev) => ({
       activePreset: restored.activePreset ?? prev.activePreset,
+      gamification: restored.gamification
+        ? {
+            ...prev.gamification,
+            ...restored.gamification,
+            level: computeLevelFromXp(
+              Number(restored.gamification.xp ?? prev.gamification.xp) || 0
+            ),
+          }
+        : prev.gamification,
       learningModes: restored.learningModes
         ? { ...prev.learningModes, ...restored.learningModes }
         : prev.learningModes,
@@ -366,7 +485,18 @@ export async function resetAllAlbetLearnData(): Promise<void> {
   await db.open();
   await db.transaction(
     "rw",
-    [db.modules, db.nodes, db.edges, db.flashcards, db.quizzes, db.studyLogs],
+    [
+      db.modules,
+      db.nodes,
+      db.edges,
+      db.flashcards,
+      db.quizzes,
+      db.studyLogs,
+      db.moduleNotes,
+      db.quickCaptures,
+      db.tutorMessages,
+      db.podcastScripts,
+    ],
     async () => {
       await Promise.all([
         db.modules.clear(),
@@ -375,6 +505,10 @@ export async function resetAllAlbetLearnData(): Promise<void> {
         db.flashcards.clear(),
         db.quizzes.clear(),
         db.studyLogs.clear(),
+        db.moduleNotes.clear(),
+        db.quickCaptures.clear(),
+        db.tutorMessages.clear(),
+        db.podcastScripts.clear(),
       ]);
     }
   );

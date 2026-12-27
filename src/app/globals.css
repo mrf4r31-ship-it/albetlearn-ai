@@ -214,3 +214,58 @@ html[data-theme="light"] .navy-hero-glow {
     radial-gradient(60% 45% at 50% 0%, rgba(37, 99, 235, 0.1), transparent 72%),
     radial-gradient(40% 35% at 85% 20%, rgba(15, 42, 107, 0.08), transparent 70%);
 }
+
+/* Clean PDF Export via @media print for Catatan (Structured Notes) */
+@media print {
+  @page {
+    margin: 16mm;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    color: #0b1733 !important;
+    font-size: 12pt !important;
+  }
+
+  .no-print,
+  aside,
+  header,
+  nav,
+  button {
+    display: none !important;
+  }
+
+  .albet-print-notes {
+    display: block !important;
+    border: none !important;
+    background: #ffffff !important;
+    color: #0b1733 !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    max-width: 100% !important;
+  }
+
+  .albet-print-notes * {
+    color: #0b1733 !important;
+    border-color: #cbd5e1 !important;
+  }
+
+  .albet-print-notes blockquote {
+    background: #f1f5f9 !important;
+    border-left: 3px solid #2563eb !important;
+    padding: 8px 12px !important;
+  }
+
+  .albet-print-notes table {
+    border-collapse: collapse !important;
+    width: 100% !important;
+  }
+
+  .albet-print-notes th,
+  .albet-print-notes td {
+    border: 1px solid #cbd5e1 !important;
+    padding: 6px 8px !important;
+  }
+}

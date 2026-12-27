@@ -477,7 +477,7 @@ test.describe("AlbetLearn.ai v2.0 End-to-End Suite", () => {
     ).toEqual([]);
   });
 
-  test("Deep Navy Design System & Landing Showcase #fitur interaktif (desktop & mobile) tanpa console error", async ({
+  test("Deep Navy Design System & Bento Grid #fitur interaktif (desktop & mobile) tanpa console error", async ({
     page,
   }) => {
     const consoleErrors: string[] = [];
@@ -504,35 +504,37 @@ test.describe("AlbetLearn.ai v2.0 End-to-End Suite", () => {
       })
     ).toBeVisible();
 
-    // 2. Uji 5 tab interactive feature showcase di #fitur
-    const tablist = page.getByRole("tablist", {
-      name: /Showcase Fitur AlbetLearn\.ai/i,
-    });
-    await tablist
-      .getByRole("tab", { name: /Knowledge Graph & FIRe/i })
+    // 2. Uji 4 Kartu Bento Interaktif (01–04) + Strip Mode Tambahan
+    await expect(page.getByText(/184 hal/i)).toBeVisible();
+    await expect(page.getByText(/6 poin inti/i)).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: /Ringkasan & Catatan Otomatis/i })
+    ).toBeVisible();
+
+    // Kartu 02: Tutor AI 24/7 klik prompt cepat
+    await page.getByRole("button", { name: /^Analogi singkat$/i }).click();
+    await expect(
+      page.getByText(/pengingat menyiram tanaman tepat sebelum layu/i)
+    ).toBeVisible();
+
+    // Kartu 03: Smart Flashcards FSRS klik untuk balik
+    const flipCardBtn = page.getByRole("button", { name: /Klik balik/i });
+    await flipCardBtn.click();
+    await expect(flipCardBtn).toContainText(/Long-Term Potentiation \(LTP\)/i);
+
+    // Kartu 04: Kuis Interaktif Adaptif klik jawaban benar -> indikator +10 XP muncul
+    await page
+      .getByRole("button", {
+        name: /Active Recall \+ jadwal FSRS tepat sebelum lupa/i,
+      })
       .click();
-    await expect(
-      page.getByText(/SIMULASI PETA PRASYARAT & FIRE/i)
-    ).toBeVisible();
+    await expect(page.getByText(/\+10 XP/i).first()).toBeVisible();
 
-    await tablist.getByRole("tab", { name: /Active Recall FSRS/i }).click();
-    await expect(
-      page.getByText(/COBA BALIK KARTU CLOZE INTERAKTIF/i)
-    ).toBeVisible();
-    await page.getByRole("button", { name: /Klik untuk balik/i }).click();
-    await expect(page.getByText(/Long-Term Potentiation \(LTP\)/i)).toBeVisible();
-
-    await tablist
-      .getByRole("tab", { name: /Kuis Adaptif & Diagnosis/i })
-      .click();
-    await expect(
-      page.getByText(/ATUR KESULITAN & JUMLAH SOAL \(3–30\)/i)
-    ).toBeVisible();
-
-    await tablist.getByRole("tab", { name: /Feynman AI & Cram H-1/i }).click();
-    await expect(
-      page.getByText(/TUTOR SOCRATIC & DRILL CRAM H-1/i)
-    ).toBeVisible();
+    // Strip tambahan mode unggulan lain
+    await expect(page.getByText(/^Peta Konsep$/i)).toBeVisible();
+    await expect(page.getByText(/^Podcast AI$/i)).toBeVisible();
+    await expect(page.getByText(/^Blurting$/i)).toBeVisible();
+    await expect(page.getByText(/^Mode H-1$/i)).toBeVisible();
 
     // 3. Uji toggle Light Navy (#f4f8ff) lalu kembali ke Deep Navy (#060d1f)
     const themeToggle = page.getByRole("button", {
@@ -556,6 +558,240 @@ test.describe("AlbetLearn.ai v2.0 End-to-End Suite", () => {
     await dismissOnboardingIfVisible(page);
     await expect(
       page.getByText(/Focus Home · AlbetLearn\.ai/i)
+    ).toBeVisible();
+
+    expect(pageErrors, `Page errors: ${pageErrors.join("; ")}`).toEqual([]);
+    expect(
+      consoleErrors,
+      `Console errors: ${consoleErrors.join("; ")}`
+    ).toEqual([]);
+  });
+
+  test("Milestone 12: Workspace Catatan, Sumber, Tempel, Split-Screen Tutor AI, Breadcrumb & Gamifikasi XP", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const consoleErrors: string[] = [];
+    const pageErrors: string[] = [];
+
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => {
+      pageErrors.push(err.message);
+    });
+
+    await page.goto("/");
+    await dismissOnboardingIfVisible(page);
+
+    // Verifikasi badge gamifikasi (Streak, Level, XP) di header
+    await expect(page.getByTestId("gamification-badges")).toBeVisible();
+
+    // Muat Modul Demo Instan
+    const nav = page.getByRole("navigation", { name: "Navigasi Utama" });
+    await nav.getByRole("button", { name: /Upload Hub/i }).click();
+    await page
+      .getByRole("button", { name: /Muat Modul Demo Instan/i })
+      .first()
+      .click();
+    await expect(
+      page.getByRole("button", { name: /^Buka Modul$/i })
+    ).toBeVisible({ timeout: 10_000 });
+    await page.getByRole("button", { name: /^Buka Modul$/i }).click();
+
+    // 1. Buka tab Catatan -> verifikasi Breadcrumb, Split-Screen Tutor AI default terbuka, toolbar & +20 XP
+    await nav.getByRole("button", { name: /^Catatan$/i }).click();
+    await expect(
+      page.getByRole("navigation", { name: "Breadcrumb Workspace" })
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: /Ekspor PDF/i })
+    ).toBeVisible();
+    await expect(
+      page.getByRole("toolbar", { name: /Toolbar Format Catatan/i })
+    ).toBeVisible();
+
+    // Split-Screen Tutor AI terbuka otomatis di desktop lebar (1440px)
+    const tutorSidebar = page.getByTestId("tutor-chat-sidebar");
+    await expect(tutorSidebar).toBeVisible({ timeout: 5_000 });
+    await tutorSidebar
+      .getByRole("button", { name: /Buat ringkasan 5 baris/i })
+      .click();
+    await expect(
+      tutorSidebar.getByText(/Ringkasan 5 Baris|Memori Kerja/i).first()
+    ).toBeVisible({ timeout: 15_000 });
+
+    // Klaim +20 XP menyelesaikan catatan
+    await page
+      .getByRole("button", { name: /Selesai Catatan \(\+20 XP\)/i })
+      .click();
+    await expect(page.getByTestId("xp-toast")).toBeVisible();
+    await expect(page.getByTestId("gamification-badges")).toContainText(
+      /20 XP/i
+    );
+
+    // 2. Buka tab Sumber -> cari kata kunci & verifikasi highlight
+    await nav.getByRole("button", { name: /^Sumber$/i }).click();
+    const searchInput = page.getByRole("searchbox", {
+      name: /Cari kata kunci di dokumen sumber/i,
+    });
+    await expect(searchInput).toBeVisible();
+    await searchInput.fill("LTP");
+    await expect(page.getByTestId("source-match-count")).toContainText(
+      /[1-9]\d*\s+cocok/i
+    );
+
+    // 3. Buka tab Tempel (Quick Capture) -> simpan tempelan, ubah jadi Flashcard, Soal & Jelaskan AI
+    await nav.getByRole("button", { name: /^Tempel$/i }).click();
+    const captureBox = page.getByRole("textbox", {
+      name: /Tempel potongan teks atau rumus cepat/i,
+    });
+    await captureBox.fill(
+      "Desirable Difficulty: Kesulitan produktif saat {{Active Recall}} memperkuat jejak memori."
+    );
+    await page.getByRole("button", { name: /Simpan Tempelan/i }).click();
+    await expect(page.getByText(/Tempelan Tersimpan \(1\)/i)).toBeVisible();
+
+    await page
+      .getByRole("button", { name: /Ubah jadi Flashcard/i })
+      .last()
+      .click();
+    await expect(
+      page.getByText(/Berhasil diubah menjadi 1 kartu Flashcard/i)
+    ).toBeVisible();
+
+    await page
+      .getByRole("button", { name: /Ubah jadi Soal/i })
+      .last()
+      .click();
+    await expect(
+      page.getByText(/Berhasil diubah menjadi 1 soal latihan/i)
+    ).toBeVisible();
+
+    expect(pageErrors, `Page errors: ${pageErrors.join("; ")}`).toEqual([]);
+    expect(
+      consoleErrors,
+      `Console errors: ${consoleErrors.join("; ")}`
+    ).toEqual([]);
+  });
+
+  test("Milestone 13: Tab Podcast (2 Peran), Mode Blurting (+15 XP & Flashcard), Cornell Notes + Mermaid, & Esai Rubrik AI", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const consoleErrors: string[] = [];
+    const pageErrors: string[] = [];
+
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => {
+      pageErrors.push(err.message);
+    });
+
+    await page.goto("/");
+    await dismissOnboardingIfVisible(page);
+
+    // Muat Modul Demo Instan
+    const nav = page.getByRole("navigation", { name: "Navigasi Utama" });
+    await nav.getByRole("button", { name: /Upload Hub/i }).click();
+    await page
+      .getByRole("button", { name: /Muat Modul Demo Instan/i })
+      .first()
+      .click();
+    await expect(
+      page.getByRole("button", { name: /^Buka Modul$/i })
+    ).toBeVisible({ timeout: 10_000 });
+    await page.getByRole("button", { name: /^Buka Modul$/i }).click();
+
+    // 1. Tab Podcast: generate skrip 2 peran (Host & Mentor), ubah kecepatan & simpan ke AlbetLearnDB
+    await nav.getByRole("button", { name: /^Podcast$/i }).click();
+    await page
+      .getByRole("button", { name: /Buat Skrip Podcast AI/i })
+      .click();
+    await expect(page.getByText(/^Host$/i).first()).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(page.getByText(/^Mentor$/i).first()).toBeVisible();
+    await page.getByRole("button", { name: /^1\.25×$/ }).click();
+    await page.getByRole("button", { name: /Simpan Skrip/i }).click();
+    await expect(
+      page.getByText(/Skrip Podcast tersimpan di AlbetLearnDB/i)
+    ).toBeVisible();
+
+    // 2. Tab Blurting: pilih 5 menit, ketik ingatan, evaluasi 3 kelompok, +15 XP & tambah terlewat ke Flashcard
+    await nav.getByRole("button", { name: /^Blurting$/i }).click();
+    await page.getByRole("button", { name: /^5 mnt$/i }).click();
+    await expect(page.getByTestId("blurting-timer")).toContainText("05:00");
+    await page
+      .getByRole("textbox", { name: /Ketikan ingatan Blurting/i })
+      .fill(
+        "Memori kerja kapasitasnya terbatas sekitar 4 unit dan diatasi dengan chunking agar masuk memori jangka panjang. Active recall jauh lebih baik daripada membaca ulang pasif."
+      );
+    await page
+      .getByRole("button", { name: /Evaluasi Blurting \(\+15 XP\)/i })
+      .click();
+
+    const blurtResult = page.getByTestId("blurting-result");
+    await expect(blurtResult).toBeVisible({ timeout: 20_000 });
+    await expect(blurtResult.getByText(/Sudah Benar \(\d+\)/i)).toBeVisible();
+    await expect(
+      blurtResult.getByText(/Perlu Diperdalam \(\d+\)/i)
+    ).toBeVisible();
+    await expect(blurtResult.getByText(/Terlewat \(\d+\)/i)).toBeVisible();
+    await expect(page.getByTestId("gamification-badges")).toContainText(
+      /15 XP/i
+    );
+
+    const addMissedBtn = blurtResult.getByRole("button", {
+      name: /Tambahkan yang Terlewat ke Flashcard/i,
+    });
+    if (await addMissedBtn.isVisible()) {
+      await addMissedBtn.click();
+      await expect(
+        blurtResult.getByText(/Ditambahkan ke Flashcard/i)
+      ).toBeVisible();
+    }
+
+    // 3. Tab Catatan: verifikasi Mermaid Diagram & Cornell Notes toggle Sembunyikan Isi
+    await nav.getByRole("button", { name: /^Catatan$/i }).click();
+    await expect(page.getByTestId("mermaid-diagram")).toBeVisible({
+      timeout: 15_000,
+    });
+    await page.getByRole("tab", { name: /^Cornell$/i }).click();
+    await expect(page.getByTestId("cornell-notes-view")).toBeVisible();
+    await page.getByRole("button", { name: /Sembunyikan Isi/i }).click();
+    await expect(
+      page.getByText(/Isi disembunyikan untuk uji mandiri/i).first()
+    ).toBeVisible();
+
+    // 4. Mode Esai & Studi Kasus (Rubrik AI) di Interleaved Quiz
+    await nav.getByRole("button", { name: /Interleaved Quiz/i }).click();
+    await page
+      .getByRole("tab", { name: /Esai & Studi Kasus \(Rubrik AI\)/i })
+      .click();
+    await page.getByRole("button", { name: /^2 Soal$/i }).click();
+    await page
+      .getByRole("button", {
+        name: /Mulai Esai & Studi Kasus \(2 Soal · Rubrik AI\)/i,
+      })
+      .click();
+
+    const essayBox = page.locator("textarea");
+    await expect(essayBox).toBeVisible({ timeout: 15_000 });
+    await essayBox.fill(
+      "Interleaving mencampur beberapa tipe soal dalam satu sesi karena melatih otak mendiagnosis pola masalah terlebih dahulu, misalnya mencampur soal substitusi dan parsial saat latihan kalkulus."
+    );
+    await page
+      .getByRole("button", { name: /Nilai dengan Rubrik AI \(0–100\)/i })
+      .click();
+
+    const scorecard = page.getByTestId("essay-rubric-scorecard");
+    await expect(scorecard).toBeVisible({ timeout: 20_000 });
+    await expect(scorecard.getByText(/Ketepatan Konsep/i).first()).toBeVisible();
+    await expect(scorecard.getByText(/Kelengkapan Poin/i).first()).toBeVisible();
+    await expect(
+      scorecard.getByText(/Contoh \/ Penerapan/i).first()
     ).toBeVisible();
 
     expect(pageErrors, `Page errors: ${pageErrors.join("; ")}`).toEqual([]);
