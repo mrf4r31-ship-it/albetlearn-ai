@@ -23,6 +23,7 @@ import {
   type StudyModule,
 } from "@/lib/db/dexie";
 import type { OfflineBlurtingResult } from "@/lib/ai/offlineFallback";
+import { playCorrect, playTick, playTimerTick } from "@/lib/audio/soundEngine";
 import { useSettingsStore } from "@/store/useSettingsStore";
 
 interface BlurtingModeProps {
@@ -83,6 +84,9 @@ export function BlurtingMode({
           setTimerRunning(false);
           return 0;
         }
+        if (prev <= 6) {
+          playTimerTick();
+        }
         return prev - 1;
       });
     }, 1000);
@@ -100,6 +104,7 @@ export function BlurtingMode({
   }, [activeModule.title, selectedScope, targetNodes]);
 
   const handleSelectDuration = (mins: 3 | 5) => {
+    playTick();
     setDurationMinutes(mins);
     setTimerRunning(false);
     setSecondsLeft(mins * 60);
@@ -167,7 +172,9 @@ export function BlurtingMode({
 
       setResult(data.evaluation);
       setEngineLabel(data.meta?.engineLabel ?? "AI Evaluator");
+      playCorrect(2);
       awardXp(15, "Menyelesaikan Sesi Blurting");
+      useSettingsStore.getState().recordQuestProgress("session");
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : "Gagal mengevaluasi Blurting."

@@ -3,6 +3,11 @@
 import { useEffect } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Sparkles } from "lucide-react";
+import {
+  playLevelUp,
+  playQuestComplete,
+} from "@/lib/audio/soundEngine";
+import { triggerMinimalConfetti } from "@/components/common/MotionPrimitives";
 import { useSettingsStore } from "@/store/useSettingsStore";
 
 export function XpToast() {
@@ -11,9 +16,16 @@ export function XpToast() {
 
   useEffect(() => {
     if (!lastXpEvent) return;
+    if (lastXpEvent.questReward) {
+      playQuestComplete();
+      triggerMinimalConfetti({ particleCount: 48, originY: 0.72 });
+    } else if (lastXpEvent.leveledUp) {
+      playLevelUp();
+      triggerMinimalConfetti({ particleCount: 42, originY: 0.72 });
+    }
     const timer = window.setTimeout(() => {
       clearLastXpEvent();
-    }, 2600);
+    }, 2800);
     return () => window.clearTimeout(timer);
   }, [lastXpEvent, clearLastXpEvent]);
 

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { motion } from "framer-motion";
 import {
   Bold,
   CheckCircle2,
@@ -28,6 +29,7 @@ import {
   type StudyModule,
 } from "@/lib/db/dexie";
 import { RichContent } from "@/components/common/RichContent";
+import { playCorrect, playTick } from "@/lib/audio/soundEngine";
 import { useSettingsStore } from "@/store/useSettingsStore";
 
 interface NotesTabProps {
@@ -248,7 +250,9 @@ export function NotesTab({
     if (xpClaimed) return;
     setXpClaimed(true);
     await persistNote(content, true);
+    playCorrect(2);
     awardXp(20, "Menyelesaikan Catatan Modul");
+    useSettingsStore.getState().recordQuestProgress("session");
   };
 
   const handleExportPdf = () => {
@@ -295,15 +299,25 @@ export function NotesTab({
                   type="button"
                   role="tab"
                   aria-selected={active}
-                  onClick={() => setViewMode(tab.id)}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                  onClick={() => {
+                    playTick();
+                    setViewMode(tab.id);
+                  }}
+                  className={`relative inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors ${
                     active
-                      ? "bg-[var(--accent-bg)] text-[var(--accent-fg)]"
+                      ? "text-[var(--accent-fg)]"
                       : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                   }`}
                 >
-                  <Icon className="h-3.5 w-3.5" />
-                  <span>{tab.label}</span>
+                  {active && (
+                    <motion.span
+                      layoutId="notes-view-pill"
+                      transition={{ type: "spring", stiffness: 420, damping: 32 }}
+                      className="absolute inset-0 rounded-lg bg-[var(--accent-bg)]"
+                    />
+                  )}
+                  <Icon className="relative z-10 h-3.5 w-3.5" />
+                  <span className="relative z-10">{tab.label}</span>
                 </button>
               );
             })}

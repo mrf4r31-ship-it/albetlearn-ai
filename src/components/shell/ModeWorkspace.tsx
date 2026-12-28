@@ -59,6 +59,7 @@ interface ModeWorkspaceProps {
   activeModule: StudyModule | null;
   allModulesRecall?: boolean;
   focusNodeId: string | null;
+  initialQuizPracticeMode?: "standard" | "boss";
   dbSnapshot: DbSnapshot;
   onClearFocusNode: () => void;
   onExitAllModulesRecall?: () => void;
@@ -75,6 +76,7 @@ export function ModeWorkspace({
   activeModule,
   allModulesRecall = false,
   focusNodeId,
+  initialQuizPracticeMode = "standard",
   dbSnapshot,
   onClearFocusNode,
   onExitAllModulesRecall,
@@ -366,7 +368,8 @@ export function ModeWorkspace({
     <div className="flex w-full flex-1 items-start">
       {/* Main Content Column */}
       <div className="mx-auto flex min-w-0 w-full max-w-6xl flex-1 flex-col gap-4 px-4 py-4 sm:px-6 sm:py-5">
-        {/* Compact Breadcrumb + Mobile Study Tools Strip */}
+        {/* Compact Breadcrumb + Mobile Study Tools Strip (hidden in Zen Mode) */}
+        {!appearance.zenMode && (
         <div className="no-print flex flex-wrap items-center justify-between gap-2">
           <nav
             aria-label="Breadcrumb Workspace"
@@ -412,8 +415,10 @@ export function ModeWorkspace({
             })}
           </div>
         </div>
+        )}
 
-        {/* Mode Hero Header */}
+        {/* Mode Hero Header (hidden in Zen Mode for full focus) */}
+        {!appearance.zenMode && (
         <section className="no-print rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-4 sm:p-5">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex items-start gap-3.5 min-w-0">
@@ -539,6 +544,7 @@ export function ModeWorkspace({
             </div>
           )}
         </section>
+        )}
 
         {/* Active Study Tabs (Catatan, Sumber, Tempel) & Learning Modes (1–5) */}
         {activeModule || (activeMode === "recall" && allModulesRecall) ? (
@@ -604,6 +610,7 @@ export function ModeWorkspace({
             {activeMode === "quiz" && activeModule && (
               <InterleavedQuiz
                 activeModule={activeModule}
+                initialPracticeMode={initialQuizPracticeMode}
                 onDataUpdated={onDataUpdated}
               />
             )}
@@ -720,9 +727,9 @@ export function ModeWorkspace({
         )}
       </div>
 
-      {/* Persistent Split-Screen AI Tutor Sidebar (Desktop Right / Mobile Drawer) */}
+      {/* Persistent Split-Screen AI Tutor Sidebar (Desktop Right / Mobile Drawer, hidden in Zen Mode) */}
       <TutorChatSidebar
-        open={tutorOpen}
+        open={tutorOpen && !appearance.zenMode}
         onClose={handleCloseTutor}
         activeModule={activeModule}
         pendingPrompt={pendingTutorPrompt}

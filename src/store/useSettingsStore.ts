@@ -73,6 +73,16 @@ export interface AppearanceSettings {
   textSize: TextSize;
   zenMode: boolean;
   reducedMotion: boolean;
+  soundEnabled: boolean;
+  soundVolume: number;
+}
+
+export interface DailyQuestsState {
+  dateKey: string;
+  cardsReviewed: number;
+  quizAnswered: number;
+  focusSessions: number;
+  rewardClaimed: boolean;
 }
 
 export interface GamificationState {
@@ -80,12 +90,17 @@ export interface GamificationState {
   level: number;
   streakDays: number;
   lastStudyDate: string | null;
+  streakFreezes: number;
+  earnedBadges: string[];
+  dailyQuests: DailyQuestsState;
 }
 
 export interface XpRewardEvent {
   id: number;
   amount: number;
   reason: string;
+  leveledUp?: boolean;
+  questReward?: boolean;
 }
 
 export interface SettingsConfig {
@@ -96,12 +111,20 @@ export interface SettingsConfig {
   appearance: AppearanceSettings;
 }
 
-export const DEFAULT_GAMIFICATION: GamificationState = {
-  xp: 0,
-  level: 1,
-  streakDays: 0,
-  lastStudyDate: null,
-};
+export const DAILY_QUEST_TARGETS = {
+  cardsReviewed: 5,
+  quizAnswered: 5,
+  focusSessions: 1,
+} as const;
+
+export const MAX_STREAK_FREEZES = 2;
+
+export function getComboMultiplier(combo: number): 1 | 2 | 3 | 4 {
+  if (combo >= 8) return 4;
+  if (combo >= 5) return 3;
+  if (combo >= 2) return 2;
+  return 1;
+}
 
 function getLocalDateKey(date: Date = new Date()): string {
   const y = date.getFullYear();
@@ -110,10 +133,30 @@ function getLocalDateKey(date: Date = new Date()): string {
   return `${y}-${m}-${d}`;
 }
 
-function getYesterdayKey(date: Date = new Date()): string {
-  const prev = new Date(date.getTime() - 24 * 60 * 60 * 1000);
+function getDateOffsetKey(daysBack: number, date: Date = new Date()): string {
+  const prev = new Date(date.getTime() - daysBack * 24 * 60 * 60 * 1000);
   return getLocalDateKey(prev);
 }
+
+export function createFreshDailyQuests(dateKey: string): DailyQuestsState {
+  return {
+    dateKey,
+    cardsReviewed: 0,
+    quizAnswered: 0,
+    focusSessions: 0,
+    rewardClaimed: false,
+  };
+}
+
+export const DEFAULT_GAMIFICATION: GamificationState = {
+  xp: 0,
+  level: 1,
+  streakDays: 0,
+  lastStudyDate: null,
+  streakFreezes: 1,
+  earnedBadges: [],
+  dailyQuests: createFreshDailyQuests(""),
+};
 
 export function computeLevelFromXp(xp: number): number {
   return Math.max(1, Math.floor(Math.max(0, xp) / 100) + 1);
@@ -131,6 +174,8 @@ export const DEFAULT_APPEARANCE: AppearanceSettings = {
   textSize: "md",
   zenMode: false,
   reducedMotion: false,
+  soundEnabled: true,
+  soundVolume: 0.4,
 };
 
 export const PRESET_DEFINITIONS: Record<PresetId, PresetDefinition> = {
@@ -331,7 +376,15 @@ export interface SettingsStoreState extends SettingsConfig {
   updateCognitive: (patch: Partial<CognitiveSettings>) => void;
   updateSession: (patch: Partial<SessionSettings>) => void;
   updateAppearance: (patch: Partial<AppearanceSettings>) => void;
-  awardXp: (amount: number, reason: string) => void;
+  awardXp: (amount: number, reason: string, multiplier?: number) => {
+    awardedAmount: number;
+    leveledUp: boolean;
+  };
+  recordQuestProgress: (
+    kind: "card" | "quiz" | "session",
+    delta?: number
+  ) => { allCompletedJustNow: boolean };
+  unlockBadge: (badgeId: string) => void;
   clearLastXpEvent: () => void;
   resetDefaults: () => void;
   setHasHydrated: (hydrated: boolean) => void;
@@ -403,39 +456,164 @@ export const useSettingsStore = create<SettingsStoreState>()(
           appearance: { ...state.appearance, ...patch },
         })),
 
-      awardXp: (amount, reason) =>
+      awardXp: (amount, reason, multiplier = 1) => {
+        let outcome = { awardedAmount: 0, leveledUp: false };
         set((state) => {
-          const safeAmount = Math.max(1, Math.round(amount));
+          const safeMult = Math.max(1, Math.min(4, Math.round(multiplier)));
+          const safeAmount = Math.max(1, Math.round(amount * safeMult));
           const now = new Date();
           const today = getLocalDateKey(now);
-          const yesterday = getYesterdayKey(now);
+          const yesterday = getDateOffsetKey(1, now);
+          const twoDaysAgo = getDateOffsetKey(2, now);
           const prevDate = state.gamification.lastStudyDate;
 
           let nextStreak = state.gamification.streakDays;
+          let nextFreezes = Math.max(
+            0,
+            Math.min(MAX_STREAK_FREEZES, state.gamification.streakFreezes ?? 1)
+          );
+
           if (!prevDate) {
             nextStreak = 1;
           } else if (prevDate === today) {
             nextStreak = Math.max(1, state.gamification.streakDays);
           } else if (prevDate === yesterday) {
             nextStreak = Math.max(1, state.gamification.streakDays) + 1;
+          } else if (prevDate === twoDaysAgo && nextFreezes > 0) {
+            // Auto-consume 1 Streak Freeze to preserve streak across a 1-day gap
+            nextFreezes -= 1;
+            nextStreak = Math.max(1, state.gamification.streakDays) + 1;
           } else {
             nextStreak = 1;
           }
 
+          const prevLevel = state.gamification.level;
           const nextXp = Math.max(0, state.gamification.xp) + safeAmount;
           const nextLevel = computeLevelFromXp(nextXp);
+          const leveledUp = nextLevel > prevLevel;
+
+          outcome = { awardedAmount: safeAmount, leveledUp };
+
+          const activeQuests =
+            state.gamification.dailyQuests?.dateKey === today
+              ? state.gamification.dailyQuests
+              : createFreshDailyQuests(today);
+
+          const nextBadges = Array.from(
+            new Set([
+              ...(state.gamification.earnedBadges ?? []),
+              ...(safeMult >= 4 ? ["combo-4x"] : []),
+            ])
+          );
 
           return {
             gamification: {
+              ...state.gamification,
               xp: nextXp,
               level: nextLevel,
               streakDays: nextStreak,
               lastStudyDate: today,
+              streakFreezes: nextFreezes,
+              earnedBadges: nextBadges,
+              dailyQuests: activeQuests,
             },
             lastXpEvent: {
               id: now.getTime() + Math.floor(Math.random() * 1000),
               amount: safeAmount,
-              reason,
+              reason:
+                safeMult > 1 ? `${reason} (${safeMult}× Combo)` : reason,
+              leveledUp,
+            },
+          };
+        });
+        return outcome;
+      },
+
+      recordQuestProgress: (kind, delta = 1) => {
+        let allCompletedJustNow = false;
+        set((state) => {
+          const now = new Date();
+          const today = getLocalDateKey(now);
+          const baseQuests =
+            state.gamification.dailyQuests?.dateKey === today
+              ? state.gamification.dailyQuests
+              : createFreshDailyQuests(today);
+
+          const nextQuests: DailyQuestsState = {
+            ...baseQuests,
+            cardsReviewed:
+              kind === "card"
+                ? baseQuests.cardsReviewed + delta
+                : baseQuests.cardsReviewed,
+            quizAnswered:
+              kind === "quiz"
+                ? baseQuests.quizAnswered + delta
+                : baseQuests.quizAnswered,
+            focusSessions:
+              kind === "session"
+                ? baseQuests.focusSessions + delta
+                : baseQuests.focusSessions,
+          };
+
+          const allDone =
+            nextQuests.cardsReviewed >= DAILY_QUEST_TARGETS.cardsReviewed &&
+            nextQuests.quizAnswered >= DAILY_QUEST_TARGETS.quizAnswered &&
+            nextQuests.focusSessions >= DAILY_QUEST_TARGETS.focusSessions;
+
+          if (allDone && !nextQuests.rewardClaimed) {
+            allCompletedJustNow = true;
+            nextQuests.rewardClaimed = true;
+            const bonusXp = 50;
+            const nextXp = Math.max(0, state.gamification.xp) + bonusXp;
+            const nextLevel = computeLevelFromXp(nextXp);
+            const nextFreezes = Math.min(
+              MAX_STREAK_FREEZES,
+              (state.gamification.streakFreezes ?? 0) + 1
+            );
+            const nextBadges = Array.from(
+              new Set([
+                ...(state.gamification.earnedBadges ?? []),
+                "quest-master",
+              ])
+            );
+
+            return {
+              gamification: {
+                ...state.gamification,
+                xp: nextXp,
+                level: nextLevel,
+                streakFreezes: nextFreezes,
+                earnedBadges: nextBadges,
+                dailyQuests: nextQuests,
+              },
+              lastXpEvent: {
+                id: now.getTime() + Math.floor(Math.random() * 1000) + 7,
+                amount: bonusXp,
+                reason: "Daily Quests 3/3 (+1 Streak Freeze)",
+                leveledUp: nextLevel > state.gamification.level,
+                questReward: true,
+              },
+            };
+          }
+
+          return {
+            gamification: {
+              ...state.gamification,
+              dailyQuests: nextQuests,
+            },
+          };
+        });
+        return { allCompletedJustNow };
+      },
+
+      unlockBadge: (badgeId) =>
+        set((state) => {
+          const existing = state.gamification.earnedBadges ?? [];
+          if (existing.includes(badgeId)) return state;
+          return {
+            gamification: {
+              ...state.gamification,
+              earnedBadges: [...existing, badgeId],
             },
           };
         }),
@@ -492,11 +670,36 @@ export const useSettingsStore = create<SettingsStoreState>()(
         const mergedGamification: GamificationState = {
           ...currentState.gamification,
           ...(persisted.gamification ?? {}),
-          xp: Math.max(0, Number(persisted.gamification?.xp ?? currentState.gamification.xp) || 0),
+          xp: Math.max(
+            0,
+            Number(persisted.gamification?.xp ?? currentState.gamification.xp) || 0
+          ),
           streakDays: Math.max(
             0,
-            Number(persisted.gamification?.streakDays ?? currentState.gamification.streakDays) || 0
+            Number(
+              persisted.gamification?.streakDays ??
+                currentState.gamification.streakDays
+            ) || 0
           ),
+          streakFreezes: Math.max(
+            0,
+            Math.min(
+              MAX_STREAK_FREEZES,
+              Number(
+                persisted.gamification?.streakFreezes ??
+                  currentState.gamification.streakFreezes
+              )
+            )
+          ),
+          earnedBadges: Array.isArray(persisted.gamification?.earnedBadges)
+            ? persisted.gamification.earnedBadges
+            : currentState.gamification.earnedBadges,
+          dailyQuests: persisted.gamification?.dailyQuests
+            ? {
+                ...currentState.gamification.dailyQuests,
+                ...persisted.gamification.dailyQuests,
+              }
+            : currentState.gamification.dailyQuests,
           level: computeLevelFromXp(
             Number(persisted.gamification?.xp ?? currentState.gamification.xp) || 0
           ),

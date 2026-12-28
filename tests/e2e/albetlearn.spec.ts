@@ -630,7 +630,8 @@ test.describe("AlbetLearn.ai v2.0 End-to-End Suite", () => {
       /20 XP/i
     );
 
-    // 2. Buka tab Sumber -> cari kata kunci & verifikasi highlight
+    // 2. Buka grup Studio lalu tab Sumber -> cari kata kunci & verifikasi highlight
+    await nav.getByRole("button", { name: /Toggle grup Studio/i }).click();
     await nav.getByRole("button", { name: /^Sumber$/i }).click();
     const searchInput = page.getByRole("searchbox", {
       name: /Cari kata kunci di dokumen sumber/i,
@@ -704,7 +705,8 @@ test.describe("AlbetLearn.ai v2.0 End-to-End Suite", () => {
     ).toBeVisible({ timeout: 10_000 });
     await page.getByRole("button", { name: /^Buka Modul$/i }).click();
 
-    // 1. Tab Podcast: generate skrip 2 peran (Host & Mentor), ubah kecepatan & simpan ke AlbetLearnDB
+    // 1. Buka grup Studio lalu Tab Podcast: generate skrip 2 peran (Host & Mentor), ubah kecepatan & simpan ke AlbetLearnDB
+    await nav.getByRole("button", { name: /Toggle grup Studio/i }).click();
     await nav.getByRole("button", { name: /^Podcast$/i }).click();
     await page
       .getByRole("button", { name: /Buat Skrip Podcast AI/i })
@@ -768,7 +770,7 @@ test.describe("AlbetLearn.ai v2.0 End-to-End Suite", () => {
     // 4. Mode Esai & Studi Kasus (Rubrik AI) di Interleaved Quiz
     await nav.getByRole("button", { name: /Interleaved Quiz/i }).click();
     await page
-      .getByRole("tab", { name: /Esai & Studi Kasus \(Rubrik AI\)/i })
+      .getByRole("tab", { name: /Esai & Studi Kasus/i })
       .click();
     await page.getByRole("button", { name: /^2 Soal$/i }).click();
     await page
@@ -793,6 +795,81 @@ test.describe("AlbetLearn.ai v2.0 End-to-End Suite", () => {
     await expect(
       scorecard.getByText(/Contoh \/ Penerapan/i).first()
     ).toBeVisible();
+
+    expect(pageErrors, `Page errors: ${pageErrors.join("; ")}`).toEqual([]);
+    expect(
+      consoleErrors,
+      `Console errors: ${consoleErrors.join("; ")}`
+    ).toEqual([]);
+  });
+
+  test("Milestone 14: Clean Game Feel (FocusHome 3 Menit, Daily Quests, Sound Toggle, Zen Mode Z, Studio Rail & Boss Fight)", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const consoleErrors: string[] = [];
+    const pageErrors: string[] = [];
+
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => {
+      pageErrors.push(err.message);
+    });
+
+    await page.goto("/");
+    await dismissOnboardingIfVisible(page);
+
+    // 1. Muat Modul Demo Instan lalu kembali ke Focus Home
+    const nav = page.getByRole("navigation", { name: "Navigasi Utama" });
+    await nav.getByRole("button", { name: /Upload Hub/i }).click();
+    await page
+      .getByRole("button", { name: /Muat Modul Demo Instan/i })
+      .first()
+      .click();
+    await expect(
+      page.getByRole("button", { name: /^Buka Modul$/i })
+    ).toBeVisible({ timeout: 10_000 });
+    await nav.getByRole("button", { name: /Focus Home/i }).click();
+
+    // 2. Verifikasi Lanjut Belajar · 3 Menit & Daily Quests card
+    await expect(
+      page.getByRole("button", { name: /Lanjut Belajar · 3 Menit/i })
+    ).toBeVisible();
+    await expect(page.getByTestId("daily-quests-card")).toBeVisible();
+    await expect(page.getByText(/Review 5 kartu flashcard/i)).toBeVisible();
+
+    // 3. Verifikasi Sound Toggle di header
+    const muteBtn = page.getByRole("button", { name: /Matikan efek suara/i });
+    await expect(muteBtn).toBeVisible();
+    await muteBtn.click();
+    await expect(
+      page.getByRole("button", { name: /Aktifkan efek suara/i })
+    ).toBeVisible();
+    await page.getByRole("button", { name: /Aktifkan efek suara/i }).click();
+
+    // 4. Verifikasi Simplifikasi Rail: Studio collapsed default, terbuka saat diklik
+    await expect(nav.getByRole("button", { name: /^Podcast$/i })).toHaveCount(0);
+    await nav.getByRole("button", { name: /Toggle grup Studio/i }).click();
+    await expect(nav.getByRole("button", { name: /^Podcast$/i })).toBeVisible();
+
+    // 5. Buka Boss Fight dari FocusHome & verifikasi HP Bar Boss
+    await page.getByRole("button", { name: /^Boss Fight$/i }).click();
+    const startBossBtn = page.getByTestId("start-boss-fight-btn");
+    await expect(startBossBtn).toBeVisible({ timeout: 10_000 });
+    await startBossBtn.click();
+    await expect(page.getByTestId("boss-hp-bar")).toBeVisible({
+      timeout: 15_000,
+    });
+
+    // 6. Verifikasi Zen Mode shortcut 'Z' menyembunyikan sidebar & tombol keluar jelas
+    await page.keyboard.press("z");
+    await expect(page.getByTestId("zen-exit-button")).toBeVisible();
+    await expect(nav).toHaveCount(0);
+
+    // Keluar dari Zen Mode dengan klik tombol keluar
+    await page.getByTestId("zen-exit-button").click();
+    await expect(nav).toBeVisible();
 
     expect(pageErrors, `Page errors: ${pageErrors.join("; ")}`).toEqual([]);
     expect(

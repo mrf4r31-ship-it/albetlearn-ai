@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AnimatePresence, motion } from "framer-motion";
+import { AnimatePresence, motion, type PanInfo } from "framer-motion";
 import { createEmptyCard } from "ts-fsrs";
 import {
   AlertCircle,
@@ -51,7 +51,21 @@ import {
 } from "@/components/common/RichContent";
 import { SpeakButton } from "@/components/common/SpeakButton";
 import { ContextualExplain } from "@/components/common/ContextualExplain";
-import { useSettingsStore } from "@/store/useSettingsStore";
+import {
+  ComboBadge,
+  XpFloater,
+  type XpFloatItem,
+} from "@/components/common/MotionPrimitives";
+import {
+  playCorrect,
+  playFlip,
+  playTick,
+  playWrong,
+} from "@/lib/audio/soundEngine";
+import {
+  getComboMultiplier,
+  useSettingsStore,
+} from "@/store/useSettingsStore";
 
 interface QueueItem {
   queueKey: string;
@@ -158,6 +172,10 @@ export function ActiveRecall({
   const [reviewedCount, setReviewedCount] = useState(0);
   const [correctCount, setCorrectCount] = useState(0);
   const [misconceptionsCaught, setMisconceptionsCaught] = useState(0);
+  const [combo, setCombo] = useState(0);
+  const [swipeDir, setSwipeDir] = useState<"left" | "up" | "right" | null>(null);
+  const [xpFloaters, setXpFloaters] = useState<XpFloatItem[]>([]);
+  const floaterSeqRef = useRef(0);
   const [sessionId, setSessionId] = useState(0);
 
   // CRUD Modal & Inline Edit state
@@ -303,11 +321,20 @@ export function ActiveRecall({
     );
   }, [currentItem, cognitive.fsrsTargetRetention]);
 
+  const spawnXpFloater = useCallback((amount: number, label?: string) => {
+    const id = ++floaterSeqRef.current;
+    setXpFloaters((prev) => [...prev.slice(-3), { id, amount, label }]);
+    window.setTimeout(() => {
+      setXpFloaters((prev) => prev.filter((item) => item.id !== id));
+    }, 1050);
+  }, []);
+
   const calibrationRequired = cognitive.confidenceCalibration;
   const canReveal = !calibrationRequired || selectedConfidence !== null;
 
   const handleReveal = useCallback(() => {
     if (!canReveal) return;
+    playFlip();
     setIsFlipped(true);
   }, [canReveal]);
 
@@ -452,10 +479,25 @@ export function ActiveRecall({
           `${mapping.diagnosisLabel} → ${mapping.ratingLabel} (${scheduled.intervalLabel})`
         );
         setReviewedCount((c) => c + 1);
-        if (isCorrect) setCorrectCount((c) => c + 1);
-        useSettingsStore
-          .getState()
-          .awardXp(5, isCorrect ? "Recall Benar" : "Latihan Recall");
+        const settingsState = useSettingsStore.getState();
+        settingsState.recordQuestProgress("card");
+
+        if (isCorrect) {
+          setCorrectCount((c) => c + 1);
+          const nextCombo = combo + 1;
+          setCombo(nextCombo);
+          const mult = getComboMultiplier(nextCombo);
+          playCorrect(nextCombo);
+          const xpRes = settingsState.awardXp(5, "Recall Benar", mult);
+          spawnXpFloater(
+            xpRes.awardedAmount,
+            mult > 1 ? `×${mult}` : undefined
+          );
+        } else {
+          setCombo(0);
+          playWrong();
+          settingsState.awardXp(5, "Latihan Recall");
+        }
 
         const refreshedNodes = allModulesMode
           ? await db.nodes.toArray()
@@ -468,6 +510,7 @@ export function ActiveRecall({
         setIsFlipped(false);
         setShowHint(false);
         setSelectedConfidence(null);
+        setSwipeDir(null);
         setConfirmDeleteCardId(null);
         cardShownAtRef.current = new Date().getTime();
       } finally {
@@ -484,11 +527,52 @@ export function ActiveRecall({
       cognitive.fsrsTargetRetention,
       cognitive.masteryGating,
       cognitive.misconceptionLoop,
+      combo,
       currentItem,
       onDataUpdated,
       selectedConfidence,
+      spawnXpFloater,
       submitting,
     ]
+  );
+
+  const handleCardDrag = useCallback(
+    (_: MouseEvent | TouchEvent | PointerEvent, info: PanInfo) => {
+      if (!isFlipped || submitting) {
+        if (swipeDir !== null) setSwipeDir(null);
+        return;
+      }
+      const { x, y } = info.offset;
+      if (x < -55 && Math.abs(x) > Math.abs(y)) {
+        setSwipeDir("left");
+      } else if (x > 55 && Math.abs(x) > Math.abs(y)) {
+        setSwipeDir("right");
+      } else if (y < -55 && Math.abs(y) >= Math.abs(x)) {
+        setSwipeDir("up");
+      } else {
+        setSwipeDir(null);
+      }
+    },
+    [isFlipped, submitting, swipeDir]
+  );
+
+  const handleCardDragEnd = useCallback(
+    (_: MouseEvent | TouchEvent | PointerEvent, info: PanInfo) => {
+      setSwipeDir(null);
+      if (!isFlipped || submitting) return;
+      const { x, y } = info.offset;
+      if (x < -95 && Math.abs(x) > Math.abs(y)) {
+        // Left = Lupa (Again)
+        void commitReview(false, calibrationRequired ? undefined : Rating.Again);
+      } else if (x > 95 && Math.abs(x) > Math.abs(y)) {
+        // Right = Paham (Good)
+        void commitReview(true, calibrationRequired ? undefined : Rating.Good);
+      } else if (y < -85 && Math.abs(y) >= Math.abs(x)) {
+        // Up = Ragu (Hard)
+        void commitReview(true, Rating.Hard);
+      }
+    },
+    [calibrationRequired, commitReview, isFlipped, submitting]
   );
 
   // Keyboard shortcuts: Space (flip), 1/2/3 (confidence), ArrowLeft/ArrowRight (Salah/Benar)
@@ -695,6 +779,7 @@ export function ActiveRecall({
             Selesai:{" "}
             <strong className="text-[var(--text-primary)]">{reviewedCount}</strong>
           </span>
+          <ComboBadge combo={combo} />
           {misconceptionsCaught > 0 && (
             <span className="inline-flex items-center gap-1 rounded-md bg-[rgba(239,68,68,0.16)] px-2 py-0.5 font-mono text-[11px] font-bold text-[#ef4444]">
               <AlertTriangle className="h-3 w-3" />
@@ -849,30 +934,75 @@ export function ActiveRecall({
         </div>
       ) : (
         <div className="mx-auto w-full max-w-3xl space-y-4">
-          {/* Flip Card Container */}
-          <div style={{ perspective: 1200 }}>
+          {/* Flip Card Container — 3D Spring Flip + Tactile Drag/Swipe */}
+          <div className="relative" style={{ perspective: 1400 }}>
+            <XpFloater items={xpFloaters} className="right-5 top-3" />
             <motion.div
               key={`${currentItem.queueKey}-${isFlipped ? "back" : "front"}`}
               initial={
                 appearance.reducedMotion
                   ? { opacity: 1 }
-                  : { opacity: 0.25, rotateY: isFlipped ? -18 : 18 }
+                  : { opacity: 0.15, rotateY: isFlipped ? -90 : 90, scale: 0.98 }
               }
               animate={
                 appearance.reducedMotion
                   ? { opacity: 1 }
-                  : { opacity: 1, rotateY: 0 }
+                  : { opacity: 1, rotateY: 0, scale: 1 }
               }
-              transition={{
-                duration: appearance.reducedMotion ? 0 : 0.24,
-                ease: "easeOut",
-              }}
-              className={`min-h-[290px] flex flex-col justify-between rounded-2xl border-2 bg-[var(--surface-panel)] p-6 sm:p-8 ${
-                currentItem.isMisconceptionRetry
-                  ? "border-[#ef4444]"
-                  : "border-[var(--border-strong)]"
+              transition={
+                appearance.reducedMotion
+                  ? { duration: 0 }
+                  : {
+                      type: "spring",
+                      stiffness: 320,
+                      damping: 26,
+                      mass: 0.85,
+                    }
+              }
+              drag={isFlipped && !appearance.reducedMotion}
+              dragSnapToOrigin
+              dragElastic={0.45}
+              onDrag={handleCardDrag}
+              onDragEnd={handleCardDragEnd}
+              whileDrag={{ scale: 1.015, cursor: "grabbing" }}
+              style={{ transformStyle: "preserve-3d" }}
+              className={`relative min-h-[290px] flex flex-col justify-between rounded-2xl border-2 bg-[var(--surface-panel)] p-6 sm:p-8 transition-colors ${
+                isFlipped ? "cursor-grab active:cursor-grabbing" : ""
+              } ${
+                swipeDir === "left"
+                  ? "border-[#ef4444] bg-[rgba(239,68,68,0.08)]"
+                  : swipeDir === "up"
+                    ? "border-[#f59e0b] bg-[rgba(245,158,11,0.08)]"
+                    : swipeDir === "right"
+                      ? "border-[#22c55e] bg-[rgba(34,197,94,0.08)]"
+                      : currentItem.isMisconceptionRetry
+                        ? "border-[#ef4444]"
+                        : "border-[var(--border-strong)]"
               }`}
             >
+              {/* Directional Swipe Tint Badge */}
+              <AnimatePresence>
+                {swipeDir && (
+                  <motion.div
+                    initial={{ opacity: 0, scale: 0.9 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    exit={{ opacity: 0, scale: 0.9 }}
+                    className={`pointer-events-none absolute right-5 top-5 z-20 rounded-xl border-2 px-3 py-1 font-mono text-xs font-extrabold uppercase tracking-wider shadow-md ${
+                      swipeDir === "left"
+                        ? "border-[#ef4444] bg-[#ef4444]/15 text-[#ef4444]"
+                        : swipeDir === "up"
+                          ? "border-[#f59e0b] bg-[#f59e0b]/15 text-[#f59e0b]"
+                          : "border-[#22c55e] bg-[#22c55e]/15 text-[#22c55e]"
+                    }`}
+                  >
+                    {swipeDir === "left"
+                      ? "← Lupa (Again)"
+                      : swipeDir === "up"
+                        ? "↑ Ragu (Hard)"
+                        : "Paham (Good) →"}
+                  </motion.div>
+                )}
+              </AnimatePresence>
               {/* Card Header Meta + Edit/Delete Actions */}
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
@@ -1029,13 +1159,18 @@ export function ActiveRecall({
               </div>
 
               {/* Card Footer Status */}
-              <div className="flex items-center justify-between border-t border-[var(--border-subtle)] pt-3 text-[11px] text-[var(--text-muted)]">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-3 text-[11px] text-[var(--text-muted)]">
                 {currentNode ? (
                   <span className="font-mono">
                     Mastery node: {Math.round(currentNode.masteryScore * 100)}%
                   </span>
                 ) : (
                   <span />
+                )}
+                {isFlipped && (
+                  <span className="font-mono text-[10px] text-[var(--highlight)]">
+                    Geser kartu: ← Lupa · ↑ Ragu · → Paham
+                  </span>
                 )}
                 {selectedConfidence && (
                   <span className="font-mono font-semibold text-[var(--text-primary)] uppercase">
@@ -1067,7 +1202,10 @@ export function ActiveRecall({
                         <button
                           key={opt.id}
                           type="button"
-                          onClick={() => setSelectedConfidence(opt.id)}
+                          onClick={() => {
+                            playTick();
+                            setSelectedConfidence(opt.id);
+                          }}
                           className={`relative flex flex-col items-center justify-center gap-1 rounded-xl border px-3 py-3 text-center transition-colors ${
                             active
                               ? "border-[var(--accent-bg)] bg-[var(--accent-bg)] text-[var(--accent-fg)]"

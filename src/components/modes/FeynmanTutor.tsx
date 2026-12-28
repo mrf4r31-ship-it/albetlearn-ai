@@ -37,6 +37,7 @@ import { propagateFireCredit } from "@/lib/cognitive/fire";
 import { getSubjectPromptInstruction } from "@/lib/ai/subjectProfiles";
 import { RichContent } from "@/components/common/RichContent";
 import type { FeynmanEvaluation } from "@/app/api/ai/feynman/route";
+import { playCorrect } from "@/lib/audio/soundEngine";
 import { useSettingsStore } from "@/store/useSettingsStore";
 
 interface SpeechRecognitionAlternativeLike {
@@ -430,9 +431,11 @@ export function FeynmanTutor({
                   bktAfter * 100
                 )}% di AlbetLearnDB.`
           );
+          playCorrect(3);
           useSettingsStore
             .getState()
             .awardXp(20, "Lulus Sesi Feynman");
+          useSettingsStore.getState().recordQuestProgress("session");
         } else if (evaluation.score >= 45) {
           bktAfter = Math.min(
             Math.max(0, cognitive.bktThreshold - 0.05),

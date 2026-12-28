@@ -29,6 +29,7 @@ import {
   type PodcastScript,
   type StudyModule,
 } from "@/lib/db/dexie";
+import { playCorrect, playTick } from "@/lib/audio/soundEngine";
 import { useSettingsStore } from "@/store/useSettingsStore";
 
 interface PodcastModeProps {
@@ -181,7 +182,9 @@ export function PodcastMode({
         if (idx >= flatLines.length) {
           setIsPlaying(false);
           setIsPaused(false);
+          playCorrect(2);
           awardXp(20, "Selesai Mendengar Podcast");
+          useSettingsStore.getState().recordQuestProgress("session");
           return;
         }
 
@@ -251,6 +254,7 @@ export function PodcastMode({
   };
 
   const handleSpeedChange = (nextRate: number) => {
+    playTick();
     setRate(nextRate);
     rateRef.current = nextRate;
     if (isPlaying && !isPaused) {

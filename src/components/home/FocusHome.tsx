@@ -1,18 +1,23 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   ArrowRight,
   BarChart3,
   BookOpen,
   CalendarClock,
+  CheckCircle2,
   FileUp,
   Flame,
   Layers,
   Play,
+  Shield,
   Sparkles,
+  Swords,
+  Target,
   TrendingUp,
+  Zap,
 } from "lucide-react";
 import {
   db,
@@ -22,10 +27,24 @@ import {
   type StudyModule,
 } from "@/lib/db/dexie";
 import { SUBJECT_PROFILES } from "@/lib/ai/subjectProfiles";
+import {
+  DAILY_QUEST_TARGETS,
+  MAX_STREAK_FREEZES,
+  useSettingsStore,
+} from "@/store/useSettingsStore";
+import {
+  AnimatedProgressBar,
+  AnimatedProgressRing,
+} from "@/components/common/MotionPrimitives";
+import { playTick } from "@/lib/audio/soundEngine";
+
+export type QuickContinueTarget = "recall" | "graph" | "quiz";
 
 interface FocusHomeProps {
   modules: StudyModule[];
   onStartTodaySession: () => void;
+  onSmartContinue?: (target: QuickContinueTarget, moduleId?: string) => void;
+  onStartBossFight?: (moduleId?: string) => void;
   onSelectModule: (moduleId: string, navigateToWorkspace?: boolean) => void;
   onOpenUploadHub: () => void;
   onOpenAnalytics: () => void;
@@ -38,6 +57,16 @@ interface HomeMetrics {
   avgStabilityDays: number;
   streakDays: number;
   masteryByModule: Record<string, number>;
+  priorityModuleId: string | null;
+  activeLearningNodeCount: number;
+}
+
+function getTodayKey(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
 }
 
 function computeStreakDays(logs: StudyLog[]): number {
@@ -52,7 +81,6 @@ function computeStreakDays(logs: StudyLog[]): number {
   const cursor = new Date();
   cursor.setHours(0, 0, 0, 0);
 
-  // Allow counting from yesterday if user hasn't studied today yet
   const todayKey = `${cursor.getFullYear()}-${cursor.getMonth()}-${cursor.getDate()}`;
   if (!dayKeys.has(todayKey)) {
     cursor.setDate(cursor.getDate() - 1);
@@ -70,17 +98,23 @@ function computeStreakDays(logs: StudyLog[]): number {
 export function FocusHome({
   modules,
   onStartTodaySession,
+  onSmartContinue,
+  onStartBossFight,
   onSelectModule,
   onOpenUploadHub,
   onOpenAnalytics,
   onQuickLoadDemo,
 }: FocusHomeProps) {
+  const gamification = useSettingsStore((s) => s.gamification);
+
   const [metrics, setMetrics] = useState<HomeMetrics>({
     dueCardsToday: 0,
     misconceptionNodes: 0,
     avgStabilityDays: 0,
     streakDays: 0,
     masteryByModule: {},
+    priorityModuleId: null,
+    activeLearningNodeCount: 0,
   });
   const [loadingDemo, setLoadingDemo] = useState(false);
 
@@ -102,6 +136,9 @@ export function FocusHome({
     ).length;
 
     const misconceptionNodes = nodes.filter((n) => n.hasMisconception).length;
+    const activeLearningNodes = nodes.filter(
+      (n) => n.unlocked && n.masteryScore < 0.85
+    );
 
     const reviewedCards = cards.filter((c) => c.stability > 0);
     const avgStabilityDays =
@@ -128,14 +165,19 @@ export function FocusHome({
         stats.count > 0 ? Math.round((stats.sum / stats.count) * 100) : 0;
     }
 
+    const priorityModuleId =
+      activeLearningNodes[0]?.moduleId ?? modules[0]?.id ?? null;
+
     return {
       dueCardsToday,
       misconceptionNodes,
       avgStabilityDays,
-      streakDays: computeStreakDays(logs),
+      streakDays: Math.max(computeStreakDays(logs), gamification.streakDays),
       masteryByModule,
+      priorityModuleId,
+      activeLearningNodeCount: activeLearningNodes.length,
     };
-  }, []);
+  }, [gamification.streakDays, modules]);
 
   useEffect(() => {
     let active = true;
@@ -149,10 +191,100 @@ export function FocusHome({
     };
   }, [loadMetrics, modules]);
 
-  const totalActionItems = metrics.dueCardsToday + metrics.misconceptionNodes;
+  const todayKey = useMemo(() => getTodayKey(), []);
+  const questsToday =
+    gamification.dailyQuests?.dateKey === todayKey
+      ? gamification.dailyQuests
+      : {
+          dateKey: todayKey,
+          cardsReviewed: 0,
+          quizAnswered: 0,
+          focusSessions: 0,
+          rewardClaimed: false,
+        };
+
+  const questItems = [
+    {
+      id: "cards",
+      label: "Review 5 kartu Flashcard",
+      current: Math.min(
+        DAILY_QUEST_TARGETS.cardsReviewed,
+        questsToday.cardsReviewed
+      ),
+      target: DAILY_QUEST_TARGETS.cardsReviewed,
+      done: questsToday.cardsReviewed >= DAILY_QUEST_TARGETS.cardsReviewed,
+    },
+    {
+      id: "quiz",
+      label: "Jawab 5 soal Kuis / Boss Fight",
+      current: Math.min(
+        DAILY_QUEST_TARGETS.quizAnswered,
+        questsToday.quizAnswered
+      ),
+      target: DAILY_QUEST_TARGETS.quizAnswered,
+      done: questsToday.quizAnswered >= DAILY_QUEST_TARGETS.quizAnswered,
+    },
+    {
+      id: "session",
+      label: "1 sesi Blurting / Catatan / Podcast",
+      current: Math.min(
+        DAILY_QUEST_TARGETS.focusSessions,
+        questsToday.focusSessions
+      ),
+      target: DAILY_QUEST_TARGETS.focusSessions,
+      done: questsToday.focusSessions >= DAILY_QUEST_TARGETS.focusSessions,
+    },
+  ];
+  const questsDoneCount = questItems.filter((q) => q.done).length;
+  const questOverallPct = Math.round((questsDoneCount / questItems.length) * 100);
+
+  // Smart 3-minute recommendation logic
+  const smartPlan = useMemo<{
+    target: QuickContinueTarget;
+    badge: string;
+    subtitle: string;
+  }>(() => {
+    if (metrics.dueCardsToday > 0 || metrics.misconceptionNodes > 0) {
+      return {
+        target: "recall",
+        badge: "Prioritas · Flashcard Jatuh Tempo",
+        subtitle: `${metrics.dueCardsToday} kartu FSRS & ${metrics.misconceptionNodes} miskonsepsi siap ditinjau kilat.`,
+      };
+    }
+    if (metrics.activeLearningNodeCount > 0) {
+      return {
+        target: "graph",
+        badge: "Prioritas · Skill Tree Aktif",
+        subtitle: `${metrics.activeLearningNodeCount} node konsep aktif menunggu dikuasai di Peta Belajar.`,
+      };
+    }
+    return {
+      target: "quiz",
+      badge: "Prioritas · Kuis Adaptif Cepat",
+      subtitle: "Uji ketajaman ingatan Anda lewat sesi kuis singkat berhadiah XP.",
+    };
+  }, [
+    metrics.activeLearningNodeCount,
+    metrics.dueCardsToday,
+    metrics.misconceptionNodes,
+  ]);
+
+  const handleSmartContinue = () => {
+    playTick();
+    if (smartPlan.target === "recall") {
+      onStartTodaySession();
+      return;
+    }
+    if (onSmartContinue) {
+      onSmartContinue(smartPlan.target, metrics.priorityModuleId ?? undefined);
+    } else {
+      onStartTodaySession();
+    }
+  };
 
   const handleDemoClick = async () => {
     if (loadingDemo) return;
+    playTick();
     setLoadingDemo(true);
     try {
       await onQuickLoadDemo();
@@ -162,39 +294,74 @@ export function FocusHome({
   };
 
   return (
-    <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-6 px-4 py-6 sm:px-8 sm:py-8">
-      {/* Hero Focus Card */}
-      <section className="rounded-2xl border-2 border-[var(--border-strong)] bg-[var(--surface-panel)] p-6 sm:p-8">
-        <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
+    <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-5 px-4 py-6 sm:px-8 sm:py-7">
+      {/* Primary Action Hero: "Lanjut Belajar · 3 Menit" */}
+      <section className="rounded-2xl border-2 border-[var(--border-strong)] bg-[var(--surface-panel)] p-5 sm:p-7 shadow-lg shadow-blue-950/15">
+        <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
           <div className="space-y-2">
-            <span className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase tracking-widest text-[var(--text-secondary)]">
-              <Sparkles className="h-3 w-3 text-[var(--text-primary)]" />
-              <span>Focus Home · AlbetLearn.ai v2.0</span>
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase tracking-widest text-[var(--highlight)]">
+                <Sparkles className="h-3 w-3" />
+                <span>Focus Home · AlbetLearn.ai</span>
+              </span>
+              {modules.length > 0 && (
+                <span className="rounded-md border border-[var(--highlight)]/35 bg-[var(--accent-soft)] px-2 py-0.5 font-mono text-[10px] font-bold text-[var(--highlight)]">
+                  {smartPlan.badge}
+                </span>
+              )}
+            </div>
+
             <h1 className="text-2xl font-black tracking-tight text-[var(--text-primary)] sm:text-3xl">
               {modules.length === 0
                 ? "Siap Memulai Belajar Adaptif?"
-                : totalActionItems > 0
-                  ? `${metrics.dueCardsToday} Kartu Jatuh Tempo & ${metrics.misconceptionNodes} Miskonsepsi`
-                  : "Semua Target Hari Ini Terkendali!"}
+                : "Lanjut Belajar · 3 Menit"}
             </h1>
             <p className="max-w-xl text-sm text-[var(--text-secondary)]">
               {modules.length === 0
-                ? "Unggah materi PDF, DOCX, teks, atau foto catatan — atau muat Modul Demo Instan untuk langsung merasakan 5 mode belajar adaptif."
-                : "Satu tombol menggabungkan kartu FSRS jatuh tempo dan node miskonsepsi merah lintas semua modul Anda."}
+                ? "Unggah PDF (teks/scan OCR), DOCX, slide PPTX, atau muat Modul Demo Instan untuk merasakan belajar adaptif berbasis bukti."
+                : smartPlan.subtitle}
             </p>
           </div>
 
-          <div className="flex flex-col gap-2 sm:shrink-0">
+          <div className="flex flex-col gap-2 lg:shrink-0 lg:min-w-[240px]">
             {modules.length > 0 ? (
-              <button
-                type="button"
-                onClick={onStartTodaySession}
-                className="inline-flex items-center justify-center gap-2.5 rounded-xl border border-[var(--accent-bg)] bg-[var(--accent-bg)] px-6 py-3.5 text-sm font-black text-[var(--accent-fg)] transition-opacity hover:opacity-90"
-              >
-                <Play className="h-4 w-4 fill-current" />
-                <span>Mulai Sesi Hari Ini</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  data-testid="smart-continue-btn"
+                  onClick={handleSmartContinue}
+                  className="inline-flex items-center justify-center gap-2.5 rounded-xl border border-[var(--accent-bg)] bg-[var(--accent-bg)] px-5 py-3.5 text-sm font-black text-[var(--accent-fg)] shadow-md shadow-blue-950/25 transition-opacity hover:opacity-90"
+                >
+                  <Play className="h-4 w-4 fill-current" />
+                  <span>Lanjut Belajar · 3 Menit</span>
+                </button>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playTick();
+                      onStartTodaySession();
+                    }}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-bg)] px-3 py-2 text-xs font-bold text-[var(--text-primary)] hover:border-[var(--highlight)]"
+                  >
+                    <Zap className="h-3.5 w-3.5 text-[var(--highlight)]" />
+                    <span>Mulai Sesi Hari Ini</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playTick();
+                      onStartBossFight?.(
+                        metrics.priorityModuleId ?? modules[0]?.id
+                      );
+                    }}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--highlight)]/45 bg-[var(--accent-soft)] px-3 py-2 text-xs font-bold text-[var(--highlight)] hover:bg-[var(--accent-bg)] hover:text-[var(--accent-fg)]"
+                  >
+                    <Swords className="h-3.5 w-3.5" />
+                    <span>Boss Fight</span>
+                  </button>
+                </div>
+              </>
             ) : (
               <button
                 type="button"
@@ -213,7 +380,7 @@ export function FocusHome({
               <button
                 type="button"
                 onClick={onOpenUploadHub}
-                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-bg)] px-3.5 py-2 text-xs font-bold text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-3.5 py-2 text-xs font-semibold text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
               >
                 <FileUp className="h-3.5 w-3.5" />
                 <span>Upload Materi</span>
@@ -231,10 +398,10 @@ export function FocusHome({
         </div>
 
         {/* 4 Key Focus Metrics */}
-        <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
           <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] p-3.5">
             <div className="flex items-center gap-1.5 font-mono text-[10px] uppercase text-[var(--text-muted)]">
-              <CalendarClock className="h-3.5 w-3.5" />
+              <CalendarClock className="h-3.5 w-3.5 text-[var(--highlight)]" />
               <span>Jatuh Tempo</span>
             </div>
             <div className="mt-1 font-mono text-2xl font-black text-[var(--text-primary)]">
@@ -247,7 +414,7 @@ export function FocusHome({
 
           <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] p-3.5">
             <div className="flex items-center gap-1.5 font-mono text-[10px] uppercase text-[var(--text-muted)]">
-              <TrendingUp className="h-3.5 w-3.5" />
+              <TrendingUp className="h-3.5 w-3.5 text-[var(--highlight)]" />
               <span>Memory Stability</span>
             </div>
             <div className="mt-1 font-mono text-2xl font-black text-[var(--text-primary)]">
@@ -262,9 +429,18 @@ export function FocusHome({
           </div>
 
           <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] p-3.5">
-            <div className="flex items-center gap-1.5 font-mono text-[10px] uppercase text-[var(--text-muted)]">
-              <Flame className="h-3.5 w-3.5 text-[#f59e0b]" />
-              <span>Streak Harian</span>
+            <div className="flex items-center justify-between gap-1 font-mono text-[10px] uppercase text-[var(--text-muted)]">
+              <span className="inline-flex items-center gap-1">
+                <Flame className="h-3.5 w-3.5 text-[var(--highlight)]" />
+                <span>Streak</span>
+              </span>
+              <span
+                title="Streak Freeze melindungi streak jika terlewat 1 hari"
+                className="inline-flex items-center gap-0.5 rounded bg-[var(--accent-soft)] px-1.5 py-0.5 text-[9px] font-bold text-[var(--highlight)]"
+              >
+                <Shield className="h-2.5 w-2.5" />
+                {gamification.streakFreezes}/{MAX_STREAK_FREEZES}
+              </span>
             </div>
             <div className="mt-1 font-mono text-2xl font-black text-[var(--text-primary)]">
               {metrics.streakDays}
@@ -273,7 +449,7 @@ export function FocusHome({
               </span>
             </div>
             <div className="text-[11px] text-[var(--text-secondary)]">
-              konsistensi belajar
+              Freeze pelindung aktif
             </div>
           </div>
 
@@ -306,6 +482,86 @@ export function FocusHome({
         </div>
       </section>
 
+      {/* Daily Quests (3 Misi Harian Otomatis) */}
+      <section
+        data-testid="daily-quests-card"
+        className="rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-panel)] p-5"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <AnimatedProgressRing
+              percent={questOverallPct}
+              size={46}
+              strokeWidth={4}
+              label={`${questsDoneCount}/3`}
+            />
+            <div>
+              <div className="flex items-center gap-2">
+                <Target className="h-4 w-4 text-[var(--highlight)]" />
+                <h2 className="text-sm font-extrabold text-[var(--text-primary)]">
+                  Daily Quests · Misi Harian
+                </h2>
+              </div>
+              <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+                {questsToday.rewardClaimed
+                  ? "Semua 3 misi hari ini tuntas! Bonus +50 XP & +1 Streak Freeze telah diklaim."
+                  : "Selesaikan 3/3 misi hari ini untuk bonus +50 XP & +1 Streak Freeze."}
+              </p>
+            </div>
+          </div>
+
+          <span
+            className={`rounded-lg border px-2.5 py-1 font-mono text-[10px] font-bold uppercase ${
+              questsToday.rewardClaimed
+                ? "border-[#22c55e]/50 bg-[#22c55e]/15 text-[#22c55e]"
+                : "border-[var(--highlight)]/40 bg-[var(--accent-soft)] text-[var(--highlight)]"
+            }`}
+          >
+            {questsToday.rewardClaimed
+              ? "3/3 Selesai · Diklaim"
+              : "Reward: +50 XP + 1 Freeze"}
+          </span>
+        </div>
+
+        <div className="mt-4 grid gap-3 sm:grid-cols-3">
+          {questItems.map((quest) => {
+            const pct = Math.round((quest.current / quest.target) * 100);
+            return (
+              <div
+                key={quest.id}
+                className={`rounded-xl border p-3.5 space-y-2 transition-colors ${
+                  quest.done
+                    ? "border-[#22c55e]/45 bg-[#22c55e]/8"
+                    : "border-[var(--border-subtle)] bg-[var(--surface-bg)]"
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="font-bold text-[var(--text-primary)] leading-snug">
+                    {quest.label}
+                  </span>
+                  {quest.done ? (
+                    <CheckCircle2 className="h-4 w-4 shrink-0 text-[#22c55e]" />
+                  ) : (
+                    <span className="shrink-0 font-mono text-[11px] font-bold text-[var(--highlight)]">
+                      {quest.current}/{quest.target}
+                    </span>
+                  )}
+                </div>
+                <AnimatedProgressBar
+                  percent={pct}
+                  heightClass="h-1.5"
+                  colorClass={
+                    quest.done
+                      ? "bg-[#22c55e]"
+                      : "bg-gradient-to-r from-[#2563eb] to-[#38bdf8]"
+                  }
+                />
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
       {/* Module Library Quick Grid */}
       <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-5 sm:p-6">
         <div className="flex items-center justify-between gap-3">
@@ -314,8 +570,8 @@ export function FocusHome({
               Daftar Modul Anda ({modules.length})
             </h2>
             <p className="text-xs text-[var(--text-secondary)]">
-              Pilih modul untuk membuka peta konsep, kartu FSRS, kuis, Feynman,
-              atau Cram H-1.
+              Pilih modul untuk membuka Skill Tree, Catatan Cornell, Kuis &amp;
+              Boss Fight, atau Flashcard FSRS.
             </p>
           </div>
           <button
@@ -351,7 +607,7 @@ export function FocusHome({
                   key={mod.id}
                   type="button"
                   onClick={() => onSelectModule(mod.id, true)}
-                  className="group flex flex-col justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] p-4 text-left transition-colors hover:border-[var(--accent-bg)]"
+                  className="group flex flex-col justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] p-4 text-left transition-colors hover:border-[var(--highlight)]"
                 >
                   <div>
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -363,7 +619,7 @@ export function FocusHome({
                           {mod.sourceType}
                         </span>
                       </div>
-                      <ArrowRight className="h-4 w-4 text-[var(--text-muted)] transition-transform group-hover:translate-x-0.5 group-hover:text-[var(--text-primary)]" />
+                      <ArrowRight className="h-4 w-4 text-[var(--text-muted)] transition-transform group-hover:translate-x-0.5 group-hover:text-[var(--highlight)]" />
                     </div>
 
                     <h3 className="mt-2.5 text-sm font-bold text-[var(--text-primary)] line-clamp-2">
@@ -390,12 +646,10 @@ export function FocusHome({
                         Mastery {masteryPct}%
                       </span>
                     </div>
-                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--border-subtle)]">
-                      <div
-                        className="h-full rounded-full bg-[var(--accent-bg)] transition-all"
-                        style={{ width: `${Math.max(4, masteryPct)}%` }}
-                      />
-                    </div>
+                    <AnimatedProgressBar
+                      percent={Math.max(4, masteryPct)}
+                      heightClass="h-1.5"
+                    />
                   </div>
                 </button>
               );

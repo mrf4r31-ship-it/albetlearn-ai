@@ -50,6 +50,11 @@ import {
 import { RichContent } from "@/components/common/RichContent";
 import { SpeakButton } from "@/components/common/SpeakButton";
 import { ContextualExplain } from "@/components/common/ContextualExplain";
+import {
+  XpFloater,
+  type XpFloatItem,
+} from "@/components/common/MotionPrimitives";
+import { playNodeUnlock, playTick } from "@/lib/audio/soundEngine";
 import { useSettingsStore } from "@/store/useSettingsStore";
 
 interface GraphNodeData extends Record<string, unknown> {
@@ -58,6 +63,7 @@ interface GraphNodeData extends Record<string, unknown> {
   masteryPercent: number;
   bktThresholdPercent: number;
   selected: boolean;
+  justMastered: boolean;
 }
 
 type ConceptFlowNode = Node<GraphNodeData, "conceptNode">;
@@ -70,6 +76,7 @@ const STATUS_STYLES: Record<
     badgeBg: string;
     badgeText: string;
     barColor: string;
+    glowShadow?: string;
   }
 > = {
   mastered: {
@@ -78,13 +85,15 @@ const STATUS_STYLES: Record<
     badgeBg: "rgba(34, 197, 94, 0.16)",
     badgeText: "#22c55e",
     barColor: "#22c55e",
+    glowShadow: "0 0 20px rgba(34, 197, 94, 0.18)",
   },
   learning: {
-    label: "Learning",
-    borderColor: "#eab308",
-    badgeBg: "rgba(234, 179, 8, 0.16)",
-    badgeText: "#eab308",
-    barColor: "#eab308",
+    label: "Aktif",
+    borderColor: "#38bdf8",
+    badgeBg: "rgba(56, 189, 248, 0.16)",
+    badgeText: "#38bdf8",
+    barColor: "#38bdf8",
+    glowShadow: "0 0 16px rgba(56, 189, 248, 0.14)",
   },
   misconception: {
     label: "Miskonsepsi",
@@ -94,11 +103,11 @@ const STATUS_STYLES: Record<
     barColor: "#ef4444",
   },
   locked: {
-    label: "Locked",
-    borderColor: "#71717a",
-    badgeBg: "rgba(113, 113, 122, 0.16)",
-    badgeText: "#a1a1aa",
-    barColor: "#71717a",
+    label: "Terkunci",
+    borderColor: "#475569",
+    badgeBg: "rgba(71, 85, 105, 0.2)",
+    badgeText: "#94a3b8",
+    barColor: "#475569",
   },
 };
 
@@ -124,16 +133,29 @@ function StatusIcon({
 const ConceptGraphNode = memo(function ConceptGraphNode({
   data,
 }: NodeProps<ConceptFlowNode>) {
-  const { concept, status, masteryPercent, selected } = data;
+  const { concept, status, masteryPercent, selected, justMastered } = data;
   const style = STATUS_STYLES[status];
 
   return (
     <div
-      className={`w-[236px] rounded-xl border-2 bg-[var(--surface-panel)] px-3.5 py-3 shadow-sm transition-transform ${
-        status === "locked" ? "opacity-75" : ""
+      className={`relative w-[236px] rounded-xl border-2 bg-[var(--surface-panel)] px-3.5 py-3 shadow-sm transition-all ${
+        status === "locked" ? "opacity-65 grayscale-[30%]" : ""
       } ${selected ? "ring-2 ring-[var(--accent-bg)] ring-offset-2 ring-offset-[var(--surface-bg)]" : ""}`}
-      style={{ borderColor: style.borderColor }}
+      style={{
+        borderColor: style.borderColor,
+        boxShadow: style.glowShadow,
+      }}
     >
+      {/* Skill Tree Mastery Ripple Effect */}
+      {justMastered && (
+        <motion.span
+          aria-hidden="true"
+          initial={{ scale: 0.96, opacity: 0.9 }}
+          animate={{ scale: 1.18, opacity: 0 }}
+          transition={{ duration: 1.1, ease: "easeOut" }}
+          className="pointer-events-none absolute -inset-1 rounded-2xl border-2 border-[#22c55e]"
+        />
+      )}
       <Handle
         type="target"
         position={Position.Top}
@@ -318,6 +340,9 @@ export function KnowledgeGraph({
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [markingId, setMarkingId] = useState<string | null>(null);
   const [fireToast, setFireToast] = useState<FirePropagationResult | null>(null);
+  const [recentlyMasteredIds, setRecentlyMasteredIds] = useState<string[]>([]);
+  const [xpFloaters, setXpFloaters] = useState<XpFloatItem[]>([]);
+  const floaterSeqRef = useRef(0);
 
   // Edit Node inline state
   const [editingNodeId, setEditingNodeId] = useState<string | null>(null);
@@ -433,10 +458,11 @@ export function KnowledgeGraph({
             masteryPercent: Math.round(node.masteryScore * 100),
             bktThresholdPercent: Math.round(cognitive.bktThreshold * 100),
             selected: selectedNodeId === node.id,
+            justMastered: recentlyMasteredIds.includes(node.id),
           },
         };
       }),
-    [nodes, nodeMetaMap, cognitive.bktThreshold, selectedNodeId]
+    [nodes, nodeMetaMap, cognitive.bktThreshold, selectedNodeId, recentlyMasteredIds]
   );
 
   const flowEdges: Edge[] = useMemo(
@@ -450,8 +476,8 @@ export function KnowledgeGraph({
             : sourceStatus === "misconception"
               ? "#ef4444"
               : targetUnlocked
-                ? "#eab308"
-                : "#71717a";
+                ? "#38bdf8"
+                : "#475569";
 
         return {
           id: edge.id,
@@ -479,7 +505,13 @@ export function KnowledgeGraph({
           labelBgBorderRadius: 4,
           style: {
             stroke,
-            strokeWidth: sourceStatus === "mastered" ? 2.2 : 1.6,
+            strokeWidth:
+              sourceStatus === "mastered"
+                ? 2.6
+                : targetUnlocked
+                  ? 2
+                  : 1.4,
+            strokeDasharray: !targetUnlocked ? "5 5" : undefined,
           },
           markerEnd: {
             type: MarkerType.ArrowClosed,
@@ -672,6 +704,32 @@ export function KnowledgeGraph({
       setEdges(modEdges);
       await onDataUpdated();
 
+      // Skill Tree unlock chime + ripple + XP + badge
+      playNodeUnlock();
+      const rippled = [
+        node.id,
+        ...fireResult.affectedNodes
+          .filter((a) => a.newMastery >= cognitive.bktThreshold)
+          .map((a) => a.nodeId),
+      ];
+      setRecentlyMasteredIds(rippled);
+      window.setTimeout(() => {
+        setRecentlyMasteredIds([]);
+      }, 1500);
+
+      const settingsState = useSettingsStore.getState();
+      const xpRes = settingsState.awardXp(20, "Node Mastered!");
+      settingsState.unlockBadge("mastery-pioneer");
+      settingsState.recordQuestProgress("session");
+      const fid = ++floaterSeqRef.current;
+      setXpFloaters((prev) => [
+        ...prev.slice(-3),
+        { id: fid, amount: xpRes.awardedAmount, label: "Mastered" },
+      ]);
+      window.setTimeout(() => {
+        setXpFloaters((prev) => prev.filter((item) => item.id !== fid));
+      }, 1100);
+
       if (fireResult.applied) {
         setFireToast(fireResult);
       }
@@ -788,11 +846,13 @@ export function KnowledgeGraph({
         </div>
       ) : (
         <div className="albet-flow relative h-[440px] sm:h-[540px] lg:h-[600px] w-full overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-bg)] touch-none">
+          <XpFloater items={xpFloaters} className="right-6 top-5" />
           <ReactFlow
             nodes={flowNodes}
             edges={flowEdges}
             nodeTypes={NODE_TYPES}
             onNodeClick={(_, clickedNode) => {
+              playTick();
               setSelectedNodeId(clickedNode.id);
               setEditingNodeId(null);
             }}

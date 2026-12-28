@@ -1,21 +1,25 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { MotionConfig } from "framer-motion";
+import { AnimatePresence, MotionConfig, motion } from "framer-motion";
 import {
   AlertCircle,
   Award,
   BarChart3,
   BrainCircuit,
   ChevronDown,
+  ChevronRight,
   Compass,
   FileUp,
   Flame,
   Home,
+  Layers2,
   Maximize2,
   Minimize2,
   SlidersHorizontal,
   Sparkles,
+  Volume2,
+  VolumeX,
   WifiOff,
   X,
 } from "lucide-react";
@@ -37,7 +41,10 @@ import { ModeIcon } from "@/components/shell/ModeIcon";
 import { ModeWorkspace, type DbSnapshot } from "@/components/shell/ModeWorkspace";
 import { SettingsStudio } from "@/components/settings/SettingsStudio";
 import { UploadHub } from "@/components/ingest/UploadHub";
-import { FocusHome } from "@/components/home/FocusHome";
+import {
+  FocusHome,
+  type QuickContinueTarget,
+} from "@/components/home/FocusHome";
 import { StudyAnalytics } from "@/components/analytics/StudyAnalytics";
 import { AuthProvider, useAuth } from "@/components/auth/AuthProvider";
 import { AuthModal } from "@/components/auth/AuthModal";
@@ -45,6 +52,10 @@ import { AccountMenu } from "@/components/auth/AccountMenu";
 import { QuickOnboardingModal } from "@/components/onboarding/QuickOnboardingModal";
 import { LandingShowcase } from "@/components/landing/LandingShowcase";
 import { XpToast } from "@/components/common/XpToast";
+import {
+  ensureAudioUnlockListeners,
+  playTick,
+} from "@/lib/audio/soundEngine";
 
 const WORKSPACE_ENTERED_KEY = "albetlearn-entered-workspace-v1";
 
@@ -97,6 +108,11 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
 
   const [activeView, setActiveView] = useState<ShellView>("landing");
   const [selectedMode, setSelectedMode] = useState<WorkspaceTabId>("graph");
+  const [studioOpen, setStudioOpen] = useState(false);
+  const [mobileStudioOpen, setMobileStudioOpen] = useState(false);
+  const [quizLaunchPreset, setQuizLaunchPreset] = useState<
+    "standard" | "boss"
+  >("standard");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTabId>("modes");
 
@@ -106,10 +122,36 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
   const [focusNodeId, setFocusNodeId] = useState<string | null>(null);
   const [allModulesRecall, setAllModulesRecall] = useState(false);
 
-  // Rehydrate Zustand persisted settings safely on client mount (avoids SSR mismatch)
+  // Rehydrate Zustand persisted settings safely on client mount & unlock Web Audio on first click
   useEffect(() => {
     void useSettingsStore.persist.rehydrate();
+    ensureAudioUnlockListeners();
   }, []);
+
+  // Global keyboard shortcut 'Z' to toggle Zen / Focus Mode (safe outside text inputs)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key.toLowerCase() !== "z") return;
+      const target = e.target;
+      if (
+        target instanceof HTMLElement &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (activeView === "landing" || settingsOpen) return;
+      e.preventDefault();
+      playTick();
+      const currentZen = useSettingsStore.getState().appearance.zenMode;
+      updateAppearance({ zenMode: !currentZen });
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [activeView, settingsOpen, updateAppearance]);
 
   // Restore workspace view for returning users unless explicitly visiting a landing anchor (#fitur, etc.)
   useEffect(() => {
@@ -286,11 +328,119 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
   };
 
   const handleSelectMode = (mode: WorkspaceTabId) => {
+    playTick();
     setSelectedMode(mode);
     setAllModulesRecall(false);
+    setMobileStudioOpen(false);
     if (mode !== "recall") setFocusNodeId(null);
+    if (mode !== "quiz") setQuizLaunchPreset("standard");
+    if (
+      mode === "podcast" ||
+      mode === "blurting" ||
+      mode === "feynman" ||
+      mode === "cram" ||
+      mode === "source" ||
+      mode === "capture"
+    ) {
+      setStudioOpen(true);
+    }
     setActiveView("mode");
   };
+
+  const handleSmartContinue = (
+    target: QuickContinueTarget,
+    moduleId?: string
+  ) => {
+    if (moduleId) setActiveModuleId(moduleId);
+    setQuizLaunchPreset("standard");
+    if (target === "recall") {
+      handleStartTodaySession();
+      return;
+    }
+    if (target === "graph" && !learningModes.graph) {
+      useSettingsStore.getState().setLearningModes({ graph: true });
+    }
+    if (target === "quiz" && !learningModes.quiz) {
+      useSettingsStore.getState().setLearningModes({ quiz: true });
+    }
+    handleSelectMode(target);
+  };
+
+  const handleStartBossFight = (moduleId?: string) => {
+    if (moduleId) setActiveModuleId(moduleId);
+    if (!learningModes.quiz) {
+      useSettingsStore.getState().setLearningModes({ quiz: true });
+    }
+    setQuizLaunchPreset("boss");
+    setSelectedMode("quiz");
+    setAllModulesRecall(false);
+    setActiveView("mode");
+  };
+
+  const coreNavItems = useMemo(() => {
+    const items: {
+      id: WorkspaceTabId;
+      label: string;
+      ariaLabel: string;
+    }[] = [];
+    if (learningModes.graph) {
+      items.push({
+        id: "graph",
+        label: "Belajar",
+        ariaLabel: "Belajar — Knowledge Graph & FIRe",
+      });
+    }
+    items.push({
+      id: "notes",
+      label: "Catatan",
+      ariaLabel: "Catatan",
+    });
+    if (learningModes.quiz) {
+      items.push({
+        id: "quiz",
+        label: "Kuis",
+        ariaLabel: "Kuis — Interleaved Quiz & Diagnosis",
+      });
+    }
+    if (learningModes.recall) {
+      items.push({
+        id: "recall",
+        label: "Flashcard",
+        ariaLabel: "Flashcard — Active Recall FSRS",
+      });
+    }
+    return items;
+  }, [learningModes.graph, learningModes.quiz, learningModes.recall]);
+
+  const studioNavItems = useMemo(() => {
+    const items: {
+      id: WorkspaceTabId;
+      label: string;
+      ariaLabel: string;
+    }[] = [
+      { id: "podcast", label: "Podcast", ariaLabel: "Podcast" },
+      { id: "blurting", label: "Blurting", ariaLabel: "Blurting" },
+    ];
+    if (learningModes.feynman) {
+      items.push({
+        id: "feynman",
+        label: "Esai",
+        ariaLabel: "Esai — Feynman Voice & Socratic AI",
+      });
+    }
+    if (learningModes.cram) {
+      items.push({
+        id: "cram",
+        label: "Mode H-1",
+        ariaLabel: "Mode H-1 — Fast-Recall Cram H-1",
+      });
+    }
+    items.push(
+      { id: "source", label: "Sumber", ariaLabel: "Sumber" },
+      { id: "capture", label: "Tempel", ariaLabel: "Tempel" }
+    );
+    return items;
+  }, [learningModes.cram, learningModes.feynman]);
 
   const handlePracticeNode = (nodeId: string) => {
     setAllModulesRecall(false);
@@ -461,74 +611,122 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
                 </button>
               </div>
 
-              {/* Workspace Study Tools: Catatan, Sumber, Tempel, Podcast, Blurting */}
+              {/* 4 Mode Inti: Belajar, Catatan, Kuis, Flashcard */}
               <div className="space-y-1">
                 <div className="px-2 pb-1 font-mono text-[10px] font-semibold uppercase tracking-widest text-[var(--highlight)]">
-                  Ruang Materi ({STUDY_TOOL_TABS.length})
+                  Mode Inti ({coreNavItems.length})
                 </div>
-                {STUDY_TOOL_TABS.map((tool) => {
+                {coreNavItems.map((item) => {
                   const isActive =
-                    activeView === "mode" && activeMode === tool.id;
+                    activeView === "mode" && activeMode === item.id;
                   return (
                     <button
-                      key={tool.id}
+                      key={item.id}
                       type="button"
-                      onClick={() => handleSelectMode(tool.id)}
-                      className={`group flex w-full items-center gap-2.5 rounded-xl border px-2.5 py-2 text-left transition-colors ${
+                      aria-label={item.ariaLabel}
+                      onClick={() => handleSelectMode(item.id)}
+                      className={`relative group flex w-full items-center gap-2.5 rounded-xl border px-2.5 py-2 text-left transition-colors ${
                         isActive
-                          ? "border-[var(--accent-bg)] bg-[var(--accent-bg)] text-[var(--accent-fg)]"
+                          ? "border-[var(--accent-bg)] text-[var(--accent-fg)]"
                           : "border-transparent bg-transparent text-[var(--text-secondary)] hover:border-[var(--border-subtle)] hover:bg-[var(--surface-elevated)] hover:text-[var(--text-primary)]"
                       }`}
                     >
+                      {isActive && (
+                        <motion.span
+                          layoutId="sidebar-active-pill"
+                          transition={{
+                            type: "spring",
+                            stiffness: 380,
+                            damping: 30,
+                          }}
+                          className="absolute inset-0 rounded-xl bg-[var(--accent-bg)]"
+                        />
+                      )}
                       <ModeIcon
-                        mode={tool.id}
-                        className="h-4 w-4 shrink-0"
+                        mode={item.id}
+                        className="relative z-10 h-4 w-4 shrink-0"
                         strokeWidth={isActive ? 2.25 : 1.9}
                       />
-                      <span className="truncate text-xs font-semibold">
-                        {tool.label}
+                      <span className="relative z-10 truncate text-xs font-bold">
+                        {item.label}
                       </span>
                     </button>
                   );
                 })}
               </div>
 
+              {/* Studio Collapsible Group: Podcast, Blurting, Esai, Mode H-1, Sumber, Tempel */}
               <div className="space-y-1">
-                <div className="px-2 pb-1 font-mono text-[10px] font-semibold uppercase tracking-widest text-[var(--text-muted)]">
-                  Mode Belajar ({enabledModes.length}/5)
-                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    playTick();
+                    setStudioOpen((prev) => !prev);
+                  }}
+                  aria-expanded={studioOpen}
+                  aria-label="Toggle grup Studio"
+                  className="flex w-full items-center justify-between rounded-xl border border-[var(--border-subtle)]/70 bg-[var(--surface-bg)]/60 px-2.5 py-2 text-left transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                >
+                  <span className="inline-flex items-center gap-2 font-mono text-[10px] font-bold uppercase tracking-widest text-[var(--text-secondary)]">
+                    <Layers2 className="h-3.5 w-3.5 text-[var(--highlight)]" />
+                    <span>Studio ({studioNavItems.length})</span>
+                  </span>
+                  {studioOpen ? (
+                    <ChevronDown className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                  ) : (
+                    <ChevronRight className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                  )}
+                </button>
 
-                {enabledModes.length === 0 ? (
-                  <div className="rounded-xl border border-dashed border-[var(--border-subtle)] px-3 py-4 text-xs text-[var(--text-muted)]">
-                    Tidak ada mode aktif. Aktifkan di Settings Studio.
-                  </div>
-                ) : (
-                  enabledModes.map((mode) => {
-                    const isActive =
-                      activeView === "mode" && activeMode === mode.id;
-                    return (
-                      <button
-                        key={mode.id}
-                        type="button"
-                        onClick={() => handleSelectMode(mode.id)}
-                        className={`group flex w-full items-center gap-2.5 rounded-xl border px-2.5 py-2 text-left transition-colors ${
-                          isActive
-                            ? "border-[var(--accent-bg)] bg-[var(--accent-bg)] text-[var(--accent-fg)]"
-                            : "border-transparent bg-transparent text-[var(--text-secondary)] hover:border-[var(--border-subtle)] hover:bg-[var(--surface-elevated)] hover:text-[var(--text-primary)]"
-                        }`}
-                      >
-                        <ModeIcon
-                          mode={mode.id}
-                          className="h-4 w-4 shrink-0"
-                          strokeWidth={isActive ? 2.25 : 1.9}
-                        />
-                        <span className="truncate text-xs font-semibold">
-                          {mode.label}
-                        </span>
-                      </button>
-                    );
-                  })
-                )}
+                <AnimatePresence initial={false}>
+                  {studioOpen && (
+                    <motion.div
+                      initial={{ opacity: 0, height: 0 }}
+                      animate={{ opacity: 1, height: "auto" }}
+                      exit={{ opacity: 0, height: 0 }}
+                      transition={{ duration: 0.18 }}
+                      className="space-y-1 overflow-hidden pl-1 pt-0.5"
+                    >
+                      {studioNavItems.map((item) => {
+                        const isActive =
+                          activeView === "mode" && activeMode === item.id;
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            aria-label={item.ariaLabel}
+                            onClick={() => handleSelectMode(item.id)}
+                            className={`relative group flex w-full items-center gap-2.5 rounded-xl border px-2.5 py-2 text-left transition-colors ${
+                              isActive
+                                ? "border-[var(--accent-bg)] text-[var(--accent-fg)]"
+                                : "border-transparent bg-transparent text-[var(--text-secondary)] hover:border-[var(--border-subtle)] hover:bg-[var(--surface-elevated)] hover:text-[var(--text-primary)]"
+                            }`}
+                          >
+                            {isActive && (
+                              <motion.span
+                                layoutId="sidebar-active-pill"
+                                transition={{
+                                  type: "spring",
+                                  stiffness: 380,
+                                  damping: 30,
+                                }}
+                                className="absolute inset-0 rounded-xl bg-[var(--accent-bg)]"
+                              />
+                            )}
+                            <ModeIcon
+                              mode={item.id}
+                              className="relative z-10 h-4 w-4 shrink-0"
+                              strokeWidth={isActive ? 2.25 : 1.9}
+                            />
+                            <span className="relative z-10 truncate text-xs font-semibold">
+                              {item.label}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </motion.div>
+                  )}
+                </AnimatePresence>
               </div>
             </nav>
 
@@ -772,11 +970,50 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
 
               <button
                 type="button"
-                onClick={() => updateAppearance({ zenMode: !appearance.zenMode })}
-                title={appearance.zenMode ? "Keluar Mode Zen" : "Aktifkan Mode Zen"}
+                onClick={() => {
+                  const next = !appearance.soundEnabled;
+                  updateAppearance({ soundEnabled: next });
+                  if (next) {
+                    window.setTimeout(() => playTick(), 20);
+                  }
+                }}
+                aria-label={
+                  appearance.soundEnabled
+                    ? "Matikan efek suara"
+                    : "Aktifkan efek suara"
+                }
+                title={
+                  appearance.soundEnabled
+                    ? "Suara Aktif (Klik untuk senyap)"
+                    : "Suara Senyap (Klik untuk aktifkan)"
+                }
+                className={`inline-flex shrink-0 items-center justify-center rounded-lg border px-2 py-1.5 text-xs font-semibold transition-colors ${
+                  appearance.soundEnabled
+                    ? "border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--highlight)] hover:border-[var(--border-strong)]"
+                    : "border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                {appearance.soundEnabled ? (
+                  <Volume2 className="h-3.5 w-3.5" />
+                ) : (
+                  <VolumeX className="h-3.5 w-3.5" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  playTick();
+                  updateAppearance({ zenMode: !appearance.zenMode });
+                }}
+                title={
+                  appearance.zenMode
+                    ? "Keluar Mode Zen (Shortcut: Z)"
+                    : "Aktifkan Mode Zen (Shortcut: Z)"
+                }
                 className={`hidden sm:inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
                   appearance.zenMode
-                    ? "border-[var(--accent-bg)] bg-[var(--accent-bg)] text-[var(--accent-fg)]"
+                    ? "border-[var(--highlight)] bg-[var(--accent-bg)] text-[var(--accent-fg)]"
                     : "border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
                 }`}
               >
@@ -786,7 +1023,7 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
                   <Maximize2 className="h-3.5 w-3.5" />
                 )}
                 <span className="hidden lg:inline">
-                  {appearance.zenMode ? "Zen Aktif" : "Mode Zen"}
+                  {appearance.zenMode ? "Keluar Zen (Z)" : "Mode Zen"}
                 </span>
               </button>
 
@@ -833,6 +1070,8 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
               <FocusHome
                 modules={modules}
                 onStartTodaySession={handleStartTodaySession}
+                onSmartContinue={handleSmartContinue}
+                onStartBossFight={handleStartBossFight}
                 onSelectModule={handleSelectModule}
                 onOpenUploadHub={() => setActiveView("upload")}
                 onOpenAnalytics={() => setActiveView("analytics")}
@@ -854,6 +1093,7 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
                 activeModule={activeModule}
                 allModulesRecall={allModulesRecall}
                 focusNodeId={focusNodeId}
+                initialQuizPracticeMode={quizLaunchPreset}
                 dbSnapshot={dbSnapshot}
                 onClearFocusNode={() => setFocusNodeId(null)}
                 onExitAllModulesRecall={() => setAllModulesRecall(false)}
@@ -868,37 +1108,136 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
           </main>
         </div>
 
-        {/* Mobile Bottom Navigation Bar (only renders enabled modes, hidden in Mode Zen) */}
-        {!appearance.zenMode && enabledModes.length > 0 && (
-          <nav
-            aria-label="Navigasi Mode Mobile"
-            className="fixed inset-x-0 bottom-0 z-30 flex items-center justify-around gap-1 border-t border-[var(--border-subtle)] bg-[var(--surface-panel)]/95 px-2 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] backdrop-blur-md md:hidden"
+        {/* Floating Clear Exit Zen Pill */}
+        {appearance.zenMode && (
+          <button
+            type="button"
+            data-testid="zen-exit-button"
+            onClick={() => {
+              playTick();
+              updateAppearance({ zenMode: false });
+            }}
+            className="no-print fixed bottom-4 left-4 z-40 inline-flex items-center gap-1.5 rounded-full border border-[var(--highlight)]/60 bg-[var(--surface-panel)]/95 px-3.5 py-2 text-xs font-bold text-[var(--highlight)] shadow-xl backdrop-blur-md transition-colors hover:bg-[var(--accent-bg)] hover:text-[var(--accent-fg)]"
           >
-            {enabledModes.map((mode) => {
-              const isActive = activeView === "mode" && activeMode === mode.id;
-              return (
-                <button
-                  key={mode.id}
-                  type="button"
-                  onClick={() => handleSelectMode(mode.id)}
-                  className={`flex min-h-[46px] min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-xl px-1 py-1.5 transition-colors ${
-                    isActive
-                      ? "bg-[var(--accent-bg)] text-[var(--accent-fg)]"
-                      : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                  }`}
-                >
-                  <ModeIcon
-                    mode={mode.id}
-                    className="h-4 w-4 shrink-0"
-                    strokeWidth={isActive ? 2.25 : 1.9}
+            <Minimize2 className="h-3.5 w-3.5" />
+            <span>Keluar Zen (Z)</span>
+          </button>
+        )}
+
+        {/* Mobile Bottom Navigation Bar: 4 Core Modes + Studio Popover Sheet */}
+        {!appearance.zenMode && (
+          <>
+            <AnimatePresence>
+              {mobileStudioOpen && (
+                <div className="no-print fixed inset-0 z-40 md:hidden">
+                  <div
+                    className="fixed inset-0 bg-black/55 backdrop-blur-xs"
+                    onClick={() => setMobileStudioOpen(false)}
+                    aria-hidden="true"
                   />
-                  <span className="truncate max-w-full text-[10px] font-semibold leading-none">
-                    {mode.shortLabel}
-                  </span>
-                </button>
-              );
-            })}
-          </nav>
+                  <motion.div
+                    initial={{ opacity: 0, y: 24 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: 20 }}
+                    transition={{ duration: 0.18 }}
+                    role="dialog"
+                    aria-label="Menu Studio Mobile"
+                    className="fixed inset-x-3 bottom-20 z-50 rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-panel)] p-3.5 shadow-2xl"
+                  >
+                    <div className="mb-2.5 flex items-center justify-between">
+                      <span className="font-mono text-[10px] font-bold uppercase tracking-widest text-[var(--highlight)]">
+                        Studio AlbetLearn
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setMobileStudioOpen(false)}
+                        aria-label="Tutup menu Studio"
+                        className="rounded-lg p-1 text-[var(--text-muted)]"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2">
+                      {studioNavItems.map((item) => {
+                        const isActive =
+                          activeView === "mode" && activeMode === item.id;
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => handleSelectMode(item.id)}
+                            className={`flex flex-col items-center justify-center gap-1.5 rounded-xl border px-2 py-2.5 text-center transition-colors ${
+                              isActive
+                                ? "border-[var(--accent-bg)] bg-[var(--accent-bg)] text-[var(--accent-fg)]"
+                                : "border-[var(--border-subtle)] bg-[var(--surface-bg)] text-[var(--text-primary)]"
+                            }`}
+                          >
+                            <ModeIcon mode={item.id} className="h-4 w-4" />
+                            <span className="truncate max-w-full text-[11px] font-semibold">
+                              {item.label}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </motion.div>
+                </div>
+              )}
+            </AnimatePresence>
+
+            <nav
+              aria-label="Navigasi Mode Mobile"
+              className="fixed inset-x-0 bottom-0 z-30 flex items-center justify-around gap-1 border-t border-[var(--border-subtle)] bg-[var(--surface-panel)]/95 px-2 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] backdrop-blur-md md:hidden"
+            >
+              {coreNavItems.map((item) => {
+                const isActive =
+                  activeView === "mode" && activeMode === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    aria-label={item.ariaLabel}
+                    onClick={() => handleSelectMode(item.id)}
+                    className={`flex min-h-[46px] min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-xl px-1 py-1.5 transition-colors ${
+                      isActive
+                        ? "bg-[var(--accent-bg)] text-[var(--accent-fg)]"
+                        : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    }`}
+                  >
+                    <ModeIcon
+                      mode={item.id}
+                      className="h-4 w-4 shrink-0"
+                      strokeWidth={isActive ? 2.25 : 1.9}
+                    />
+                    <span className="truncate max-w-full text-[10px] font-semibold leading-none">
+                      {item.label}
+                    </span>
+                  </button>
+                );
+              })}
+
+              <button
+                type="button"
+                aria-expanded={mobileStudioOpen}
+                onClick={() => {
+                  playTick();
+                  setMobileStudioOpen((prev) => !prev);
+                }}
+                className={`flex min-h-[46px] min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-xl px-1 py-1.5 transition-colors ${
+                  mobileStudioOpen ||
+                  (activeView === "mode" &&
+                    studioNavItems.some((s) => s.id === activeMode))
+                    ? "bg-[var(--accent-soft)] text-[var(--highlight)]"
+                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                <Layers2 className="h-4 w-4 shrink-0" />
+                <span className="truncate max-w-full text-[10px] font-semibold leading-none">
+                  Studio
+                </span>
+              </button>
+            </nav>
+          </>
         )}
 
         {/* Settings Studio Slide-Over */}

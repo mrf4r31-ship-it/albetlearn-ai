@@ -898,12 +898,37 @@ export function SettingsStudio({
                   />
 
                   <ToggleRow
-                    label="Mode Zen"
+                    label="Mode Zen (Shortcut: Z)"
                     description="Sembunyikan sidebar & elemen navigasi sekunder untuk fokus penuh tanpa distraksi."
                     checked={appearance.zenMode}
                     badge="FOKUS"
                     onChange={(zenMode) => updateAppearance({ zenMode })}
                   />
+
+                  <ToggleRow
+                    label="Efek Suara Tactile (Web Audio)"
+                    description="Suara umpan balik tipis saat membalik kartu, combo benar pentatonik, dan naik level."
+                    checked={appearance.soundEnabled}
+                    badge="AUDIO"
+                    onChange={(soundEnabled) =>
+                      updateAppearance({ soundEnabled })
+                    }
+                  />
+
+                  {appearance.soundEnabled && (
+                    <SliderRow
+                      label="Volume Efek Suara"
+                      description="Atur tingkat kenyaringan efek suara prosedural."
+                      value={Math.round((appearance.soundVolume ?? 0.4) * 100)}
+                      min={10}
+                      max={100}
+                      step={5}
+                      formatValue={(v) => `${v}%`}
+                      onChange={(pct) =>
+                        updateAppearance({ soundVolume: pct / 100 })
+                      }
+                    />
+                  )}
 
                   <ToggleRow
                     label="Reduced Motion"

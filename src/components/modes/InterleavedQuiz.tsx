@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { motion } from "framer-motion";
 import {
   AlertCircle,
   AlertTriangle,
@@ -18,7 +19,9 @@ import {
   Save,
   SlidersHorizontal,
   Sparkles,
+  Swords,
   Trash2,
+  Trophy,
   X,
 } from "lucide-react";
 import {
@@ -34,13 +37,34 @@ import {
 import { syncModuleMasteryGating, updateBktMastery } from "@/lib/cognitive/bkt";
 import { propagateFireCredit } from "@/lib/cognitive/fire";
 import { getSubjectPromptInstruction } from "@/lib/ai/subjectProfiles";
-import type { OfflineEssayRubricResult } from "@/lib/ai/offlineFallback";
+import {
+  generateOfflineQuizBatch,
+  type OfflineEssayRubricResult,
+  type SubjectDomainHint,
+} from "@/lib/ai/offlineFallback";
 import { RichContent } from "@/components/common/RichContent";
 import { ContextualExplain } from "@/components/common/ContextualExplain";
-import { useSettingsStore } from "@/store/useSettingsStore";
+import {
+  AnimatedProgressBar,
+  ComboBadge,
+  XpFloater,
+  triggerMinimalConfetti,
+  type XpFloatItem,
+} from "@/components/common/MotionPrimitives";
+import {
+  playCorrect,
+  playLevelUp,
+  playTick,
+  playTimerTick,
+  playWrong,
+} from "@/lib/audio/soundEngine";
+import {
+  getComboMultiplier,
+  useSettingsStore,
+} from "@/store/useSettingsStore";
 
 type QuizPhase = "setup" | "active" | "finished";
-type QuizPracticeMode = "standard" | "essay_case";
+type QuizPracticeMode = "standard" | "essay_case" | "boss";
 
 interface QuizAnswerRecord {
   quiz: QuizItem;
@@ -84,6 +108,7 @@ interface GeneratedQuizApiResponse {
 
 interface InterleavedQuizProps {
   activeModule: StudyModule;
+  initialPracticeMode?: "standard" | "boss";
   onDataUpdated: () => Promise<void>;
 }
 
@@ -292,9 +317,11 @@ function filterSavedQuizzesForConfig(
 
 export function InterleavedQuiz({
   activeModule,
+  initialPracticeMode,
   onDataUpdated,
 }: InterleavedQuizProps) {
-  const { session, extraction, cognitive, updateSession } = useSettingsStore();
+  const { session, extraction, cognitive, appearance, updateSession } =
+    useSettingsStore();
 
   const [nodes, setNodes] = useState<ConceptNode[]>([]);
   const [allQuizzes, setAllQuizzes] = useState<QuizItem[]>([]);
@@ -307,9 +334,24 @@ export function InterleavedQuiz({
   const [aiStatus, setAiStatus] = useState<QuizAiStatus | null>(null);
 
   // Per-question interaction state
-  const [practiceMode, setPracticeMode] =
-    useState<QuizPracticeMode>("standard");
+  const [practiceMode, setPracticeMode] = useState<QuizPracticeMode>(
+    initialPracticeMode ?? "standard"
+  );
   const [essayCaseCount, setEssayCaseCount] = useState<2 | 3 | 4 | 5>(3);
+  const [bossQuestionCount, setBossQuestionCount] = useState<8 | 10>(8);
+  const [isBossSession, setIsBossSession] = useState(false);
+  const [bossMaxHp, setBossMaxHp] = useState(800);
+  const [bossHp, setBossHp] = useState(800);
+  const [bossHitKey, setBossHitKey] = useState(0);
+  const [combo, setCombo] = useState(0);
+  const [maxCombo, setMaxCombo] = useState(0);
+  const [xpFloaters, setXpFloaters] = useState<XpFloatItem[]>([]);
+  const floaterSeqRef = useRef(0);
+  const scoreTrackerRef = useRef<{ correct: number; total: number }>({
+    correct: 0,
+    total: 0,
+  });
+
   const [selectedOption, setSelectedOption] = useState<string | null>(null);
   const [essayInput, setEssayInput] = useState("");
   const [essayRevealed, setEssayRevealed] = useState(false);
@@ -347,6 +389,28 @@ export function InterleavedQuiz({
   );
 
   const moduleId = activeModule.id;
+
+  // Sync external initialPracticeMode request (e.g. from FocusHome Boss Fight CTA)
+  useEffect(() => {
+    if (!initialPracticeMode) return;
+    let active = true;
+    Promise.resolve().then(() => {
+      if (!active) return;
+      setPracticeMode(initialPracticeMode);
+      setPhase("setup");
+    });
+    return () => {
+      active = false;
+    };
+  }, [initialPracticeMode]);
+
+  const spawnXpFloater = useCallback((amount: number, label?: string) => {
+    const id = ++floaterSeqRef.current;
+    setXpFloaters((prev) => [...prev.slice(-3), { id, amount, label }]);
+    window.setTimeout(() => {
+      setXpFloaters((prev) => prev.filter((item) => item.id !== id));
+    }, 1050);
+  }, []);
 
   // Load nodes & quizzes only when moduleId changes (never reset active session on onDataUpdated!)
   useEffect(() => {
@@ -423,7 +487,12 @@ export function InterleavedQuiz({
   );
 
   const startRoundWithQuizzes = useCallback(
-    (sourceQuizzes: QuizItem[], sourceNodes: ConceptNode[]) => {
+    (
+      sourceQuizzes: QuizItem[],
+      sourceNodes: ConceptNode[],
+      options?: { bossMode?: boolean }
+    ) => {
+      const bossMode = Boolean(options?.bossMode);
       const ordered = buildOrderedQuizzes(
         sourceQuizzes,
         sourceNodes,
@@ -433,6 +502,13 @@ export function InterleavedQuiz({
       setCurrentIndex(0);
       setAnswers([]);
       setPhase("active");
+      setIsBossSession(bossMode);
+      setBossMaxHp(ordered.length * 100);
+      setBossHp(ordered.length * 100);
+      setBossHitKey(0);
+      setCombo(0);
+      setMaxCombo(0);
+      scoreTrackerRef.current = { correct: 0, total: 0 };
       setSelectedOption(null);
       setEssayInput("");
       setEssayRevealed(false);
@@ -458,7 +534,24 @@ export function InterleavedQuiz({
       if (nextIndex >= deck.length) {
         setPhase("finished");
         setInstantFeedback(null);
-        useSettingsStore.getState().awardXp(20, "Selesai Sesi Kuis");
+        const { correct, total } = scoreTrackerRef.current;
+        const pct = total > 0 ? Math.round((correct / total) * 100) : 0;
+        const store = useSettingsStore.getState();
+        if (isBossSession) {
+          if (pct >= 60) {
+            store.unlockBadge("first-boss");
+            store.awardXp(pct >= 90 ? 60 : 40, "Boss Fight Menang!");
+            playLevelUp();
+            triggerMinimalConfetti();
+          } else {
+            store.awardXp(20, "Selesai Tantangan Boss");
+          }
+        } else {
+          store.awardXp(20, "Selesai Sesi Kuis");
+          if (pct >= 80) {
+            triggerMinimalConfetti();
+          }
+        }
       } else {
         setCurrentIndex(nextIndex);
         setSelectedOption(null);
@@ -469,7 +562,7 @@ export function InterleavedQuiz({
         questionStartRef.current = new Date().getTime();
       }
     },
-    [deck.length, session.questionTimerSeconds]
+    [deck.length, isBossSession, session.questionTimerSeconds]
   );
 
   const persistQuizOutcome = useCallback(
@@ -578,8 +671,36 @@ export function InterleavedQuiz({
         rubricGrade,
       };
       setAnswers((prev) => [...prev, record]);
+      scoreTrackerRef.current = {
+        correct: scoreTrackerRef.current.correct + (isCorrect ? 1 : 0),
+        total: scoreTrackerRef.current.total + 1,
+      };
+
+      const settingsState = useSettingsStore.getState();
+      settingsState.recordQuestProgress("quiz");
+
       if (isCorrect) {
-        useSettingsStore.getState().awardXp(10, "Jawaban Kuis Benar");
+        const nextCombo = combo + 1;
+        setCombo(nextCombo);
+        setMaxCombo((prev) => Math.max(prev, nextCombo));
+        const mult = getComboMultiplier(nextCombo);
+        playCorrect(nextCombo);
+        const xpRes = settingsState.awardXp(
+          10,
+          isBossSession ? "Serangan Boss Tepat" : "Jawaban Kuis Benar",
+          mult
+        );
+        spawnXpFloater(
+          xpRes.awardedAmount,
+          mult > 1 ? `×${mult}` : undefined
+        );
+        if (isBossSession) {
+          setBossHp((hp) => Math.max(0, hp - 100));
+          setBossHitKey((k) => k + 1);
+        }
+      } else {
+        setCombo(0);
+        playWrong();
       }
 
       const refreshedNodes = await db.nodes
@@ -589,7 +710,7 @@ export function InterleavedQuiz({
       setNodes(refreshedNodes);
       await onDataUpdated();
 
-      if (session.feedbackTiming === "instan") {
+      if (session.feedbackTiming === "instan" || isBossSession) {
         setInstantFeedback(record);
       } else {
         advanceOrFinish(currentIndex + 1);
@@ -603,9 +724,12 @@ export function InterleavedQuiz({
       cognitive.fireEnabled,
       cognitive.masteryGating,
       cognitive.misconceptionLoop,
+      combo,
       currentIndex,
+      isBossSession,
       onDataUpdated,
       session.feedbackTiming,
+      spawnXpFloater,
     ]
   );
 
@@ -631,6 +755,9 @@ export function InterleavedQuiz({
             true
           );
           return 0;
+        }
+        if (prev <= 6) {
+          playTimerTick();
         }
         return prev - 1;
       });
@@ -1172,13 +1299,114 @@ export function InterleavedQuiz({
     }
   };
 
+  const handleStartBossFight = async () => {
+    if (generating || nodes.length === 0) return;
+    setGenError(null);
+    setGenSuccessMsg(null);
+    playTick();
+
+    const targetCount = bossQuestionCount;
+    const weakNodes = selectTargetNodesForConfig(
+      nodes,
+      "weak",
+      cognitive.bktThreshold
+    );
+    const weakIds = new Set(weakNodes.map((n) => n.id));
+
+    // Prioritize choice/interactive quizzes from weakest nodes, then remaining module quizzes
+    const choicePool = allQuizzes.filter(
+      (q) =>
+        (q.format === "pilihan_ganda" || q.format === "benar_salah") &&
+        Array.isArray(q.options) &&
+        q.options.length > 0
+    );
+    const basePool = choicePool.length > 0 ? choicePool : allQuizzes;
+    const weakQuizzes = basePool.filter((q) => weakIds.has(q.nodeId));
+    const otherQuizzes = basePool.filter((q) => !weakIds.has(q.nodeId));
+    const prioritized = [...weakQuizzes, ...otherQuizzes];
+
+    if (prioritized.length >= targetCount) {
+      startRoundWithQuizzes(prioritized.slice(0, targetCount), nodes, {
+        bossMode: true,
+      });
+      return;
+    }
+
+    // Top-up missing questions from weakest nodes via AI (with fast 6s timeout) or instant local fallback
+    const shortage = Math.max(3, targetCount - prioritized.length);
+    setGenerating(true);
+    setGeneratingLabel(
+      `Menyiapkan arena Boss Fight (${targetCount} soal dari node terlemah)...`
+    );
+
+    try {
+      const { items } = await Promise.race([
+        requestGeneratedQuizzes(
+          shortage,
+          weakNodes.length > 0 ? weakNodes : nodes,
+          "pilihan_ganda"
+        ),
+        new Promise<never>((_, reject) =>
+          window.setTimeout(() => reject(new Error("BOSS_TOPUP_TIMEOUT")), 6000)
+        ),
+      ]);
+      const combined = [...prioritized, ...items].slice(0, targetCount);
+      startRoundWithQuizzes(combined, nodes, { bossMode: true });
+    } catch {
+      const targetWeak = weakNodes.length > 0 ? weakNodes : nodes;
+      const localFill = generateOfflineQuizBatch({
+        weakNodes: targetWeak.map((n) => ({
+          id: n.id,
+          title: n.title,
+          microLesson: n.microLesson || n.summary,
+          workedExample: n.workedExample,
+          masteryScore: n.masteryScore,
+          misconceptionCount: n.misconceptionCount ?? 0,
+        })),
+        count: shortage,
+        difficulty: "medium",
+        existingQuestions: prioritized.map((q) => q.question),
+        language: extraction.language,
+        quizFormat: "pilihan_ganda",
+        subjectDomain: (activeModule.subjectDomain ?? "auto") as SubjectDomainHint,
+      });
+      const now = new Date().getTime();
+      const mappedFill: QuizItem[] = localFill.map((q, idx) => ({
+        id: `${moduleId}__boss_local_${now}_${idx + 1}`,
+        moduleId,
+        nodeId: q.nodeId,
+        format: q.type,
+        difficulty: normalizeQuizDifficulty(q.difficulty ?? "medium"),
+        question: q.question,
+        options: q.options.length > 0 ? q.options : undefined,
+        correctAnswer: q.correctAnswer,
+        explanation: q.explanation,
+        attempts: 0,
+        correctCount: 0,
+        misconceptionCount: 0,
+        createdAt: now + idx,
+        updatedAt: now + idx,
+      }));
+      const combined = [...prioritized, ...mappedFill].slice(0, targetCount);
+      if (combined.length > 0) {
+        startRoundWithQuizzes(combined, nodes, { bossMode: true });
+      } else {
+        setGenError("Belum ada soal yang tersedia untuk Boss Fight.");
+      }
+    } finally {
+      setGenerating(false);
+      setGeneratingLabel("");
+    }
+  };
+
   const handleRetryWrong = () => {
     if (wrongRecords.length === 0) return;
     setGenError(null);
     setGenSuccessMsg(null);
     startRoundWithQuizzes(
       wrongRecords.map((r) => r.quiz),
-      nodes
+      nodes,
+      { bossMode: false }
     );
   };
 
@@ -1232,41 +1460,164 @@ export function InterleavedQuiz({
           )}
         </div>
 
-        {/* 0. Pilih Mode Latihan: Kuis Interaktif vs Esai & Studi Kasus (Rubrik AI) */}
+        {/* 0. Pilih Mode Latihan: Kuis Interaktif | Esai & Studi Kasus | Boss Fight */}
         <div
           role="tablist"
           aria-label="Mode Latihan Kuis"
-          className="grid grid-cols-2 gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] p-1"
+          className="grid grid-cols-3 gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] p-1"
         >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={practiceMode === "standard"}
-            onClick={() => setPracticeMode("standard")}
-            className={`rounded-lg px-3 py-2 text-xs font-bold transition-colors ${
-              practiceMode === "standard"
-                ? "bg-[var(--accent-bg)] text-[var(--accent-fg)]"
-                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-            }`}
-          >
-            Kuis Interaktif (3–30 Soal)
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={practiceMode === "essay_case"}
-            onClick={() => setPracticeMode("essay_case")}
-            className={`rounded-lg px-3 py-2 text-xs font-bold transition-colors ${
-              practiceMode === "essay_case"
-                ? "bg-[var(--accent-bg)] text-[var(--accent-fg)]"
-                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-            }`}
-          >
-            Esai &amp; Studi Kasus (Rubrik AI)
-          </button>
+          {(
+            [
+              {
+                id: "standard" as const,
+                label: "Kuis Interaktif",
+                shortLabel: "Kuis",
+              },
+              {
+                id: "essay_case" as const,
+                label: "Esai & Studi Kasus",
+                shortLabel: "Esai AI",
+              },
+              {
+                id: "boss" as const,
+                label: "Boss Fight",
+                shortLabel: "Boss Fight",
+              },
+            ] as const
+          ).map((tab) => {
+            const active = practiceMode === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => {
+                  playTick();
+                  setPracticeMode(tab.id);
+                }}
+                className={`relative rounded-lg px-2.5 py-2 text-xs font-bold transition-colors ${
+                  active
+                    ? "text-[var(--accent-fg)]"
+                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                {active && (
+                  <motion.span
+                    layoutId={compact ? "quiz-mode-pill-compact" : "quiz-mode-pill"}
+                    transition={{ type: "spring", stiffness: 420, damping: 32 }}
+                    className={`absolute inset-0 rounded-lg ${
+                      tab.id === "boss"
+                        ? "bg-gradient-to-r from-[#2563EB] to-[#0EA5E9]"
+                        : "bg-[var(--accent-bg)]"
+                    }`}
+                  />
+                )}
+                <span className="relative z-10 inline-flex items-center justify-center gap-1.5">
+                  {tab.id === "boss" && <Swords className="h-3.5 w-3.5 shrink-0" />}
+                  <span className="hidden sm:inline">{tab.label}</span>
+                  <span className="sm:hidden">{tab.shortLabel}</span>
+                </span>
+              </button>
+            );
+          })}
         </div>
 
-        {practiceMode === "essay_case" ? (
+        {practiceMode === "boss" ? (
+          <div className="space-y-4">
+            <div className="rounded-xl border border-[#38BDF8]/40 bg-[var(--accent-soft)] p-4 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="inline-flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase tracking-wider text-[var(--highlight)]">
+                  <Swords className="h-3.5 w-3.5" />
+                  <span>Boss Fight · Node Terlemah Modul</span>
+                </div>
+                <span className="rounded-md border border-[#38BDF8]/30 bg-[var(--surface-bg)] px-2 py-0.5 font-mono text-[10px] font-bold text-[#38BDF8]">
+                  Rank S / A / B
+                </span>
+              </div>
+              <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
+                Uji ketahanan konsep Anda melawan{" "}
+                <strong className="text-[var(--text-primary)]">
+                  {bossQuestionCount} soal prioritas terlemah
+                </strong>
+                . Setiap jawaban tepat mengurangi{" "}
+                <strong className="text-[var(--text-primary)]">100 HP Boss</strong>{" "}
+                dan membangun combo hingga{" "}
+                <strong className="text-[#38BDF8]">×4 XP</strong>.
+              </p>
+            </div>
+
+            <div className="space-y-2">
+              <div className="text-xs font-bold text-[var(--text-primary)]">
+                Skala Tantangan Boss
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                {([8, 10] as const).map((cnt) => (
+                  <button
+                    key={cnt}
+                    type="button"
+                    disabled={generating}
+                    onClick={() => {
+                      playTick();
+                      setBossQuestionCount(cnt);
+                    }}
+                    className={`rounded-xl border px-3 py-2.5 text-left transition-colors ${
+                      bossQuestionCount === cnt
+                        ? "border-[var(--accent-bg)] bg-[var(--accent-bg)] text-[var(--accent-fg)]"
+                        : "border-[var(--border-subtle)] bg-[var(--surface-bg)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]"
+                    }`}
+                  >
+                    <div className="font-mono text-xs font-bold">
+                      {cnt} Soal · {cnt * 100} HP
+                    </div>
+                    <div
+                      className={`mt-0.5 text-[10px] ${
+                        bossQuestionCount === cnt
+                          ? "text-[var(--accent-fg)]/80"
+                          : "text-[var(--text-muted)]"
+                      }`}
+                    >
+                      {cnt === 8
+                        ? "Sesi cepat 4–6 menit"
+                        : "Tantangan penuh penguasaan"}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {generating && (
+              <div className="flex items-center gap-2.5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-bg)] px-4 py-3 text-xs font-semibold text-[var(--text-primary)]">
+                <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
+                <span>{generatingLabel || "Menyiapkan Boss Fight..."}</span>
+              </div>
+            )}
+
+            {genError && (
+              <div className="flex items-start gap-2 rounded-xl border border-[#ef4444] bg-[rgba(239,68,68,0.1)] p-3 text-xs text-[var(--text-primary)]">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#ef4444]" />
+                <span>{genError}</span>
+              </div>
+            )}
+
+            <button
+              type="button"
+              data-testid="start-boss-fight-btn"
+              disabled={generating || nodes.length === 0}
+              onClick={() => void handleStartBossFight()}
+              className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-[#2563EB] bg-[#2563EB] px-4 py-3 text-xs font-bold text-white shadow-sm transition-all hover:bg-[#1D4ED8] disabled:opacity-50"
+            >
+              {generating ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Swords className="h-4 w-4" />
+              )}
+              <span>
+                Mulai Boss Fight ({bossQuestionCount} Soal · {bossQuestionCount * 100} HP)
+              </span>
+            </button>
+          </div>
+        ) : practiceMode === "essay_case" ? (
           <div className="space-y-4">
             <div className="rounded-xl border border-[var(--highlight)]/40 bg-[var(--accent-soft)] p-3.5 text-xs text-[var(--text-primary)] space-y-1">
               <div className="font-mono text-[10px] font-bold uppercase text-[var(--highlight)]">
@@ -1567,9 +1918,70 @@ export function InterleavedQuiz({
     const total = answers.length;
     const correct = answers.filter((a) => a.isCorrect).length;
     const scorePct = total > 0 ? Math.round((correct / total) * 100) : 0;
+    const bossRank =
+      scorePct >= 90
+        ? { grade: "S", label: "Boss Ditaklukkan Sempurna!", color: "#38BDF8" }
+        : scorePct >= 75
+          ? { grade: "A", label: "Boss Berhasil Dikalahkan!", color: "#22C55E" }
+          : scorePct >= 60
+            ? { grade: "B", label: "Boss Kalah Tipis — Mantap!", color: "#F59E0B" }
+            : { grade: "C", label: "Boss Masih Bertahan — Latih Lagi!", color: "#EF4444" };
 
     return (
       <div className="space-y-5">
+        {/* Boss Fight Victory Banner */}
+        {isBossSession && (
+          <motion.section
+            data-testid="boss-victory-banner"
+            initial={appearance.reducedMotion ? { opacity: 1 } : { opacity: 0, scale: 0.96 }}
+            animate={{ opacity: 1, scale: 1 }}
+            transition={{ duration: 0.25 }}
+            className="rounded-2xl border-2 bg-[var(--surface-panel)] p-6 shadow-sm"
+            style={{ borderColor: `${bossRank.color}66` }}
+          >
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-center gap-4">
+                <div
+                  className="flex h-16 w-16 shrink-0 flex-col items-center justify-center rounded-2xl border-2 font-mono"
+                  style={{
+                    borderColor: bossRank.color,
+                    backgroundColor: `${bossRank.color}18`,
+                    color: bossRank.color,
+                  }}
+                >
+                  <span className="text-[9px] font-bold uppercase tracking-widest opacity-80">
+                    Rank
+                  </span>
+                  <span className="text-3xl font-black leading-none">
+                    {bossRank.grade}
+                  </span>
+                </div>
+                <div>
+                  <div className="inline-flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase tracking-widest text-[var(--highlight)]">
+                    <Trophy className="h-3.5 w-3.5" />
+                    <span>Hasil Boss Fight</span>
+                  </div>
+                  <h2 className="mt-1 text-xl font-bold text-[var(--text-primary)]">
+                    {bossRank.label}
+                  </h2>
+                  <p className="mt-0.5 font-mono text-xs text-[var(--text-secondary)]">
+                    Sisa HP Boss: {bossHp}/{bossMaxHp} · Akurasi {scorePct}% · Max Combo ×
+                    {Math.max(1, maxCombo)}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleStartBossFight()}
+                className="inline-flex items-center justify-center gap-2 rounded-xl border border-[#2563EB] bg-[#2563EB] px-4 py-2.5 text-xs font-bold text-white transition-colors hover:bg-[#1D4ED8]"
+              >
+                <Swords className="h-4 w-4" />
+                <span>Tantang Boss Lagi</span>
+              </button>
+            </div>
+          </motion.section>
+        )}
+
         {/* Summary Hero */}
         <section className="rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-panel)] p-6">
           <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
@@ -1884,8 +2296,48 @@ export function InterleavedQuiz({
   // ACTIVE QUESTION VIEW
   if (!currentQuiz) return null;
 
+  const bossHpPct = bossMaxHp > 0 ? Math.round((bossHp / bossMaxHp) * 100) : 0;
+  const bossBarColor =
+    bossHpPct > 55 ? "#38BDF8" : bossHpPct > 25 ? "#F59E0B" : "#EF4444";
+
   return (
     <div className="mx-auto w-full max-w-3xl space-y-4">
+      {/* Boss Fight HP Bar */}
+      {isBossSession && (
+        <div
+          data-testid="boss-hp-bar"
+          className="rounded-2xl border border-[#38BDF8]/40 bg-[var(--surface-panel)] px-4 py-3.5 space-y-2 shadow-sm"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="inline-flex items-center gap-2">
+              <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#2563EB]/20 text-[#38BDF8]">
+                <Swords className="h-4 w-4" />
+              </span>
+              <div>
+                <div className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#38BDF8]">
+                  Boss Fight · Node Terlemah
+                </div>
+                <div className="text-xs font-bold text-[var(--text-primary)] line-clamp-1">
+                  {activeModule.title}
+                </div>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <ComboBadge combo={combo} />
+              <span className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-2.5 py-1 font-mono text-xs font-bold text-[var(--text-primary)]">
+                {bossHp} / {bossMaxHp} HP
+              </span>
+            </div>
+          </div>
+          <AnimatedProgressBar
+            percent={bossHpPct}
+            color={bossBarColor}
+            heightClass="h-2.5"
+            shakeKey={bossHitKey}
+          />
+        </div>
+      )}
+
       {/* Progress + Order + Timer Strip */}
       <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-4 py-2.5 text-xs">
         <div className="flex flex-wrap items-center gap-2.5">
@@ -1895,13 +2347,16 @@ export function InterleavedQuiz({
               {currentIndex + 1}/{deck.length}
             </strong>
           </span>
+          {!isBossSession && <ComboBadge combo={combo} />}
           <span className="rounded-md border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-2 py-0.5 font-mono text-[10px] uppercase text-[var(--text-secondary)]">
             {session.quizOrder === "interleaved" ? "Interleaving" : "Berurutan"}
           </span>
           <span className="rounded-md border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-2 py-0.5 font-mono text-[10px] uppercase text-[var(--text-secondary)]">
-            {session.feedbackTiming === "instan"
-              ? "Pembahasan Langsung"
-              : "Mode Ujian"}
+            {isBossSession
+              ? "Boss Fight"
+              : session.feedbackTiming === "instan"
+                ? "Pembahasan Langsung"
+                : "Mode Ujian"}
           </span>
         </div>
 
@@ -1946,8 +2401,27 @@ export function InterleavedQuiz({
         </div>
       )}
 
-      {/* Question Card */}
-      <div className="rounded-2xl border-2 border-[var(--border-strong)] bg-[var(--surface-panel)] p-5 sm:p-7 space-y-5">
+      {/* Question Card with crisp slide-fade entrance, micro-shake on wrong, & XP Floater */}
+      <div className="relative">
+        <XpFloater items={xpFloaters} className="right-5 top-3" />
+        <motion.div
+          key={`${currentQuiz.id}_${currentIndex}`}
+          initial={
+            appearance.reducedMotion
+              ? { opacity: 1 }
+              : { opacity: 0, x: 14 }
+          }
+          animate={
+            instantFeedback && !instantFeedback.isCorrect && !appearance.reducedMotion
+              ? { opacity: 1, x: [0, -8, 8, -5, 5, 0] }
+              : { opacity: 1, x: 0 }
+          }
+          transition={{
+            duration: appearance.reducedMotion ? 0 : 0.2,
+            ease: "easeOut",
+          }}
+          className="rounded-2xl border-2 border-[var(--border-strong)] bg-[var(--surface-panel)] p-5 sm:p-7 space-y-5"
+        >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
             {currentNode && (
@@ -2284,6 +2758,7 @@ export function InterleavedQuiz({
             </button>
           </div>
         )}
+        </motion.div>
       </div>
     </div>
   );
