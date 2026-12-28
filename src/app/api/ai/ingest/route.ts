@@ -26,7 +26,66 @@ import {
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-const MAX_INPUT_CHARS = 65_000;
+const MAX_INPUT_CHARS = 36_000;
+
+/**
+ * Smart document truncation that preserves:
+ * - Opening foundations (first 50%)
+ * - Key headings / slide/page markers from the middle section (~25%)
+ * - Closing conclusions & summary sections (last 25%)
+ */
+function smartTruncateDocumentText(
+  rawText: string,
+  maxChars: number = MAX_INPUT_CHARS
+): { text: string; truncated: boolean } {
+  const normalized = rawText.replace(/\r\n/g, "\n").trim();
+  if (normalized.length <= maxChars) {
+    return { text: normalized, truncated: false };
+  }
+
+  const headLen = Math.floor(maxChars * 0.5);
+  const tailLen = Math.floor(maxChars * 0.25);
+  const midBudget = maxChars - headLen - tailLen - 160;
+
+  const head = normalized.slice(0, headLen).trim();
+  const tail = normalized.slice(normalized.length - tailLen).trim();
+  const middle = normalized.slice(headLen, normalized.length - tailLen);
+
+  // Pull structural markers (headings, slides, pages, numbered points) from middle
+  const midLines = middle.split("\n");
+  const importantMid: string[] = [];
+  let midUsed = 0;
+
+  for (const line of midLines) {
+    const t = line.trim();
+    if (!t) continue;
+    const isStructural =
+      /^(\[Halaman|\[Slide|#+|\d+[\.\)]|Bab\s|Bagian\s|Kesimpulan|Ringkasan|Definisi|Rumus)/i.test(
+        t
+      ) || (t.length >= 12 && t.length <= 120 && t === t.toUpperCase());
+    if (isStructural && midUsed + t.length + 1 <= midBudget) {
+      importantMid.push(t);
+      midUsed += t.length + 1;
+    }
+  }
+
+  if (midUsed < Math.floor(midBudget * 0.4)) {
+    const extraSample = middle
+      .slice(0, Math.max(0, midBudget - midUsed))
+      .trim();
+    if (extraSample) importantMid.push(extraSample);
+  }
+
+  const combined = [
+    head,
+    importantMid.length > 0
+      ? `\n[... Ringkasan Bagian Tengah & Heading Penting ...]\n${importantMid.join("\n")}\n`
+      : "\n[... Bagian tengah dipadatkan otomatis ...]\n",
+    tail,
+  ].join("\n");
+
+  return { text: combined.slice(0, maxChars), truncated: true };
+}
 
 function buildSystemPrompt(
   settings: IngestSettings,
@@ -154,6 +213,7 @@ export async function POST(req: Request) {
       sourceName,
       textContent,
       imageDataUrl,
+      imageDataUrls,
       imageMimeType,
       pageRangeLabel,
       settings,
@@ -173,17 +233,22 @@ export async function POST(req: Request) {
         : undefined;
 
     const actor = await resolveActorQuota(req);
-    const hasImage = Boolean(imageDataUrl);
-    const clippedText = textContent
-      ? textContent.slice(0, MAX_INPUT_CHARS)
-      : "";
-    const wasTruncated = Boolean(
-      textContent && textContent.length > MAX_INPUT_CHARS
-    );
+    const allImages = [
+      ...(imageDataUrl ? [imageDataUrl] : []),
+      ...(Array.isArray(imageDataUrls) ? imageDataUrls : []),
+    ].slice(0, 10);
+    const hasImage = allImages.length > 0;
+
+    const { text: clippedText, truncated: wasTruncated } = textContent
+      ? smartTruncateDocumentText(textContent, MAX_INPUT_CHARS)
+      : { text: "", truncated: false };
 
     const cacheKey = computeAiCacheKey([
       actor.userId || "guest",
-      clippedText || imageDataUrl?.slice(0, 12_000) || sourceName || "",
+      clippedText ||
+        allImages.map((img) => img.slice(0, 2000)).join("|") ||
+        sourceName ||
+        "",
       JSON.stringify(settings.extraction),
       JSON.stringify(settings.learningModes),
       JSON.stringify(settings.session ?? {}),
@@ -214,11 +279,11 @@ export async function POST(req: Request) {
       sourceName
         ? `Sumber file: ${sourceName} (${sourceType.toUpperCase()})`
         : `Sumber: ${sourceType.toUpperCase()}`,
-      pageRangeLabel ? `Cakupan halaman: ${pageRangeLabel}` : null,
+      pageRangeLabel ? `Cakupan halaman/slide: ${pageRangeLabel}` : null,
       wasTruncated
-        ? `Catatan: teks dipotong otomatis pada ${MAX_INPUT_CHARS.toLocaleString(
+        ? `Catatan: dokumen panjang diringkas cerdas ke ${MAX_INPUT_CHARS.toLocaleString(
             "id-ID"
-          )} karakter pertama.`
+          )} karakter inti (awal, heading penting, & akhir).`
         : null,
     ]
       .filter(Boolean)
@@ -229,18 +294,28 @@ export async function POST(req: Request) {
       | { type: "image"; image: string; mediaType?: string }
     )[] = [];
 
-    if (hasImage && imageDataUrl) {
+    if (hasImage) {
       userContentParts.push({
         type: "text",
-        text: `${headerNote}\n\nBaca seluruh teks, diagram, rumus, dan catatan pada gambar berikut secara teliti, lalu ekstrak menjadi modul pembelajaran adaptif sesuai skema.${
-          clippedText ? `\n\nCatatan tambahan pengguna:\n${clippedText}` : ""
+        text: `${headerNote}\n\nBaca seluruh teks, diagram, tabel, rumus, dan catatan pada ${
+          allImages.length > 1
+            ? `${allImages.length} halaman scan dokumen`
+            : "gambar catatan"
+        } berikut secara teliti (OCR Vision), lalu ekstrak menjadi modul pembelajaran adaptif lengkap sesuai skema.${
+          clippedText ? `\n\nTeks/catatan tambahan yang terbaca:\n${clippedText}` : ""
         }`,
       });
-      userContentParts.push({
-        type: "image",
-        image: imageDataUrl,
-        mediaType: imageMimeType,
-      });
+      for (const imgUrl of allImages) {
+        const inferredMime =
+          imgUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,/)?.[1] ||
+          imageMimeType ||
+          "image/jpeg";
+        userContentParts.push({
+          type: "image",
+          image: imgUrl,
+          mediaType: inferredMime,
+        });
+      }
     } else {
       userContentParts.push({
         type: "text",
@@ -251,10 +326,17 @@ export async function POST(req: Request) {
     const routed = await executeWithAutoConnectAI<ModuleOutput>({
       hasImage,
       quotaAllowed: actor.allowed,
-      task: async (candidate) => {
+      totalBudgetMs: 50_000,
+      providerTimeoutsMs: {
+        gemini: 32_000,
+        groq: 14_000,
+        openrouter: 14_000,
+      },
+      task: async (candidate, abortSignal) => {
         const { object } = await generateObject({
           model: candidate.model,
           maxRetries: 0,
+          abortSignal,
           schema: ModuleOutputSchema,
           schemaName: "AlbetLearnModuleOutput",
           schemaDescription:

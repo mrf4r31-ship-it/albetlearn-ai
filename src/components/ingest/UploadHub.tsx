@@ -51,10 +51,12 @@ import {
   PDF_PAGE_PICKER_THRESHOLD,
   detectFileKind,
   inspectPdfFile,
+  inspectPptxFile,
   parseDocumentFile,
   parseImageFile,
   type ParsedImageDocument,
   type PdfInspection,
+  type PptxInspection,
 } from "@/lib/parsers/document";
 import type { SettingsTabId } from "@/lib/modes";
 import { useSettingsStore } from "@/store/useSettingsStore";
@@ -98,6 +100,73 @@ function formatDateShort(ts: number): string {
 
 function sanitizeFilename(name: string): string {
   return name.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 96);
+}
+
+interface IngestApiResponsePayload {
+  module?: ModuleOutput;
+  meta?: {
+    engineUsed: string;
+    cached: boolean;
+    quotaRemaining: number;
+    quotaLimit: number;
+    isGuest: boolean;
+    truncated?: boolean;
+  };
+  error?: string;
+}
+
+async function parseSafeIngestResponse(
+  response: Response
+): Promise<IngestApiResponsePayload> {
+  const rawText = await response.text();
+  let parsed: IngestApiResponsePayload | null = null;
+  if (rawText.trim()) {
+    try {
+      parsed = JSON.parse(rawText) as IngestApiResponsePayload;
+    } catch {
+      parsed = null;
+    }
+  }
+
+  if (response.ok && parsed) {
+    return parsed;
+  }
+
+  if (parsed?.error) {
+    throw new Error(parsed.error);
+  }
+
+  if (
+    response.status === 413 ||
+    /entity too large|payload too large|body exceeded/i.test(rawText)
+  ) {
+    throw new Error(
+      "Ukuran file atau halaman scan terlalu besar untuk batas server (4,5 MB). Coba pilih rentang halaman yang lebih sedikit atau kompres gambar terlebih dahulu."
+    );
+  }
+
+  if (
+    response.status === 504 ||
+    response.status === 502 ||
+    /timeout|gateway|function_invocation_timeout/i.test(rawText)
+  ) {
+    throw new Error(
+      "Server membutuhkan waktu terlalu lama memproses dokumen ini (timeout). Coba pilih rentang halaman yang lebih ringkas atau ulangi sebentar lagi."
+    );
+  }
+
+  if (
+    response.status === 429 ||
+    /rate[_\s-]?limit|too many requests|quota/i.test(rawText)
+  ) {
+    throw new Error(
+      "Batas permintaan AI sementara tercapai. Tunggu beberapa saat lalu coba lagi."
+    );
+  }
+
+  throw new Error(
+    `Materi belum dapat diproses saat ini (HTTP ${response.status}). Silakan coba lagi sebentar lagi.`
+  );
 }
 
 async function uploadOriginalFileInBackground(params: {
@@ -153,8 +222,12 @@ export function UploadHub({
   const [isDragging, setIsDragging] = useState(false);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [pdfInspection, setPdfInspection] = useState<PdfInspection | null>(null);
+  const [pptxInspection, setPptxInspection] = useState<PptxInspection | null>(
+    null
+  );
   const [pdfStartPage, setPdfStartPage] = useState(1);
   const [pdfEndPage, setPdfEndPage] = useState(15);
+  const [ocrInfoNote, setOcrInfoNote] = useState<string | null>(null);
 
   // Paste Text state
   const [pasteTitle, setPasteTitle] = useState("");
@@ -232,15 +305,30 @@ export function UploadHub({
   const resetFeedback = () => {
     setErrorMessage(null);
     setLastCreatedModule(null);
+    setOcrInfoNote(null);
   };
 
   const handleIncomingFile = async (file: File) => {
     resetFeedback();
     const kind = detectFileKind(file);
 
-    if (kind === "unsupported") {
+    if (kind === "doc_legacy") {
+      setSelectedFile(null);
+      setPdfInspection(null);
+      setPptxInspection(null);
       setErrorMessage(
-        `Format "${file.name}" belum didukung. Gunakan PDF, DOCX, TXT, MD, atau gambar (PNG/JPG/WEBP).`
+        "File Word lama (.doc) tidak dapat dibaca langsung di browser. Simpan ulang file sebagai .docx atau ekspor ke .pdf terlebih dahulu lalu unggah kembali."
+      );
+      setStage("error");
+      return;
+    }
+
+    if (kind === "unsupported") {
+      setSelectedFile(null);
+      setPdfInspection(null);
+      setPptxInspection(null);
+      setErrorMessage(
+        `Format "${file.name}" belum didukung. Gunakan PDF, DOCX, PPTX, TXT, MD, atau gambar (PNG/JPG/WEBP).`
       );
       setStage("error");
       return;
@@ -270,6 +358,7 @@ export function UploadHub({
     setInputTab("file");
     setSelectedFile(file);
     setPdfInspection(null);
+    setPptxInspection(null);
 
     if (kind === "pdf") {
       setStage("parsing");
@@ -288,11 +377,32 @@ export function UploadHub({
         setProgressPercent(0);
         setStatusMessage("");
       } catch (err) {
+        setSelectedFile(null);
+        setPdfInspection(null);
         setStage("error");
         setErrorMessage(
-          err instanceof Error
-            ? `Gagal membuka PDF: ${err.message}`
-            : "Gagal memeriksa file PDF."
+          err instanceof Error ? err.message : "Gagal memeriksa file PDF."
+        );
+      }
+      return;
+    }
+
+    if (kind === "pptx") {
+      setStage("parsing");
+      setProgressPercent(25);
+      setStatusMessage("Memeriksa jumlah slide PowerPoint (.pptx)...");
+      try {
+        const info = await inspectPptxFile(file);
+        setPptxInspection(info);
+        setStage("idle");
+        setProgressPercent(0);
+        setStatusMessage("");
+      } catch (err) {
+        setSelectedFile(null);
+        setPptxInspection(null);
+        setStage("error");
+        setErrorMessage(
+          err instanceof Error ? err.message : "Gagal memeriksa file PPTX."
         );
       }
     }
@@ -303,14 +413,18 @@ export function UploadHub({
     sourceName?: string;
     textContent?: string;
     imageDataUrl?: string;
+    imageDataUrls?: string[];
     imageMimeType?: string;
     pageRangeLabel?: string;
+    ocrPageCount?: number;
     originalFile?: File | null;
   }) => {
     setStage("ai");
     setProgressPercent(55);
     setStatusMessage(
-      "Mengekstrak DAG konsep, flashcard FSRS, kuis diagnosis & cram H-1..."
+      payload.ocrPageCount
+        ? `Memproses OCR Gemini Vision pada ${payload.ocrPageCount} halaman PDF scan...`
+        : "Mengekstrak DAG konsep, flashcard FSRS, kuis diagnosis & cram H-1..."
     );
 
     const effectiveDomain = resolveEffectiveSubjectDomain(
@@ -330,6 +444,7 @@ export function UploadHub({
         sourceName: payload.sourceName,
         textContent: payload.textContent,
         imageDataUrl: payload.imageDataUrl,
+        imageDataUrls: payload.imageDataUrls,
         imageMimeType: payload.imageMimeType,
         pageRangeLabel: payload.pageRangeLabel,
         subjectDomain: effectiveDomain,
@@ -353,19 +468,9 @@ export function UploadHub({
       }),
     });
 
-    const json = (await response.json()) as {
-      module?: ModuleOutput;
-      meta?: {
-        engineUsed: string;
-        cached: boolean;
-        quotaRemaining: number;
-        quotaLimit: number;
-        isGuest: boolean;
-      };
-      error?: string;
-    };
+    const json = await parseSafeIngestResponse(response);
 
-    if (!response.ok || !json.module) {
+    if (!json.module) {
       throw new Error(
         json.error ?? "Materi belum dapat diproses saat ini. Silakan coba lagi."
       );
@@ -384,7 +489,10 @@ export function UploadHub({
       language: extraction.language,
       depth: extraction.depth,
       rawContentLength:
-        payload.textContent?.length ?? payload.imageDataUrl?.length ?? 0,
+        payload.textContent?.length ??
+        payload.imageDataUrl?.length ??
+        payload.imageDataUrls?.reduce((acc, s) => acc + s.length, 0) ??
+        0,
       masteryGating: cognitive.masteryGating,
     });
 
@@ -394,6 +502,7 @@ export function UploadHub({
       payload.originalFile &&
       (payload.sourceType === "pdf" ||
         payload.sourceType === "docx" ||
+        payload.sourceType === "pptx" ||
         payload.sourceType === "image")
     ) {
       void uploadOriginalFileInBackground({
@@ -449,9 +558,14 @@ export function UploadHub({
           }
         : undefined;
 
-      const parsed = await parseDocumentFile(selectedFile, pdfRange, (pct) => {
-        setProgressPercent(Math.min(45, Math.round(pct * 0.45)));
-      });
+      const parsed = await parseDocumentFile(
+        selectedFile,
+        pdfRange,
+        (pct, detail) => {
+          setProgressPercent(Math.min(48, Math.round(pct * 0.48)));
+          if (detail) setStatusMessage(detail);
+        }
+      );
 
       if (parsed.kind === "image") {
         await runAiIngest({
@@ -459,6 +573,25 @@ export function UploadHub({
           sourceName: parsed.fileName,
           imageDataUrl: parsed.base64DataUrl,
           imageMimeType: parsed.mimeType,
+          originalFile: selectedFile,
+        });
+      } else if (parsed.kind === "pdf_scan") {
+        const sizeKb = Math.round(parsed.totalBase64Bytes / 1024);
+        const capHint =
+          parsed.ocrPageCount < parsed.totalSelectedPages
+            ? ` (dibatasi ${parsed.ocrPageCount} dari ${parsed.totalSelectedPages} halaman agar aman di bawah 3 MB)`
+            : "";
+        setOcrInfoNote(
+          `Mode OCR PDF Scan aktif: ${parsed.ocrPageCount} halaman dikompres ke JPEG (${sizeKb} KB)${capHint}.`
+        );
+        await runAiIngest({
+          sourceType: "pdf",
+          sourceName: parsed.fileName,
+          textContent: parsed.extractedTextHint,
+          imageDataUrls: parsed.imageDataUrls,
+          imageMimeType: parsed.mimeType,
+          pageRangeLabel: parsed.pageRangeLabel,
+          ocrPageCount: parsed.ocrPageCount,
           originalFile: selectedFile,
         });
       } else {
@@ -592,9 +725,9 @@ export function UploadHub({
                 )}
               </div>
               <p className="mt-1 text-sm text-[var(--text-secondary)]">
-                Unggah PDF, DOCX, TXT/MD, tempel teks, atau foto catatan untuk
-                dipecah otomatis menjadi DAG konsep, flashcard FSRS, kuis, dan
-                ringkasan Cram H-1.
+                Unggah PDF (teks maupun scan OCR), DOCX, slide PPTX, TXT/MD,
+                tempel teks, atau foto catatan untuk dipecah otomatis menjadi DAG
+                konsep, flashcard FSRS, kuis, dan ringkasan Cram H-1.
               </p>
 
               {!user && (
@@ -784,7 +917,7 @@ export function UploadHub({
               <input
                 ref={fileInputRef}
                 type="file"
-                accept=".pdf,.docx,.txt,.md,.markdown,image/*"
+                accept=".pdf,.docx,.pptx,.txt,.md,.markdown,image/*"
                 className="hidden"
                 onChange={(e) => {
                   const file = e.target.files?.[0];
@@ -796,10 +929,10 @@ export function UploadHub({
                 <Upload className="h-5 w-5 text-[var(--text-primary)]" />
               </div>
               <p className="mt-3 text-sm font-semibold text-[var(--text-primary)]">
-                Tarik & lepas file di sini, atau klik untuk memilih
+                Tarik &amp; lepas file di sini, atau klik untuk memilih
               </p>
               <p className="mt-1 font-mono text-xs text-[var(--text-muted)]">
-                Mendukung .PDF · .DOCX · .TXT · .MD · Foto Catatan (PNG/JPG/WEBP)
+                Mendukung .PDF (teks &amp; scan OCR) · .DOCX · .PPTX · .TXT · .MD · Foto Catatan
               </p>
             </div>
 
@@ -816,7 +949,9 @@ export function UploadHub({
                         {(selectedFile.size / 1024).toFixed(1)} KB
                         {pdfInspection
                           ? ` · ${pdfInspection.numPages} halaman`
-                          : ""}
+                          : pptxInspection
+                            ? ` · ${pptxInspection.slideCount} slide terbaca`
+                            : ""}
                       </div>
                     </div>
                   </div>
@@ -825,6 +960,7 @@ export function UploadHub({
                     onClick={() => {
                       setSelectedFile(null);
                       setPdfInspection(null);
+                      setPptxInspection(null);
                     }}
                     aria-label="Hapus file terpilih"
                     className="rounded-lg border border-[var(--border-subtle)] p-1.5 text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
@@ -1103,6 +1239,14 @@ export function UploadHub({
                 </div>
               </div>
             )}
+          </div>
+        )}
+
+        {/* OCR Info Note for Scanned PDFs */}
+        {ocrInfoNote && (
+          <div className="mt-4 rounded-xl border border-[var(--highlight)]/45 bg-[var(--accent-soft)] px-3.5 py-2.5 text-xs font-medium text-[var(--text-primary)]">
+            <span className="font-bold text-[var(--highlight)]">OCR PDF Scan:</span>{" "}
+            {ocrInfoNote}
           </div>
         )}
 

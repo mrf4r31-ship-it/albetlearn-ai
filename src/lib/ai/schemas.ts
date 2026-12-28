@@ -226,10 +226,11 @@ export type IngestSettings = z.infer<typeof IngestSettingsSchema>;
 
 export const IngestRequestSchema = z
   .object({
-    sourceType: z.enum(["pdf", "docx", "txt", "md", "text", "image"]),
+    sourceType: z.enum(["pdf", "docx", "pptx", "txt", "md", "text", "image"]),
     sourceName: z.string().optional(),
     textContent: z.string().optional(),
     imageDataUrl: z.string().optional(),
+    imageDataUrls: z.array(z.string().startsWith("data:image/")).max(10).optional(),
     imageMimeType: z.string().optional(),
     pageRangeLabel: z.string().optional(),
     settings: IngestSettingsSchema,
@@ -237,10 +238,11 @@ export const IngestRequestSchema = z
   .refine(
     (data) =>
       (typeof data.textContent === "string" && data.textContent.trim().length >= 20) ||
-      (typeof data.imageDataUrl === "string" && data.imageDataUrl.startsWith("data:image/")),
+      (typeof data.imageDataUrl === "string" && data.imageDataUrl.startsWith("data:image/")) ||
+      (Array.isArray(data.imageDataUrls) && data.imageDataUrls.length > 0),
     {
       message:
-        "Masukkan minimal 20 karakter teks materi atau unggah gambar catatan yang valid.",
+        "Masukkan minimal 20 karakter teks materi atau unggah gambar/PDF scan catatan yang valid.",
     }
   );
 

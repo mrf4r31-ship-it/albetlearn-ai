@@ -33,7 +33,7 @@ const StudyModuleBackupSchema = z.object({
   summary: z.string(),
   cramSummary: z.string().optional(),
   mnemonics: z.array(ModuleMnemonicBackupSchema).optional(),
-  sourceType: z.enum(["pdf", "docx", "txt", "md", "text", "image"]),
+  sourceType: z.enum(["pdf", "docx", "pptx", "txt", "md", "text", "image"]),
   sourceName: z.string().optional(),
   sourceText: z.string().optional(),
   storagePath: z.string().optional(),

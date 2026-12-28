@@ -12,7 +12,14 @@ export type StudyToolTabId =
 
 export type WorkspaceTabId = LearningModeId | StudyToolTabId;
 
-export type ModuleSourceType = "pdf" | "docx" | "txt" | "md" | "text" | "image";
+export type ModuleSourceType =
+  | "pdf"
+  | "docx"
+  | "pptx"
+  | "txt"
+  | "md"
+  | "text"
+  | "image";
 
 export type ContentLanguage = "id" | "en" | "bilingual";
 

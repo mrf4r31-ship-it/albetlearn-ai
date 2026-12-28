@@ -496,18 +496,64 @@ async function probeTier3OllamaCandidate(): Promise<ResolvedCandidate | null> {
   }
 }
 
+const DEFAULT_PROVIDER_TIMEOUTS_MS: Record<
+  Exclude<AIProviderName, "smart-offline">,
+  number
+> = {
+  gemini: 32_000,
+  groq: 14_000,
+  openrouter: 14_000,
+  ollama: 10_000,
+};
+
+async function runWithTimeoutBudget<T>(
+  candidate: ResolvedCandidate,
+  timeoutMs: number,
+  task: (candidate: ResolvedCandidate, abortSignal: AbortSignal) => Promise<T>
+): Promise<T> {
+  const signal = AbortSignal.timeout(Math.max(1500, timeoutMs));
+  let timerId: ReturnType<typeof setTimeout> | undefined;
+  const hardTimeout = new Promise<never>((_, reject) => {
+    timerId = setTimeout(() => {
+      reject(
+        new Error(
+          `Timeout ${Math.round(timeoutMs / 1000)}s pada ${candidate.provider}/${candidate.modelId}`
+        )
+      );
+    }, Math.max(2000, timeoutMs + 500));
+  });
+
+  try {
+    return await Promise.race([task(candidate, signal), hardTimeout]);
+  } finally {
+    if (timerId !== undefined) clearTimeout(timerId);
+  }
+}
+
 /**
  * Multi-Tier Zero-Config Router:
  * Tier 1 (Supabase Pool + 15m Cooldown Rotation) -> Tier 2 (Server Env incl. multi-key) ->
  * Tier 3 (Ollama Local 1500ms probe) -> Tier 4 (Deterministic Offline Smart Engine).
+ * Enforces tiered AbortSignal timeouts & total deadline so Vercel serverless functions never 504.
  */
 export async function executeWithAutoConnectAI<T>(options: {
   hasImage?: boolean;
   quotaAllowed: boolean;
-  task: (candidate: ResolvedCandidate) => Promise<T>;
+  totalBudgetMs?: number;
+  providerTimeoutsMs?: Partial<
+    Record<Exclude<AIProviderName, "smart-offline">, number>
+  >;
+  task: (candidate: ResolvedCandidate, abortSignal: AbortSignal) => Promise<T>;
   offlineFallback: () => T;
 }): Promise<AutoConnectResult<T>> {
-  const { hasImage = false, quotaAllowed, task, offlineFallback } = options;
+  const {
+    hasImage = false,
+    quotaAllowed,
+    totalBudgetMs = 50_000,
+    providerTimeoutsMs,
+    task,
+    offlineFallback,
+  } = options;
 
   if (!quotaAllowed) {
     return {
@@ -517,6 +563,16 @@ export async function executeWithAutoConnectAI<T>(options: {
     };
   }
 
+  const deadline = Date.now() + Math.max(8_000, totalBudgetMs);
+  const resolveTimeout = (candidate: ResolvedCandidate): number | null => {
+    const remaining = deadline - Date.now();
+    if (remaining < 3_500) return null;
+    const configured =
+      providerTimeoutsMs?.[candidate.provider] ??
+      DEFAULT_PROVIDER_TIMEOUTS_MS[candidate.provider];
+    return Math.min(configured, Math.max(3_000, remaining - 1_500));
+  };
+
   // Tier 1: Supabase Pool
   const tier1 = await loadTier1PoolCandidates(hasImage);
   const cooledDownKeyIds = new Set<string>();
@@ -524,8 +580,15 @@ export async function executeWithAutoConnectAI<T>(options: {
     if (candidate.id && cooledDownKeyIds.has(candidate.id)) {
       continue;
     }
+    const timeoutMs = resolveTimeout(candidate);
+    if (timeoutMs === null) {
+      console.warn(
+        "[AlbetLearn AI] Total time budget nearly exhausted; switching to Smart Engine Lokal."
+      );
+      break;
+    }
     try {
-      const data = await task(candidate);
+      const data = await runWithTimeoutBudget(candidate, timeoutMs, task);
       if (candidate.id) {
         void incrementPoolKeyUsage(candidate.id, candidate.usageCount ?? 0);
       }
@@ -550,8 +613,15 @@ export async function executeWithAutoConnectAI<T>(options: {
   const tier2 = loadTier2EnvCandidates(hasImage);
   for (let i = 0; i < tier2.length; i++) {
     const candidate = tier2[i];
+    const timeoutMs = resolveTimeout(candidate);
+    if (timeoutMs === null) {
+      console.warn(
+        "[AlbetLearn AI] Total time budget nearly exhausted during Tier 2; switching to Smart Engine Lokal."
+      );
+      break;
+    }
     try {
-      const data = await task(candidate);
+      const data = await runWithTimeoutBudget(candidate, timeoutMs, task);
       return {
         data,
         engineUsed: `${candidate.provider}:${candidate.modelId}`,
@@ -567,25 +637,30 @@ export async function executeWithAutoConnectAI<T>(options: {
   }
 
   // Tier 3: Ollama Local Probe (1500ms)
-  const tier3 = await probeTier3OllamaCandidate();
-  if (tier3) {
-    try {
-      const data = await task(tier3);
-      return {
-        data,
-        engineUsed: `ollama:${tier3.modelId}`,
-        tier: 3,
-      };
-    } catch (err) {
-      console.warn(
-        `[AlbetLearn AI] Tier 3 (ollama/${tier3.modelId}) failover: ${summarizeErrorForLog(
-          err
-        )}`
-      );
+  if (deadline - Date.now() >= 5_000) {
+    const tier3 = await probeTier3OllamaCandidate();
+    if (tier3) {
+      const timeoutMs = resolveTimeout(tier3);
+      if (timeoutMs !== null) {
+        try {
+          const data = await runWithTimeoutBudget(tier3, timeoutMs, task);
+          return {
+            data,
+            engineUsed: `ollama:${tier3.modelId}`,
+            tier: 3,
+          };
+        } catch (err) {
+          console.warn(
+            `[AlbetLearn AI] Tier 3 (ollama/${tier3.modelId}) failover: ${summarizeErrorForLog(
+              err
+            )}`
+          );
+        }
+      }
     }
   }
 
-  // Tier 4: Deterministic Offline Smart Engine (never fails!)
+  // Tier 4: Deterministic Offline Smart Engine (never fails, never 504s!)
   return {
     data: offlineFallback(),
     engineUsed: "smart-local-engine",
