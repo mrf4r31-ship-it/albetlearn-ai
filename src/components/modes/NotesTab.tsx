@@ -26,10 +26,12 @@ import {
   db,
   type ConceptNode,
   type ModuleNote,
+  type QuizItem,
   type StudyModule,
 } from "@/lib/db/dexie";
 import { RichContent } from "@/components/common/RichContent";
-import { playCorrect, playTick } from "@/lib/audio/soundEngine";
+import { SelectionActionBar } from "@/components/common/SelectionActionBar";
+import { playCorrect, playTick, playWrong } from "@/lib/audio/soundEngine";
 import { useSettingsStore } from "@/store/useSettingsStore";
 
 interface NotesTabProps {
@@ -131,6 +133,10 @@ export function NotesTab({
   >({});
   const [content, setContent] = useState("");
   const [nodes, setNodes] = useState<ConceptNode[]>([]);
+  const [quickQuizzes, setQuickQuizzes] = useState<QuizItem[]>([]);
+  const [quickQuizIdx, setQuickQuizIdx] = useState(0);
+  const [quickQuizPicked, setQuickQuizPicked] = useState<string | null>(null);
+  const [quickQuizDoneIds, setQuickQuizDoneIds] = useState<Set<string>>(new Set());
   const [xpClaimed, setXpClaimed] = useState(false);
   const [saveState, setSaveState] = useState<"saved" | "saving">("saved");
   const [loadedNoteId, setLoadedNoteId] = useState<string | null>(null);
@@ -169,10 +175,18 @@ export function NotesTab({
     Promise.all([
       db.moduleNotes.get(noteId),
       db.nodes.where("moduleId").equals(activeModule.id).toArray(),
+      db.quizzes.where("moduleId").equals(activeModule.id).toArray(),
     ])
-      .then(async ([savedNote, modNodes]) => {
+      .then(async ([savedNote, modNodes, modQuizzes]) => {
         if (!active) return;
         setNodes(modNodes);
+        const mcqPool = modQuizzes
+          .filter((q) => Array.isArray(q.options) && q.options.length >= 2)
+          .slice(0, 3);
+        setQuickQuizzes(mcqPool);
+        setQuickQuizIdx(0);
+        setQuickQuizPicked(null);
+        setQuickQuizDoneIds(new Set());
         if (savedNote && savedNote.content.trim().length > 0) {
           setContent(savedNote.content);
           setXpClaimed(Boolean(savedNote.xpClaimed));
@@ -527,33 +541,46 @@ export function NotesTab({
         )}
 
         {(viewMode === "preview" || viewMode === "split") && (
-          <article className="albet-print-notes rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-5 sm:p-7">
-            <div className="mb-4 flex items-center justify-between border-b border-[var(--border-subtle)] pb-3">
-              <div>
-                <div className="font-mono text-[10px] font-bold uppercase tracking-widest text-[var(--highlight)]">
-                  Catatan Terstruktur · AlbetLearn.ai
+          <SelectionActionBar
+            moduleId={activeModule.id}
+            defaultNodeId={nodes[0]?.id}
+            onAskTutor={onAskTutor}
+            onDataUpdated={onDataUpdated}
+          >
+            <article className="albet-print-notes rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-5 sm:p-7">
+              <div className="mb-4 flex items-center justify-between border-b border-[var(--border-subtle)] pb-3">
+                <div>
+                  <div className="font-mono text-[10px] font-bold uppercase tracking-widest text-[var(--highlight)]">
+                    Catatan Terstruktur · Blok Teks untuk Aksi AI
+                  </div>
+                  <div className="mt-0.5 text-xs text-[var(--text-muted)]">
+                    Sumber: {activeModule.sourceName || activeModule.title}
+                  </div>
                 </div>
-                <div className="mt-0.5 text-xs text-[var(--text-muted)]">
-                  Sumber: {activeModule.sourceName || activeModule.title}
-                </div>
+                <span className="no-print rounded-md border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-2 py-0.5 font-mono text-[10px] font-semibold text-[var(--text-secondary)]">
+                  {nodes.length} sub-bab
+                </span>
               </div>
-              <span className="no-print rounded-md border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-2 py-0.5 font-mono text-[10px] font-semibold text-[var(--text-secondary)]">
-                {nodes.length} sub-bab
-              </span>
-            </div>
 
-            <RichContent
-              content={content}
-              className="text-sm text-[var(--text-primary)]"
-            />
-          </article>
+              <RichContent
+                content={content}
+                className="text-sm text-[var(--text-primary)]"
+              />
+            </article>
+          </SelectionActionBar>
         )}
 
         {viewMode === "cornell" && (
-          <article
-            data-testid="cornell-notes-view"
-            className="albet-print-notes rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-panel)] overflow-hidden"
+          <SelectionActionBar
+            moduleId={activeModule.id}
+            defaultNodeId={nodes[0]?.id}
+            onAskTutor={onAskTutor}
+            onDataUpdated={onDataUpdated}
           >
+            <article
+              data-testid="cornell-notes-view"
+              className="albet-print-notes rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-panel)] overflow-hidden"
+            >
             {/* Cornell Header + Sembunyikan Isi Self-Test Toggle */}
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-5 py-3.5">
               <div>
@@ -686,8 +713,136 @@ export function NotesTab({
               </p>
             </div>
           </article>
+          </SelectionActionBar>
         )}
       </div>
+
+      {/* Inline Quick Check (Uji Paham Kilat tanpa pindah tab) */}
+      {quickQuizzes.length > 0 && viewMode !== "edit" && (
+        <section
+          data-testid="notes-inline-quick-check"
+          className="no-print rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-panel)] p-5 space-y-3.5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Sparkles className="h-4 w-4 text-[var(--highlight)]" />
+              <div>
+                <h3 className="text-xs font-extrabold uppercase tracking-wider text-[var(--highlight)]">
+                  Uji Paham Kilat · Langsung dari Catatan
+                </h3>
+                <p className="text-[11px] text-[var(--text-muted)]">
+                  Cek pemahamanmu tanpa pindah tab · +10 Rank XP tiap jawaban benar
+                </p>
+              </div>
+            </div>
+            <span className="rounded-md border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-2 py-0.5 font-mono text-[10px] font-bold text-[var(--text-secondary)]">
+              Soal {quickQuizIdx + 1}/{quickQuizzes.length}
+            </span>
+          </div>
+
+          {(() => {
+            const q = quickQuizzes[quickQuizIdx];
+            if (!q) return null;
+            const isAnswered = quickQuizPicked !== null;
+            const isRight =
+              isAnswered &&
+              quickQuizPicked.trim().toLowerCase() ===
+                q.correctAnswer.trim().toLowerCase();
+
+            return (
+              <div className="space-y-2.5">
+                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] p-3.5 text-xs font-semibold leading-relaxed text-[var(--text-primary)]">
+                  <RichContent content={q.question} />
+                </div>
+
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {(q.options ?? []).map((opt, idx) => {
+                    const picked = quickQuizPicked === opt;
+                    const optCorrect =
+                      opt.trim().toLowerCase() ===
+                      q.correctAnswer.trim().toLowerCase();
+                    let cls =
+                      "border-[var(--border-subtle)] bg-[var(--surface-bg)] hover:border-[var(--highlight)]";
+                    if (isAnswered) {
+                      if (optCorrect) {
+                        cls =
+                          "border-emerald-500/65 bg-emerald-500/15 text-emerald-200";
+                      } else if (picked) {
+                        cls = "border-rose-500/65 bg-rose-500/15 text-rose-200";
+                      } else {
+                        cls =
+                          "border-[var(--border-subtle)] bg-[var(--surface-bg)] opacity-55";
+                      }
+                    }
+
+                    return (
+                      <button
+                        key={`${q.id}_${idx}`}
+                        type="button"
+                        disabled={isAnswered}
+                        onClick={() => {
+                          setQuickQuizPicked(opt);
+                          if (optCorrect) {
+                            playCorrect(1);
+                            if (!quickQuizDoneIds.has(q.id)) {
+                              setQuickQuizDoneIds((prev) => new Set(prev).add(q.id));
+                              awardXp(10, "Uji Paham Kilat Catatan", 1);
+                            }
+                          } else {
+                            playWrong();
+                          }
+                        }}
+                        className={`flex items-start gap-2 rounded-xl border px-3 py-2.5 text-left text-xs transition-all ${cls}`}
+                      >
+                        <span className="mt-0.5 font-mono text-[10px] font-black text-[var(--highlight)]">
+                          {String.fromCharCode(65 + idx)}.
+                        </span>
+                        <span className="leading-snug text-[var(--text-primary)]">
+                          {opt}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {isAnswered && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-3.5 py-2.5 text-xs">
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div
+                        className={`font-bold ${
+                          isRight ? "text-emerald-400" : "text-rose-400"
+                        }`}
+                      >
+                        {isRight
+                          ? "Tepat! +10 Rank XP"
+                          : `Belum tepat — Kunci: ${q.correctAnswer}`}
+                      </div>
+                      {q.explanation && (
+                        <p className="text-[11px] text-[var(--text-secondary)]">
+                          {q.explanation}
+                        </p>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playTick();
+                        setQuickQuizIdx((i) => (i + 1) % quickQuizzes.length);
+                        setQuickQuizPicked(null);
+                      }}
+                      className="game-btn-primary shrink-0 rounded-xl px-3 py-1.5 text-[11px] font-extrabold"
+                    >
+                      {quickQuizIdx + 1 < quickQuizzes.length
+                        ? "Soal Berikutnya"
+                        : "Ulangi Cek Kilat"}
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+        </section>
+      )}
     </section>
   );
 }

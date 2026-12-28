@@ -16,6 +16,7 @@ import {
   Layers2,
   Maximize2,
   Minimize2,
+  Search,
   SlidersHorizontal,
   Sparkles,
   Volume2,
@@ -53,6 +54,10 @@ import { QuickOnboardingModal } from "@/components/onboarding/QuickOnboardingMod
 import { LandingShowcase } from "@/components/landing/LandingShowcase";
 import { XpToast } from "@/components/common/XpToast";
 import { PomodoroPill } from "@/components/common/PomodoroPill";
+import { RankBadge } from "@/components/common/RankBadge";
+import { RankLadderModal } from "@/components/common/RankLadderModal";
+import { CommandPaletteModal } from "@/components/common/CommandPaletteModal";
+import { getPlayerRankProgress } from "@/lib/gamification/ranks";
 import {
   ensureAudioUnlockListeners,
   playTick,
@@ -79,14 +84,6 @@ const INITIAL_DB_SNAPSHOT: DbSnapshot = {
   quizzes: 0,
   studyLogs: 0,
 };
-
-function getPlayerRankTitle(level: number): string {
-  if (level >= 15) return "Grandmaster";
-  if (level >= 10) return "Lore Sage";
-  if (level >= 6) return "Tactician";
-  if (level >= 3) return "Apprentice";
-  return "Novice";
-}
 
 export function AppShell() {
   const [refreshTick, setRefreshTick] = useState(0);
@@ -124,6 +121,14 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
   >("standard");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTabId>("modes");
+  const [rankLadderOpen, setRankLadderOpen] = useState(false);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [backlogBatchLimit, setBacklogBatchLimit] = useState<number | null>(null);
+
+  const playerRank = useMemo(
+    () => getPlayerRankProgress(gamification.xp),
+    [gamification.xp]
+  );
 
   const [dbSnapshot, setDbSnapshot] = useState<DbSnapshot>(INITIAL_DB_SNAPSHOT);
   const [modules, setModules] = useState<StudyModule[]>([]);
@@ -137,9 +142,16 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
     ensureAudioUnlockListeners();
   }, []);
 
-  // Global keyboard shortcut 'Z' to toggle Zen / Focus Mode (safe outside text inputs)
+  // Global keyboard shortcut 'Ctrl+K' / 'Cmd+K' for Quick Command Bar & 'Z' for Zen Mode
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        if (activeView === "landing") return;
+        e.preventDefault();
+        playTick();
+        setCommandPaletteOpen((prev) => !prev);
+        return;
+      }
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key.toLowerCase() !== "z") return;
       const target = e.target;
@@ -152,7 +164,7 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
       ) {
         return;
       }
-      if (activeView === "landing" || settingsOpen) return;
+      if (activeView === "landing" || settingsOpen || commandPaletteOpen) return;
       e.preventDefault();
       playTick();
       const currentZen = useSettingsStore.getState().appearance.zenMode;
@@ -160,7 +172,7 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeView, settingsOpen, updateAppearance]);
+  }, [activeView, settingsOpen, commandPaletteOpen, updateAppearance]);
 
   // Restore workspace view for returning users unless explicitly visiting a landing anchor (#fitur, etc.)
   useEffect(() => {
@@ -502,6 +514,18 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
   const handleStartTodaySession = () => {
     setFocusNodeId(null);
     setAllModulesRecall(true);
+    setBacklogBatchLimit(null);
+    if (!learningModes.recall) {
+      useSettingsStore.getState().setLearningModes({ recall: true });
+    }
+    setSelectedMode("recall");
+    setActiveView("mode");
+  };
+
+  const handleStartBacklogRecovery = (limit = 10) => {
+    setFocusNodeId(null);
+    setAllModulesRecall(true);
+    setBacklogBatchLimit(limit);
     if (!learningModes.recall) {
       useSettingsStore.getState().setLearningModes({ recall: true });
     }
@@ -590,7 +614,7 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
                   </div>
                   <div className="flex items-center gap-1 font-mono text-[9px] text-[var(--text-muted)]">
                     <WifiOff className="h-2.5 w-2.5" />
-                    <span>OFFLINE-FIRST · v2.7</span>
+                    <span>OFFLINE-FIRST · v2.8</span>
                   </div>
                 </div>
               </button>
@@ -772,35 +796,56 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
               </div>
             </nav>
 
-            {/* Sidebar Footer: RPG Player Status Card + Preset + Settings */}
+            {/* Sidebar Footer: Game Rank Card + Preset + Settings */}
             <div className="space-y-2 border-t border-[var(--border-subtle)] p-3">
-              {/* Compact Player RPG Card */}
-              <div
+              {/* Clickable Game Rank Card (Iron III -> Mythic) */}
+              <button
+                type="button"
                 data-testid="player-rpg-card"
-                className="game-hud-card rounded-xl border border-[var(--border-strong)]/80 bg-[var(--surface-bg)] p-2.5 space-y-2"
+                onClick={() => {
+                  playTick();
+                  setRankLadderOpen(true);
+                }}
+                className="game-hud-card w-full rounded-xl border bg-[var(--surface-bg)] p-2.5 space-y-2 text-left transition-transform hover:scale-[1.01]"
+                style={{
+                  borderColor: playerRank.tier.borderColor,
+                  boxShadow: playerRank.tier.glowShadow,
+                }}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[#38BDF8]/50 bg-gradient-to-br from-[#2563EB] to-[#0EA5E9] font-mono text-[11px] font-black text-white shadow-sm shadow-sky-500/30">
-                      {gamification.level}
-                    </div>
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <RankBadge
+                      tierId={playerRank.tier.id}
+                      division={playerRank.division}
+                      mythicStars={playerRank.mythicStars}
+                      size="sm"
+                    />
                     <div className="min-w-0">
-                      <div className="truncate text-[11px] font-extrabold text-[var(--text-primary)] leading-tight">
-                        {getPlayerRankTitle(gamification.level)}
+                      <div
+                        className="truncate text-xs font-black leading-tight"
+                        style={{ color: playerRank.tier.accentColor }}
+                      >
+                        {playerRank.fullLabel}
+                      </div>
+                      <div className="truncate text-[10px] font-semibold text-[var(--text-secondary)]">
+                        {playerRank.tier.indonesianTitle}
                       </div>
                       <div className="font-mono text-[9px] text-[var(--highlight)]">
-                        {gamification.xp % 100}/100 XP · {(gamification.earnedBadges ?? []).length}/4 Trofi
+                        {playerRank.lp} LP · Lv.{gamification.level} · Lihat Liga ›
                       </div>
                     </div>
                   </div>
                 </div>
                 <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface-elevated)]">
                   <div
-                    className="h-full rounded-full bg-gradient-to-r from-[#2563EB] via-[#38BDF8] to-[#22C55E] transition-all duration-300"
-                    style={{ width: `${Math.max(4, gamification.xp % 100)}%` }}
+                    className="h-full rounded-full transition-all duration-300"
+                    style={{
+                      width: `${Math.max(5, playerRank.progressPct)}%`,
+                      background: `linear-gradient(90deg, ${playerRank.tier.color}, ${playerRank.tier.accentColor})`,
+                    }}
                   />
                 </div>
-              </div>
+              </button>
 
               <div className="flex items-center justify-between rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-2.5 py-1.5 text-[11px]">
                 <span className="text-[var(--text-muted)]">Preset</span>
@@ -838,7 +883,7 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
         {/* Main Column */}
         <div className="flex min-w-0 flex-1 flex-col">
           {/* Top Bar */}
-          <header className="sticky top-0 z-30 flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--surface-bg)]/90 px-4 py-3 backdrop-blur-md sm:px-6">
+          <header className="sticky top-0 z-30 flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--surface-bg)]/90 px-3 py-2.5 backdrop-blur-md sm:px-6 sm:py-3">
             <div className="flex items-center gap-2.5 min-w-0">
               <button
                 type="button"
@@ -956,27 +1001,50 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
               )}
             </div>
 
-            {/* Right Controls + Game HUD Streak, Level & XP Resource Bar */}
-            <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-              <div
+            {/* Right Controls + Game HUD Streak, Rank & XP Resource Bar */}
+            <div className="flex shrink-0 items-center gap-1 sm:gap-2">
+              <button
+                type="button"
+                data-testid="open-command-palette-btn"
+                onClick={() => {
+                  playTick();
+                  setCommandPaletteOpen(true);
+                }}
+                title="Cari cepat modul, konsep, atau perintah (Ctrl+K)"
+                aria-label="Buka Pencarian Cepat Ctrl+K"
+                className="hidden lg:inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--text-secondary)] transition-colors hover:border-[var(--highlight)] hover:text-[var(--text-primary)]"
+              >
+                <Search className="h-3.5 w-3.5 text-[var(--highlight)]" />
+                <span>Cari</span>
+                <kbd className="rounded border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-1 py-0.5 font-mono text-[9px] text-[var(--text-muted)]">
+                  Ctrl K
+                </kbd>
+              </button>
+              <button
+                type="button"
                 data-testid="gamification-badges"
-                aria-label={`Streak ${gamification.streakDays} hari, Level ${gamification.level}, ${gamification.xp} XP`}
-                className="flex shrink-0 items-center gap-1.5 rounded-xl border border-[var(--border-strong)]/80 bg-[var(--surface-panel)] px-2.5 py-1 font-mono text-[10px] font-extrabold shadow-sm"
+                onClick={() => {
+                  playTick();
+                  setRankLadderOpen(true);
+                }}
+                aria-label={`Rank ${playerRank.fullLabel}, Streak ${gamification.streakDays} hari, Level ${gamification.level}, ${gamification.xp} XP`}
+                className="flex shrink-0 items-center gap-1 sm:gap-1.5 rounded-xl border border-[var(--border-strong)]/80 bg-[var(--surface-panel)] px-2 sm:px-2.5 py-1 font-mono text-[10px] font-extrabold shadow-sm transition-colors hover:border-[var(--highlight)]"
               >
                 <span
                   title="Streak Belajar Harian"
                   className="inline-flex items-center gap-0.5 text-[#f59e0b]"
                 >
-                  <Flame className="h-3.5 w-3.5 shrink-0 fill-current" />
+                  <Flame className="h-3 w-3 sm:h-3.5 sm:w-3.5 shrink-0 fill-current" />
                   <span>{gamification.streakDays}</span>
                 </span>
                 <span className="text-[var(--border-strong)]">|</span>
                 <span
-                  title="Level Belajar"
-                  className="inline-flex items-center gap-1 text-[var(--highlight)]"
+                  title={`Rank ${playerRank.fullLabel} (${playerRank.lp}/100 LP) — Klik untuk lihat Tangga Liga`}
+                  className="inline-flex items-center gap-1 whitespace-nowrap"
+                  style={{ color: playerRank.tier.accentColor }}
                 >
-                  <Award className="h-3.5 w-3.5 shrink-0" />
-                  <span>Lv.{gamification.level}</span>
+                  <Award className="hidden sm:inline h-3.5 w-3.5 shrink-0" />
+                  <span>{playerRank.fullLabel}</span>
                 </span>
                 <span className="hidden sm:inline text-[var(--border-strong)]">
                   |
@@ -988,7 +1056,7 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
                   <Sparkles className="h-3 w-3 shrink-0" />
                   <span>{gamification.xp} XP</span>
                 </span>
-              </div>
+              </button>
 
               {aiStatus && (
                 <span
@@ -1056,7 +1124,7 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
                     ? "Suara Aktif (Klik untuk senyap)"
                     : "Suara Senyap (Klik untuk aktifkan)"
                 }
-                className={`inline-flex shrink-0 items-center justify-center rounded-lg border px-2 py-1.5 text-xs font-semibold transition-colors ${
+                className={`hidden sm:inline-flex shrink-0 items-center justify-center rounded-lg border px-2 py-1.5 text-xs font-semibold transition-colors ${
                   appearance.soundEnabled
                     ? "border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--highlight)] hover:border-[var(--border-strong)]"
                     : "border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
@@ -1139,6 +1207,8 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
               <FocusHome
                 modules={modules}
                 onStartTodaySession={handleStartTodaySession}
+                onStartBacklogRecovery={handleStartBacklogRecovery}
+                onOpenRankLadder={() => setRankLadderOpen(true)}
                 onSmartContinue={handleSmartContinue}
                 onStartBossFight={handleStartBossFight}
                 onStartBlitz={handleStartBlitz}
@@ -1165,11 +1235,15 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
                 activeMode={activeMode}
                 activeModule={activeModule}
                 allModulesRecall={allModulesRecall}
+                backlogBatchLimit={backlogBatchLimit}
                 focusNodeId={focusNodeId}
                 initialQuizPracticeMode={quizLaunchPreset}
                 dbSnapshot={dbSnapshot}
                 onClearFocusNode={() => setFocusNodeId(null)}
-                onExitAllModulesRecall={() => setAllModulesRecall(false)}
+                onExitAllModulesRecall={() => {
+                  setAllModulesRecall(false);
+                  setBacklogBatchLimit(null);
+                }}
                 onPracticeNode={handlePracticeNode}
                 onSwitchMode={handleSelectMode}
                 onGoHome={() => setActiveView("home")}
@@ -1321,6 +1395,33 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
           onDataChanged={() => refreshDatabase()}
           onClose={() => setSettingsOpen(false)}
         />
+        <RankLadderModal
+          open={rankLadderOpen}
+          xp={gamification.xp}
+          level={gamification.level}
+          streakDays={gamification.streakDays}
+          streakFreezes={gamification.streakFreezes}
+          earnedBadgesCount={(gamification.earnedBadges ?? []).length}
+          onClose={() => setRankLadderOpen(false)}
+        />
+        {commandPaletteOpen && (
+          <CommandPaletteModal
+            open={commandPaletteOpen}
+            modules={modules}
+            onClose={() => setCommandPaletteOpen(false)}
+            onGoHome={() => setActiveView("home")}
+            onOpenUpload={() => setActiveView("upload")}
+            onOpenAnalytics={() => setActiveView("analytics")}
+            onOpenRankLadder={() => setRankLadderOpen(true)}
+            onOpenSettings={() => handleOpenSettings()}
+            onToggleZen={() => updateAppearance({ zenMode: !appearance.zenMode })}
+            onSelectMode={(mode) => handleSelectMode(mode)}
+            onSelectModule={(modId) => handleSelectModule(modId, true)}
+            onPracticeConcept={(modId, nodeId) => handlePracticeRiskNode(modId, nodeId)}
+            onStartBossFight={() => handleStartBossFight(activeModuleId ?? modules[0]?.id)}
+            onStartBlitz={() => handleStartBlitz(activeModuleId ?? modules[0]?.id)}
+          />
+        )}
         <XpToast />
       </div>
     </MotionConfig>

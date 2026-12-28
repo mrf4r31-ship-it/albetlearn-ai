@@ -1,8 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createEmptyCard } from "ts-fsrs";
 import {
+  BookOpen,
   Bot,
+  Check,
+  Columns2,
+  Layers,
   Loader2,
   MessageSquare,
   Send,
@@ -20,6 +25,7 @@ import {
 import { RichContent } from "@/components/common/RichContent";
 import { StepSolverModal } from "@/components/common/StepSolverModal";
 import { useSettingsStore } from "@/store/useSettingsStore";
+import { playCorrect, playTick } from "@/lib/audio/soundEngine";
 
 const QUICK_PROMPT_CHIPS = [
   "Jelaskan konsep utama",
@@ -27,12 +33,43 @@ const QUICK_PROMPT_CHIPS = [
   "Beri contoh soal",
 ];
 
+function createTutorFlashcardRecord(params: {
+  moduleId: string;
+  nodeId: string;
+  front: string;
+  back: string;
+}) {
+  const now = new Date();
+  const nowMs = now.getTime();
+  const empty = createEmptyCard(now);
+  return {
+    id: `${params.moduleId}__tutor_${nowMs}_${Math.random().toString(36).slice(2, 5)}`,
+    moduleId: params.moduleId,
+    nodeId: params.nodeId,
+    front: params.front,
+    back: params.back,
+    tags: ["tutor-ai"],
+    due: empty.due,
+    stability: empty.stability,
+    difficulty: empty.difficulty,
+    scheduled_days: empty.scheduled_days,
+    learning_steps: empty.learning_steps,
+    reps: empty.reps,
+    lapses: empty.lapses,
+    state: empty.state,
+    last_review: empty.last_review,
+    createdAt: nowMs,
+    updatedAt: nowMs,
+  };
+}
+
 interface TutorChatSidebarProps {
   open: boolean;
   onClose: () => void;
   activeModule: StudyModule | null;
   pendingPrompt?: { id: number; text: string } | null;
   onPendingPromptConsumed?: () => void;
+  onVerifyInSource?: (keyword: string) => void;
   onDataUpdated?: () => Promise<void>;
 }
 
@@ -42,9 +79,10 @@ export function TutorChatSidebar({
   activeModule,
   pendingPrompt,
   onPendingPromptConsumed,
+  onVerifyInSource,
   onDataUpdated,
 }: TutorChatSidebarProps) {
-  const { extraction } = useSettingsStore();
+  const { extraction, appearance, awardXp } = useSettingsStore();
 
   const [messages, setMessages] = useState<TutorMessage[]>([]);
   const [nodes, setNodes] = useState<ConceptNode[]>([]);
@@ -54,6 +92,10 @@ export function TutorChatSidebar({
   const [followUps, setFollowUps] = useState<string[]>(QUICK_PROMPT_CHIPS);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [solverOpen, setSolverOpen] = useState(false);
+  const [wideDesktop, setWideDesktop] = useState(false);
+  const [savedCardMsgIds, setSavedCardMsgIds] = useState<Set<string>>(new Set());
+  const [typingMsgId, setTypingMsgId] = useState<string | null>(null);
+  const [typingCharCount, setTypingCharCount] = useState<number>(0);
 
   const listEndRef = useRef<HTMLDivElement>(null);
   const consumedPromptIdRef = useRef<number | null>(null);
@@ -165,6 +207,10 @@ export function TutorChatSidebar({
 
         await db.tutorMessages.put(assistantMsg);
         setMessages((prev) => [...prev, assistantMsg]);
+        if (!appearance.reducedMotion) {
+          setTypingMsgId(assistantMsg.id);
+          setTypingCharCount(24);
+        }
         if (data.meta?.engineLabel) {
           setEngineLabel(data.meta.engineLabel);
         }
@@ -192,8 +238,60 @@ export function TutorChatSidebar({
         setSending(false);
       }
     },
-    [activeModule, extraction.language, messages, nodes, onDataUpdated, sending]
+    [
+      activeModule,
+      appearance.reducedMotion,
+      extraction.language,
+      messages,
+      nodes,
+      onDataUpdated,
+      sending,
+    ]
   );
+
+  // Smooth streaming-like typing reveal for the newest AI reply
+  useEffect(() => {
+    if (!typingMsgId) return;
+    const target = messages.find((m) => m.id === typingMsgId);
+    if (!target || typingCharCount >= target.content.length) {
+      const doneTimer = window.setTimeout(() => setTypingMsgId(null), 10);
+      return () => window.clearTimeout(doneTimer);
+    }
+    const timer = window.setTimeout(() => {
+      setTypingCharCount((c) => Math.min(target.content.length, c + 18));
+    }, 14);
+    return () => window.clearTimeout(timer);
+  }, [typingMsgId, typingCharCount, messages]);
+
+  const handleSaveReplyAsFlashcard = async (msg: TutorMessage, msgIndex: number) => {
+    if (!activeModule || savedCardMsgIds.has(msg.id)) return;
+    const prevUserMsg = [...messages.slice(0, msgIndex)]
+      .reverse()
+      .find((m) => m.role === "user");
+    const front = prevUserMsg
+      ? prevUserMsg.content.slice(0, 180)
+      : `Poin inti dari Tutor AI (${activeModule.title})`;
+    const targetNodeId = nodes[0]?.id ?? `${activeModule.id}__general`;
+    const record = createTutorFlashcardRecord({
+      moduleId: activeModule.id,
+      nodeId: targetNodeId,
+      front,
+      back: msg.content.slice(0, 900),
+    });
+
+    await db.transaction("rw", [db.flashcards, db.modules], async () => {
+      await db.flashcards.put(record);
+      await db.modules.update(activeModule.id, {
+        flashcardCount: (activeModule.flashcardCount ?? 0) + 1,
+        updatedAt: record.updatedAt,
+      });
+    });
+
+    setSavedCardMsgIds((prev) => new Set(prev).add(msg.id));
+    playCorrect(1);
+    awardXp(5, "Flashcard dari Tutor AI", 1);
+    if (onDataUpdated) await onDataUpdated();
+  };
 
   // Trigger external injected prompt (e.g., from Tempel "Jelaskan AI" or Sumber)
   useEffect(() => {
@@ -263,6 +361,18 @@ export function TutorChatSidebar({
           </button>
           <button
             type="button"
+            onClick={() => {
+              playTick();
+              setWideDesktop((w) => !w);
+            }}
+            title={wideDesktop ? "Kecilkan panel Tutor" : "Lebarkan panel Tutor"}
+            aria-label="Ubah lebar panel Tutor AI"
+            className="hidden xl:inline-flex rounded-lg p-1.5 text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--text-primary)]"
+          >
+            <Columns2 className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
             onClick={onClose}
             aria-label="Tutup Tutor AI"
             className="rounded-lg p-1.5 text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--text-primary)]"
@@ -314,30 +424,86 @@ export function TutorChatSidebar({
             </div>
           </div>
         ) : (
-          messages.map((msg) => (
-            <div
-              key={msg.id}
-              className={`flex flex-col ${
-                msg.role === "user" ? "items-end" : "items-start"
-              }`}
-            >
+          messages.map((msg, msgIndex) => {
+            const isTyping = msg.role === "assistant" && msg.id === typingMsgId;
+            const visibleContent = isTyping
+              ? msg.content.slice(0, typingCharCount)
+              : msg.content;
+            const savedAsCard = savedCardMsgIds.has(msg.id);
+
+            return (
               <div
-                className={`max-w-[92%] rounded-2xl px-3.5 py-2.5 text-xs ${
-                  msg.role === "user"
-                    ? "bg-[var(--accent-bg)] text-[var(--accent-fg)] font-medium"
-                    : "border border-[var(--border-subtle)] bg-[var(--surface-bg)] text-[var(--text-primary)]"
+                key={msg.id}
+                className={`flex flex-col ${
+                  msg.role === "user" ? "items-end" : "items-start"
                 }`}
               >
-                {msg.role === "user" ? (
-                  <p className="whitespace-pre-wrap leading-relaxed">
-                    {msg.content}
-                  </p>
-                ) : (
-                  <RichContent content={msg.content} className="text-xs" />
+                <div
+                  className={`max-w-[94%] rounded-2xl px-3.5 py-2.5 text-xs ${
+                    msg.role === "user"
+                      ? "bg-[var(--accent-bg)] text-[var(--accent-fg)] font-medium"
+                      : "border border-[var(--border-subtle)] bg-[var(--surface-bg)] text-[var(--text-primary)]"
+                  }`}
+                >
+                  {msg.role === "user" ? (
+                    <p className="whitespace-pre-wrap leading-relaxed">
+                      {msg.content}
+                    </p>
+                  ) : (
+                    <>
+                      <RichContent content={visibleContent} className="text-xs" />
+                      {isTyping && (
+                        <span className="ml-0.5 inline-block h-3 w-1.5 animate-pulse bg-[var(--highlight)] align-middle" />
+                      )}
+                    </>
+                  )}
+                </div>
+
+                {/* Action Chips under every AI reply */}
+                {msg.role === "assistant" && !isTyping && activeModule && (
+                  <div className="mt-1.5 flex flex-wrap items-center gap-1.5 pl-1">
+                    <button
+                      type="button"
+                      disabled={savedAsCard}
+                      onClick={() => void handleSaveReplyAsFlashcard(msg, msgIndex)}
+                      className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[10px] font-bold transition-colors ${
+                        savedAsCard
+                          ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-400"
+                          : "border-[var(--border-subtle)] bg-[var(--surface-bg)] text-[var(--text-secondary)] hover:border-[var(--highlight)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      {savedAsCard ? (
+                        <>
+                          <Check className="h-2.5 w-2.5" />
+                          <span>Tersimpan</span>
+                        </>
+                      ) : (
+                        <>
+                          <Layers className="h-2.5 w-2.5 text-emerald-400" />
+                          <span>+ Flashcard</span>
+                        </>
+                      )}
+                    </button>
+                    {onVerifyInSource && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const keyword =
+                            nodes[0]?.title.split(/[&(–—]/)[0].trim() ||
+                            activeModule.title.split(/\s+/)[0];
+                          onVerifyInSource(keyword);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-2 py-0.5 text-[10px] font-bold text-[var(--highlight)] hover:border-[var(--highlight)]"
+                      >
+                        <BookOpen className="h-2.5 w-2.5" />
+                        <span>Cek Sumber</span>
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
-            </div>
-          ))
+            );
+          })
         )}
 
         {sending && (
@@ -419,7 +585,9 @@ export function TutorChatSidebar({
       {/* Single Responsive Container: Persistent Right Split-Screen on xl+, Slide-Over Drawer on <xl */}
       <aside
         aria-label="Panel Tutor AI"
-        className="no-print fixed inset-y-0 right-0 z-50 flex h-dvh w-full max-w-sm shrink-0 flex-col border-l border-[var(--border-strong)] bg-[var(--surface-panel)] shadow-2xl xl:sticky xl:inset-auto xl:top-[57px] xl:z-auto xl:h-[calc(100dvh-57px)] xl:w-[340px] xl:max-w-none xl:border-[var(--border-subtle)] xl:shadow-none"
+        className={`no-print fixed inset-y-0 right-0 z-50 flex h-dvh w-full max-w-sm shrink-0 flex-col border-l border-[var(--border-strong)] bg-[var(--surface-panel)] shadow-2xl transition-[width] duration-200 xl:sticky xl:inset-auto xl:top-[57px] xl:z-auto xl:h-[calc(100dvh-57px)] xl:max-w-none xl:border-[var(--border-subtle)] xl:shadow-none ${
+          wideDesktop ? "xl:w-[440px]" : "xl:w-[340px]"
+        }`}
       >
         {panelBody}
       </aside>

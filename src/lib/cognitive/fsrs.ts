@@ -36,6 +36,7 @@ export interface ScheduledFlashcardResult {
   >;
   record: RecordLogItem;
   intervalLabel: string;
+  cappedForExam?: boolean;
 }
 
 /**
@@ -148,22 +149,55 @@ export function formatIntervalIndonesian(due: Date, now: Date = new Date()): str
   return `${years} thn`;
 }
 
+function clampDueForExam(
+  due: Date,
+  examDate: string | undefined,
+  now: Date
+): { due: Date; capped: boolean } {
+  if (!examDate || !/^\d{4}-\d{2}-\d{2}$/.test(examDate)) {
+    return { due, capped: false };
+  }
+  const [y, m, d] = examDate.split("-").map(Number);
+  const examMorning = new Date(y, m - 1, d, 8, 0, 0);
+  const remainingMs = examMorning.getTime() - now.getTime();
+  if (remainingMs <= 60 * 60 * 1000) {
+    return { due, capped: false };
+  }
+  // Ensure the next review lands before the exam (with at least 12h buffer when possible)
+  const capMs =
+    remainingMs > 24 * 60 * 60 * 1000
+      ? examMorning.getTime() - 12 * 60 * 60 * 1000
+      : now.getTime() + Math.floor(remainingMs * 0.65);
+
+  if (due.getTime() > capMs) {
+    return { due: new Date(capMs), capped: true };
+  }
+  return { due, capped: false };
+}
+
 export function scheduleFlashcardReview(
   card: Flashcard,
   grade: Grade,
   targetRetention: number,
-  now: Date = new Date()
+  now: Date = new Date(),
+  examDate?: string
 ): ScheduledFlashcardResult {
   const scheduler = createFsrsScheduler(targetRetention);
   const record = scheduler.next(toFsrsCardInput(card), now, grade);
   const nextCard = record.card;
+  const clamped = clampDueForExam(nextCard.due, examDate, now);
+  const effectiveDue = clamped.due;
+  const effectiveDays = Math.max(
+    0,
+    Math.round((effectiveDue.getTime() - now.getTime()) / (24 * 60 * 60 * 1000))
+  );
 
   return {
     updatedFields: {
-      due: nextCard.due,
+      due: effectiveDue,
       stability: nextCard.stability,
       difficulty: nextCard.difficulty,
-      scheduled_days: nextCard.scheduled_days,
+      scheduled_days: clamped.capped ? effectiveDays : nextCard.scheduled_days,
       learning_steps: nextCard.learning_steps,
       reps: nextCard.reps,
       lapses: nextCard.lapses,
@@ -172,33 +206,30 @@ export function scheduleFlashcardReview(
       updatedAt: now.getTime(),
     },
     record,
-    intervalLabel: formatIntervalIndonesian(nextCard.due, now),
+    intervalLabel: clamped.capped
+      ? `${formatIntervalIndonesian(effectiveDue, now)} (Pra-Ujian)`
+      : formatIntervalIndonesian(effectiveDue, now),
+    cappedForExam: clamped.capped,
   };
 }
 
 export function previewFlashcardIntervals(
   card: Flashcard,
   targetRetention: number,
-  now: Date = new Date()
+  now: Date = new Date(),
+  examDate?: string
 ): Record<Grade, string> {
   const scheduler = createFsrsScheduler(targetRetention);
   const cardInput = toFsrsCardInput(card);
+  const fmt = (g: Grade) => {
+    const rawDue = scheduler.next(cardInput, now, g).card.due;
+    const clamped = clampDueForExam(rawDue, examDate, now);
+    return formatIntervalIndonesian(clamped.due, now);
+  };
   return {
-    [Rating.Again]: formatIntervalIndonesian(
-      scheduler.next(cardInput, now, Rating.Again).card.due,
-      now
-    ),
-    [Rating.Hard]: formatIntervalIndonesian(
-      scheduler.next(cardInput, now, Rating.Hard).card.due,
-      now
-    ),
-    [Rating.Good]: formatIntervalIndonesian(
-      scheduler.next(cardInput, now, Rating.Good).card.due,
-      now
-    ),
-    [Rating.Easy]: formatIntervalIndonesian(
-      scheduler.next(cardInput, now, Rating.Easy).card.due,
-      now
-    ),
+    [Rating.Again]: fmt(Rating.Again),
+    [Rating.Hard]: fmt(Rating.Hard),
+    [Rating.Good]: fmt(Rating.Good),
+    [Rating.Easy]: fmt(Rating.Easy),
   };
 }

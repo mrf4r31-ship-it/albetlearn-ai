@@ -311,3 +311,168 @@ export async function deleteModuleCascade(moduleId: string): Promise<void> {
     }
   }
 }
+
+/**
+ * Multi-Source Module Merge: appends newly extracted nodes, edges, flashcards,
+ * quizzes, and sourceText into an existing StudyModule without wiping user progress.
+ */
+export async function appendSourceToModuleInDb(
+  targetModuleId: string,
+  rawOutput: ModuleOutput,
+  options: SaveModuleOptions
+): Promise<StudyModule> {
+  const existing = await db.modules.get(targetModuleId);
+  if (!existing) {
+    return saveModuleOutputToDb(rawOutput, options);
+  }
+
+  const output = sanitizeModuleOutput(rawOutput);
+  const now = Date.now();
+  const batchTag = `src${now.toString(36).slice(-5)}`;
+  const scopedNodeId = (localId: string) =>
+    `${targetModuleId}__${batchTag}_${localId}`;
+
+  const existingNodes = await db.nodes
+    .where("moduleId")
+    .equals(targetModuleId)
+    .toArray();
+  const maxY = existingNodes.reduce(
+    (acc, n) => Math.max(acc, n.position?.y ?? 0),
+    0
+  );
+  const yOffset = existingNodes.length > 0 ? maxY + 210 : 0;
+
+  const incomingCount = new Map<string, number>();
+  for (const node of output.nodes) incomingCount.set(node.id, 0);
+  for (const edge of output.edges) {
+    incomingCount.set(edge.target, (incomingCount.get(edge.target) ?? 0) + 1);
+  }
+
+  const layout = computeDagLayout(
+    output.nodes.map((n) => n.id),
+    output.edges
+  );
+
+  const newNodes: ConceptNode[] = output.nodes.map((n) => {
+    const difficulty = Math.min(5, Math.max(1, Math.round(n.examWeight))) as
+      | 1
+      | 2
+      | 3
+      | 4
+      | 5;
+    const isRoot = (incomingCount.get(n.id) ?? 0) === 0;
+    const pos = layout[n.id] ?? { x: 0, y: 0 };
+    return {
+      id: scopedNodeId(n.id),
+      moduleId: targetModuleId,
+      title: n.title,
+      summary: n.microLesson,
+      microLesson: n.microLesson,
+      workedExample: n.workedExample,
+      examWeight: n.examWeight,
+      keyPoints: [n.workedExample],
+      difficulty,
+      masteryScore: 0,
+      unlocked: options.masteryGating ? isRoot : true,
+      fireCredit: 0,
+      position: { x: pos.x, y: pos.y + yOffset },
+      createdAt: now,
+      updatedAt: now,
+    };
+  });
+
+  const newEdges: ConceptEdge[] = output.edges.map((e, idx) => ({
+    id: `${targetModuleId}__${batchTag}_edge-${idx + 1}`,
+    moduleId: targetModuleId,
+    sourceNodeId: scopedNodeId(e.source),
+    targetNodeId: scopedNodeId(e.target),
+    relation: "prerequisite",
+    weight: e.fireWeight,
+    createdAt: now,
+  }));
+
+  const emptyCardDate = new Date(now);
+  const newFlashcards: Flashcard[] = output.flashcards.map((c, idx) => {
+    const empty = createEmptyCard(emptyCardDate);
+    return {
+      id: `${targetModuleId}__${batchTag}_${c.id || `card-${idx + 1}`}`,
+      moduleId: targetModuleId,
+      nodeId: scopedNodeId(c.nodeId),
+      front: c.front,
+      back: c.back,
+      hint: c.hint || undefined,
+      tags: options.sourceName ? [options.sourceName.slice(0, 28)] : [],
+      due: empty.due,
+      stability: empty.stability,
+      difficulty: empty.difficulty,
+      scheduled_days: empty.scheduled_days,
+      learning_steps: empty.learning_steps,
+      reps: empty.reps,
+      lapses: empty.lapses,
+      state: empty.state,
+      last_review: empty.last_review,
+      createdAt: now,
+      updatedAt: now,
+    };
+  });
+
+  const newQuizzes: QuizItem[] = output.quizzes.map((q, idx) => ({
+    id: `${targetModuleId}__${batchTag}_${q.id || `quiz-${idx + 1}`}`,
+    moduleId: targetModuleId,
+    nodeId: scopedNodeId(q.nodeId),
+    format: q.type,
+    question: q.question,
+    options: q.options.length > 0 ? q.options : undefined,
+    correctAnswer: q.correctAnswer,
+    explanation: q.explanation,
+    difficulty: q.difficulty ?? "medium",
+    attempts: 0,
+    correctCount: 0,
+    misconceptionCount: 0,
+    createdAt: now,
+    updatedAt: now,
+  }));
+
+  const sourceHeader = `\n\n--- [Sumber Tambahan: ${options.sourceName || output.title}] ---\n\n`;
+  const combinedSourceText = (
+    (existing.sourceText ?? "") +
+    sourceHeader +
+    (options.sourceText ?? output.summary)
+  ).slice(0, 120000);
+
+  const combinedSourceName = existing.sourceName
+    ? `${existing.sourceName} + ${options.sourceName || output.title}`.slice(0, 120)
+    : options.sourceName || output.title;
+
+  const updatedModule: StudyModule = {
+    ...existing,
+    sourceName: combinedSourceName,
+    sourceText: combinedSourceText,
+    cramSummary: [existing.cramSummary, output.cramSummary]
+      .filter((s): s is string => Boolean(s && s.trim()))
+      .join("\n\n")
+      .slice(0, 6000),
+    mnemonics: Array.from(
+      new Set([...(existing.mnemonics ?? []), ...(output.mnemonics ?? [])])
+    ).slice(0, 10),
+    rawContentLength: (existing.rawContentLength ?? 0) + options.rawContentLength,
+    nodeCount: existing.nodeCount + newNodes.length,
+    flashcardCount: existing.flashcardCount + newFlashcards.length,
+    quizCount: existing.quizCount + newQuizzes.length,
+    updatedAt: now,
+  };
+
+  await db.transaction(
+    "rw",
+    [db.modules, db.nodes, db.edges, db.flashcards, db.quizzes],
+    async () => {
+      await db.modules.put(updatedModule);
+      if (newNodes.length > 0) await db.nodes.bulkPut(newNodes);
+      if (newEdges.length > 0) await db.edges.bulkPut(newEdges);
+      if (newFlashcards.length > 0) await db.flashcards.bulkPut(newFlashcards);
+      if (newQuizzes.length > 0) await db.quizzes.bulkPut(newQuizzes);
+    }
+  );
+
+  return updatedModule;
+}

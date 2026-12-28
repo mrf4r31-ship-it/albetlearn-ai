@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   BookmarkPlus,
   BookOpen,
@@ -12,9 +12,11 @@ import {
   X,
 } from "lucide-react";
 import { db, type ConceptNode, type StudyModule } from "@/lib/db/dexie";
+import { SelectionActionBar } from "@/components/common/SelectionActionBar";
 
 interface SourceTabProps {
   activeModule: StudyModule;
+  initialQuery?: string;
   onAskTutor?: (prompt: string) => void;
   onDataUpdated: () => Promise<void>;
 }
@@ -61,11 +63,12 @@ function escapeRegExp(input: string): string {
 
 export function SourceTab({
   activeModule,
+  initialQuery = "",
   onAskTutor,
   onDataUpdated,
 }: SourceTabProps) {
   const [nodes, setNodes] = useState<ConceptNode[]>([]);
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(initialQuery);
   const [activeMatchIdx, setActiveMatchIdx] = useState(0);
   const [capturedParagraphIdx, setCapturedParagraphIdx] = useState<
     number | null
@@ -131,6 +134,16 @@ export function SourceTab({
     matchingParagraphIndices.length > 0
       ? matchingParagraphIndices[clampedMatchIdx]
       : null;
+
+  const paragraphRefs = useRef<Record<number, HTMLDivElement | null>>({});
+
+  useEffect(() => {
+    if (focusedParagraphIdx === null) return;
+    const el = paragraphRefs.current[focusedParagraphIdx];
+    if (el) {
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }, [focusedParagraphIdx]);
 
   const handleSaveParagraphToCapture = async (text: string, idx: number) => {
     await db.quickCaptures.put(createCaptureRecord(activeModule.id, text));
@@ -272,8 +285,14 @@ export function SourceTab({
         )}
       </div>
 
-      {/* Source Document Reader */}
-      <div className="space-y-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-5 sm:p-6">
+      {/* Source Document Reader (Highlight any sentence to Ask Tutor / Create Flashcard) */}
+      <SelectionActionBar
+        moduleId={activeModule.id}
+        defaultNodeId={nodes[0]?.id}
+        onAskTutor={onAskTutor}
+        onDataUpdated={onDataUpdated}
+      >
+        <div className="space-y-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-5 sm:p-6">
         {paragraphs.map((para, idx) => {
           const isFocused = focusedParagraphIdx === idx;
           const hasHit =
@@ -283,6 +302,9 @@ export function SourceTab({
           return (
             <div
               key={idx}
+              ref={(el) => {
+                paragraphRefs.current[idx] = el;
+              }}
               className={`group rounded-xl border p-3.5 transition-colors ${
                 isFocused
                   ? "border-[var(--highlight)] bg-[var(--accent-soft)]"
@@ -335,7 +357,8 @@ export function SourceTab({
             </div>
           );
         })}
-      </div>
+        </div>
+      </SelectionActionBar>
     </section>
   );
 }

@@ -77,10 +77,12 @@ interface QueueItem {
 interface ActiveRecallProps {
   activeModule: StudyModule | null;
   allModulesMode?: boolean;
+  backlogBatchLimit?: number | null;
   focusNodeId: string | null;
   onClearFocusNode: () => void;
   onExitAllModulesMode?: () => void;
   onOpenGraph: () => void;
+  onVerifyInSource?: (keyword: string) => void;
   onDataUpdated: () => Promise<void>;
 }
 
@@ -168,10 +170,12 @@ function computeHonestMatch(
 export function ActiveRecall({
   activeModule,
   allModulesMode = false,
+  backlogBatchLimit = null,
   focusNodeId,
   onClearFocusNode,
   onExitAllModulesMode,
   onOpenGraph,
+  onVerifyInSource,
   onDataUpdated,
 }: ActiveRecallProps) {
   const { cognitive, appearance } = useSettingsStore();
@@ -284,7 +288,12 @@ export function ActiveRecall({
       return aDue - bDue;
     });
 
-    const items: QueueItem[] = eligible.map((card, i) => ({
+    const limited =
+      backlogBatchLimit && backlogBatchLimit > 0
+        ? eligible.slice(0, backlogBatchLimit)
+        : eligible;
+
+    const items: QueueItem[] = limited.map((card, i) => ({
       queueKey: `${card.id}__init_${i}`,
       card,
       isMisconceptionRetry: Boolean(
@@ -296,6 +305,7 @@ export function ActiveRecall({
   }, [
     activeModuleId,
     allModulesMode,
+    backlogBatchLimit,
     focusNodeId,
     cognitive.masteryGating,
     cognitive.bktThreshold,
@@ -351,9 +361,11 @@ export function ActiveRecall({
     if (!currentItem) return null;
     return previewFlashcardIntervals(
       currentItem.card,
-      cognitive.fsrsTargetRetention
+      cognitive.fsrsTargetRetention,
+      new Date(),
+      activeModule?.examDate
     );
-  }, [currentItem, cognitive.fsrsTargetRetention]);
+  }, [currentItem, cognitive.fsrsTargetRetention, activeModule?.examDate]);
 
   const spawnXpFloater = useCallback((amount: number, label?: string) => {
     const id = ++floaterSeqRef.current;
@@ -389,12 +401,13 @@ export function ActiveRecall({
         const grade: Grade = explicitGrade ?? mapping.grade;
         const isActiveMisconception = !isCorrect && confidence === "yakin";
 
-        // 1. Update FSRS card schedule in AlbetLearnDB
+        // 1. Update FSRS card schedule in AlbetLearnDB (auto-capped before examDate if set)
         const scheduled = scheduleFlashcardReview(
           currentItem.card,
           grade,
           cognitive.fsrsTargetRetention,
-          now
+          now,
+          activeModule?.examDate
         );
 
         await db.flashcards.update(currentItem.card.id, scheduled.updatedFields);
@@ -558,6 +571,7 @@ export function ActiveRecall({
       }
     },
     [
+      activeModule?.examDate,
       activeModuleId,
       allModulesMode,
       calibrationRequired,
@@ -836,7 +850,11 @@ export function ActiveRecall({
         <div className="flex flex-wrap items-center gap-2">
           {allModulesMode && (
             <span className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--accent-bg)] bg-[var(--surface-bg)] px-2.5 py-1 text-[11px] font-bold text-[var(--text-primary)]">
-              <span>Sesi Hari Ini (Semua Modul)</span>
+              <span>
+                {backlogBatchLimit
+                  ? `Mode Cicil Ringan (${backlogBatchLimit} Kartu)`
+                  : "Sesi Hari Ini (Semua Modul)"}
+              </span>
               {onExitAllModulesMode && (
                 <button
                   type="button"
@@ -847,6 +865,14 @@ export function ActiveRecall({
                   <X className="h-3 w-3" />
                 </button>
               )}
+            </span>
+          )}
+          {!allModulesMode && activeModule?.examDate && (
+            <span
+              title="Jadwal FSRS otomatis dipadatkan agar review tidak melewati tanggal ujian"
+              className="inline-flex items-center rounded-lg border border-[var(--highlight)]/45 bg-[var(--accent-soft)] px-2 py-1 font-mono text-[10px] font-bold text-[var(--highlight)]"
+            >
+              Pra-Ujian · {activeModule.examDate}
             </span>
           )}
           {focusedNode && (
@@ -1128,6 +1154,27 @@ export function ActiveRecall({
                     showLangPicker={activeModule?.subjectDomain === "language"}
                     compact
                   />
+                  {onVerifyInSource && !allModulesMode && (
+                    <button
+                      type="button"
+                      data-testid="verify-card-source-btn"
+                      onClick={() => {
+                        const keyword =
+                          currentNode?.title ||
+                          currentItem.card.front
+                            .replace(/[{}?.,!]/g, "")
+                            .split(/\s+/)
+                            .filter((w) => w.length >= 4)
+                            .slice(0, 2)
+                            .join(" ");
+                        onVerifyInSource(keyword);
+                      }}
+                      title="Verifikasi paragraf aslinya di tab Sumber"
+                      className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-2 py-1 text-[11px] font-semibold text-[var(--highlight)] hover:border-[var(--highlight)]"
+                    >
+                      <span>Sumber</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={openEditCurrentCard}

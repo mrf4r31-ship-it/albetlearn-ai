@@ -58,6 +58,7 @@ interface ModeWorkspaceProps {
   activeMode: WorkspaceTabId | null;
   activeModule: StudyModule | null;
   allModulesRecall?: boolean;
+  backlogBatchLimit?: number | null;
   focusNodeId: string | null;
   initialQuizPracticeMode?: "standard" | "boss" | "blitz" | "revenge";
   dbSnapshot: DbSnapshot;
@@ -75,6 +76,7 @@ export function ModeWorkspace({
   activeMode,
   activeModule,
   allModulesRecall = false,
+  backlogBatchLimit = null,
   focusNodeId,
   initialQuizPracticeMode = "standard",
   dbSnapshot,
@@ -91,6 +93,15 @@ export function ModeWorkspace({
     useSettingsStore();
   const [summaryOpen, setSummaryOpen] = useState(false);
   const [moduleNodes, setModuleNodes] = useState<ConceptNode[]>([]);
+  const [sourceVerifyQuery, setSourceVerifyQuery] = useState<string>("");
+
+  const handleVerifyInSource = useCallback(
+    (keyword: string) => {
+      setSourceVerifyQuery(keyword);
+      onSwitchMode("source");
+    },
+    [onSwitchMode]
+  );
 
   // Persistent Split-Screen AI Tutor Sidebar state
   const [tutorOpen, setTutorOpen] = useState(false);
@@ -549,7 +560,9 @@ export function ModeWorkspace({
 
             {activeMode === "source" && activeModule && (
               <SourceTab
+                key={`${activeModule.id}__${sourceVerifyQuery}`}
                 activeModule={activeModule}
+                initialQuery={sourceVerifyQuery}
                 onAskTutor={handleAskTutor}
                 onDataUpdated={onDataUpdated}
               />
@@ -589,10 +602,12 @@ export function ModeWorkspace({
               <ActiveRecall
                 activeModule={activeModule}
                 allModulesMode={allModulesRecall}
+                backlogBatchLimit={backlogBatchLimit}
                 focusNodeId={focusNodeId}
                 onClearFocusNode={onClearFocusNode}
                 onExitAllModulesMode={onExitAllModulesRecall}
                 onOpenGraph={() => onSwitchMode("graph")}
+                onVerifyInSource={handleVerifyInSource}
                 onDataUpdated={onDataUpdated}
               />
             )}
@@ -601,6 +616,7 @@ export function ModeWorkspace({
               <InterleavedQuiz
                 activeModule={activeModule}
                 initialPracticeMode={initialQuizPracticeMode}
+                onVerifyInSource={handleVerifyInSource}
                 onDataUpdated={onDataUpdated}
               />
             )}
@@ -724,6 +740,7 @@ export function ModeWorkspace({
         activeModule={activeModule}
         pendingPrompt={pendingTutorPrompt}
         onPendingPromptConsumed={() => setPendingTutorPrompt(null)}
+        onVerifyInSource={handleVerifyInSource}
         onDataUpdated={onDataUpdated}
       />
     </div>

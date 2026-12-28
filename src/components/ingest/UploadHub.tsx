@@ -34,6 +34,7 @@ import {
   type SubjectDomain,
 } from "@/lib/db/dexie";
 import {
+  appendSourceToModuleInDb,
   deleteModuleCascade,
   saveModuleOutputToDb,
   updateModuleMetadata,
@@ -255,11 +256,15 @@ export function UploadHub({
   const [shareFeedback, setShareFeedback] = useState<string | null>(null);
   const shareImportInputRef = useRef<HTMLInputElement>(null);
 
-  // Image / Camera state
+  // Multi-Source Target: "" creates a new module; otherwise merges into existing module
+  const [appendTargetModuleId, setAppendTargetModuleId] = useState<string>("");
+
+  // Image / Camera state (supports up to 5 multi-page photos)
   const [selectedImageFile, setSelectedImageFile] = useState<File | null>(null);
   const [parsedImage, setParsedImage] = useState<ParsedImageDocument | null>(
     null
   );
+  const [parsedImages, setParsedImages] = useState<ParsedImageDocument[]>([]);
   const [imageNote, setImageNote] = useState("");
 
   // Extraction progress state
@@ -368,6 +373,7 @@ export function UploadHub({
       try {
         const imgDoc = await parseImageFile(file);
         setParsedImage(imgDoc);
+        setParsedImages((prev) => [...prev, imgDoc].slice(0, 5));
         setStage("idle");
         setProgressPercent(0);
         setStatusMessage("");
@@ -503,9 +509,13 @@ export function UploadHub({
 
     setStage("saving");
     setProgressPercent(88);
-    setStatusMessage("Menyimpan modul ke AlbetLearnDB...");
+    setStatusMessage(
+      appendTargetModuleId
+        ? "Menggabungkan sumber baru ke modul terpilih..."
+        : "Menyimpan modul ke AlbetLearnDB..."
+    );
 
-    const saved = await saveModuleOutputToDb(json.module, {
+    const saveOpts = {
       sourceType: payload.sourceType,
       sourceName: payload.sourceName,
       sourceText: payload.textContent,
@@ -519,7 +529,15 @@ export function UploadHub({
         payload.imageDataUrls?.reduce((acc, s) => acc + s.length, 0) ??
         0,
       masteryGating: cognitive.masteryGating,
-    });
+    };
+
+    const saved = appendTargetModuleId
+      ? await appendSourceToModuleInDb(
+          appendTargetModuleId,
+          json.module,
+          saveOpts
+        )
+      : await saveModuleOutputToDb(json.module, saveOpts);
 
     // Archive original file in Supabase Storage (`module-files`) for logged-in users (<=10MB)
     if (
@@ -760,15 +778,23 @@ export function UploadHub({
   };
 
   const handleExtractImage = async () => {
-    if (!parsedImage || isBusy) return;
+    const activeImages =
+      parsedImages.length > 0 ? parsedImages : parsedImage ? [parsedImage] : [];
+    if (activeImages.length === 0 || isBusy) return;
     resetFeedback();
 
     try {
+      const isMulti = activeImages.length > 1;
       await runAiIngest({
         sourceType: "image",
-        sourceName: parsedImage.fileName,
-        imageDataUrl: parsedImage.base64DataUrl,
-        imageMimeType: parsedImage.mimeType,
+        sourceName: isMulti
+          ? `${activeImages[0].fileName} (+${activeImages.length - 1} foto)`
+          : activeImages[0].fileName,
+        imageDataUrl: isMulti ? undefined : activeImages[0].base64DataUrl,
+        imageDataUrls: isMulti
+          ? activeImages.map((img) => img.base64DataUrl)
+          : undefined,
+        imageMimeType: activeImages[0].mimeType,
         textContent: imageNote.trim() || undefined,
         originalFile: selectedImageFile,
       });
@@ -827,7 +853,7 @@ export function UploadHub({
 
   const handleSaveEditModule = async (
     moduleId: string,
-    patch: { title: string; folder: string; pinned: boolean }
+    patch: { title: string; folder: string; pinned: boolean; examDate?: string }
   ) => {
     await updateModuleMetadata(moduleId, patch);
     setEditTarget(null);
@@ -956,38 +982,6 @@ export function UploadHub({
         </div>
       </section>
 
-      {/* Subject Domain Quick Selector */}
-      <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-4 sm:p-5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="font-mono text-[10px] font-bold uppercase tracking-widest text-[var(--text-muted)]">
-            Profil Materi Adaptif
-          </span>
-          <span className="text-[11px] text-[var(--text-secondary)]">
-            {SUBJECT_PROFILES[selectedDomain].description}
-          </span>
-        </div>
-        <div className="mt-2.5 flex gap-2 overflow-x-auto pb-1">
-          {SUBJECT_DOMAIN_ORDER.map((domainId) => {
-            const prof = SUBJECT_PROFILES[domainId];
-            const active = selectedDomain === domainId;
-            return (
-              <button
-                key={domainId}
-                type="button"
-                onClick={() => setSelectedDomain(domainId)}
-                className={`shrink-0 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
-                  active
-                    ? "border-[var(--accent-bg)] bg-[var(--accent-bg)] text-[var(--accent-fg)]"
-                    : "border-[var(--border-subtle)] bg-[var(--surface-bg)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
-                }`}
-              >
-                {prof.shortLabel}
-              </button>
-            );
-          })}
-        </div>
-      </section>
-
       {/* Inline Diagnostic Test when chosen after module creation */}
       {diagnosticModule && (
         <DiagnosticTest
@@ -1008,6 +1002,55 @@ export function UploadHub({
 
       {/* Input Tabs + Ingestion Form */}
       <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-5 sm:p-6">
+        {/* Compact Unified Options Row: Subject Profile + Multi-Source Target */}
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-3 py-2">
+          <div className="flex items-center gap-1.5 overflow-x-auto py-0.5">
+            <span className="shrink-0 font-mono text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)] mr-1">
+              Bidang:
+            </span>
+            {SUBJECT_DOMAIN_ORDER.map((domainId) => {
+              const prof = SUBJECT_PROFILES[domainId];
+              const active = selectedDomain === domainId;
+              return (
+                <button
+                  key={domainId}
+                  type="button"
+                  title={prof.description}
+                  onClick={() => setSelectedDomain(domainId)}
+                  className={`shrink-0 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                    active
+                      ? "border-[var(--accent-bg)] bg-[var(--accent-bg)] text-[var(--accent-fg)]"
+                      : "border-transparent bg-[var(--surface-panel)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  {prof.shortLabel}
+                </button>
+              );
+            })}
+          </div>
+
+          {modules.length > 0 && (
+            <div className="flex items-center gap-1.5">
+              <span className="font-mono text-[10px] font-bold uppercase text-[var(--highlight)]">
+                Simpan:
+              </span>
+              <select
+                aria-label="Tujuan Ekstraksi Modul"
+                value={appendTargetModuleId}
+                onChange={(e) => setAppendTargetModuleId(e.target.value)}
+                className="max-w-[220px] rounded-lg border border-[var(--border-strong)] bg-[var(--surface-panel)] px-2.5 py-1 text-[11px] font-semibold text-[var(--text-primary)] focus:border-[var(--highlight)] focus:outline-none"
+              >
+                <option value="">+ Modul Baru</option>
+                {modules.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    Gabungkan ke: {m.title}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+        </div>
+
         <div
           role="tablist"
           aria-label="Metode Input Materi"
@@ -1342,10 +1385,15 @@ export function UploadHub({
               ref={imageInputRef}
               type="file"
               accept="image/*"
+              multiple
               className="hidden"
               onChange={(e) => {
-                const file = e.target.files?.[0];
-                if (file) void handleIncomingFile(file);
+                const files = Array.from(e.target.files ?? []).slice(0, 5);
+                void (async () => {
+                  for (const file of files) {
+                    await handleIncomingFile(file);
+                  }
+                })();
                 e.target.value = "";
               }}
             />
@@ -1369,7 +1417,7 @@ export function UploadHub({
                 className="flex items-center justify-center gap-2.5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-bg)] px-4 py-5 text-sm font-semibold text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-elevated)]"
               >
                 <FileImage className="h-5 w-5" />
-                <span>Pilih Foto / Screenshot</span>
+                <span>Pilih 1–5 Foto / Papan Tulis</span>
               </button>
               <button
                 type="button"
@@ -1381,38 +1429,62 @@ export function UploadHub({
               </button>
             </div>
 
-            {parsedImage && (
+            {(parsedImages.length > 0 || parsedImage) && (
               <div className="rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] p-4 space-y-3">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex items-center gap-3 min-w-0">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={parsedImage.base64DataUrl}
-                      alt={parsedImage.fileName}
-                      className="h-16 w-16 shrink-0 rounded-lg border border-[var(--border-subtle)] object-cover"
-                    />
-                    <div className="min-w-0">
-                      <div className="truncate text-sm font-semibold text-[var(--text-primary)]">
-                        {parsedImage.fileName}
-                      </div>
-                      <div className="font-mono text-[11px] text-[var(--text-secondary)]">
-                        {parsedImage.mimeType} ·{" "}
-                        {(parsedImage.sizeBytes / 1024).toFixed(1)} KB (Siap
-                        ekstrak)
-                      </div>
-                    </div>
-                  </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-[var(--text-primary)]">
+                    {(parsedImages.length > 0 ? parsedImages : parsedImage ? [parsedImage] : []).length} Foto Siap Ekstrak (maks 5 halaman)
+                  </span>
                   <button
                     type="button"
                     onClick={() => {
                       setParsedImage(null);
+                      setParsedImages([]);
                       setSelectedImageFile(null);
                     }}
-                    aria-label="Hapus foto terpilih"
-                    className="rounded-lg border border-[var(--border-subtle)] p-1.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    aria-label="Hapus semua foto terpilih"
+                    className="rounded-lg border border-[var(--border-subtle)] px-2 py-1 text-[11px] font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                   >
-                    <X className="h-4 w-4" />
+                    Bersihkan
                   </button>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+                  {(parsedImages.length > 0 ? parsedImages : parsedImage ? [parsedImage] : []).map((img, idx) => (
+                    <div
+                      key={`${img.fileName}_${idx}`}
+                      className="relative overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-bg)] p-1.5"
+                    >
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={img.base64DataUrl}
+                        alt={img.fileName}
+                        className="h-20 w-full rounded object-cover"
+                      />
+                      <div className="mt-1 truncate text-[10px] font-medium text-[var(--text-secondary)]">
+                        Hal. {idx + 1} · {(img.sizeBytes / 1024).toFixed(0)} KB
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setParsedImages((prev) => {
+                            const next = prev.filter((_, i) => i !== idx);
+                            if (next.length === 0) {
+                              setParsedImage(null);
+                              setSelectedImageFile(null);
+                            } else {
+                              setParsedImage(next[0]);
+                            }
+                            return next;
+                          });
+                        }}
+                        aria-label={`Hapus foto ${idx + 1}`}
+                        className="absolute top-1 right-1 rounded-full bg-black/75 p-1 text-white hover:bg-rose-600"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </div>
+                  ))}
                 </div>
 
                 <input
@@ -1435,7 +1507,12 @@ export function UploadHub({
                     ) : (
                       <Sparkles className="h-4 w-4" />
                     )}
-                    <span>Ekstrak Foto Catatan</span>
+                    <span>
+                      Ekstrak{" "}
+                      {(parsedImages.length > 0 ? parsedImages.length : 1) > 1
+                        ? `${parsedImages.length} Foto Catatan`
+                        : "Foto Catatan"}
+                    </span>
                   </button>
                 </div>
               </div>

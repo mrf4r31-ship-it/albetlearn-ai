@@ -112,6 +112,7 @@ interface GeneratedQuizApiResponse {
 interface InterleavedQuizProps {
   activeModule: StudyModule;
   initialPracticeMode?: "standard" | "boss" | "blitz" | "revenge";
+  onVerifyInSource?: (keyword: string) => void;
   onDataUpdated: () => Promise<void>;
 }
 
@@ -321,6 +322,7 @@ function filterSavedQuizzesForConfig(
 export function InterleavedQuiz({
   activeModule,
   initialPracticeMode,
+  onVerifyInSource,
   onDataUpdated,
 }: InterleavedQuizProps) {
   const { session, extraction, cognitive, appearance, updateSession } =
@@ -3161,24 +3163,45 @@ export function InterleavedQuiz({
                 compact
               />
             )}
-            <button
-              type="button"
-              onClick={() => advanceOrFinish(currentIndex + 1)}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--accent-bg)] bg-[var(--accent-bg)] px-4 py-2 text-xs font-bold text-[var(--accent-fg)]"
-            >
-              <span>
-                {currentIndex + 1 >= deck.length
-                  ? "Lihat Hasil Diagnosis"
-                  : "Soal Berikutnya"}
-              </span>
-              <ArrowRight className="h-3.5 w-3.5" />
-              <kbd
-                aria-hidden="true"
-                className="hidden sm:inline-flex rounded border border-current/30 px-1.5 py-0.5 font-mono text-[10px] opacity-80"
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => advanceOrFinish(currentIndex + 1)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--accent-bg)] bg-[var(--accent-bg)] px-4 py-2 text-xs font-bold text-[var(--accent-fg)]"
               >
-                Enter
-              </kbd>
-            </button>
+                <span>
+                  {currentIndex + 1 >= deck.length
+                    ? "Lihat Hasil Diagnosis"
+                    : "Soal Berikutnya"}
+                </span>
+                <ArrowRight className="h-3.5 w-3.5" />
+                <kbd
+                  aria-hidden="true"
+                  className="hidden sm:inline-flex rounded border border-current/30 px-1.5 py-0.5 font-mono text-[10px] opacity-80"
+                >
+                  Enter
+                </kbd>
+              </button>
+              {onVerifyInSource && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onVerifyInSource(
+                      currentNode?.title ||
+                        currentQuiz.question
+                          .replace(/[?.,!]/g, "")
+                          .split(/\s+/)
+                          .filter((w) => w.length >= 4)
+                          .slice(0, 2)
+                          .join(" ")
+                    )
+                  }
+                  className="inline-flex items-center gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-3 py-2 text-xs font-semibold text-[var(--highlight)] hover:border-[var(--highlight)]"
+                >
+                  <span>Cek di Sumber</span>
+                </button>
+              )}
+            </div>
           </div>
         )}
         </motion.div>

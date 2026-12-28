@@ -154,3 +154,23 @@ Pelacakan progres pengembangan aplikasi web belajar adaptif offline-first **Albe
 - [x] **Suara Neural Podcast & Berbagi Modul Teman**: Upgrade `PodcastMode.tsx` agar memprioritaskan suara *Natural/Online/Google* + dropdown pilih suara Host & Mentor, serta buat `src/lib/db/moduleShare.ts` untuk ekspor/impor 1 modul (`.albetlearn.json`) di `FocusHome.tsx` & `UploadHub.tsx`
 - [x] **Hotfix Produksi PDF & OAuth**: Beralih ke `pdfjs-dist/legacy/build/pdf.mjs` + worker legacy (`public/pdf.worker.min.mjs?v=legacy5`) + polyfill `Uint8Array.prototype.toHex` untuk memperbaiki `a.toHex is not a function` di browser Chrome/Safari lama, serta menambahkan pre-check status provider (`/auth/v1/settings`) di `AuthProvider.tsx` agar tombol Login Google menampilkan pesan panduan ramah bila provider belum diaktifkan di Supabase Dashboard
 - [x] **Verifikasi Penuh**: Tambahkan tes E2E Milestone 16 (10/10 tes lulus), audit visual, serta lulus `npm run lint`, `npx tsc --noEmit`, `npm run build`, dan `npx playwright test`
+
+---
+
+## Milestone 17 (AlbetLearn.ai v2.8): Sistem Rank Game (Iron → Mythic), Exam Countdown Planner, Multi-Source & Tryout CBT
+- [x] **Sistem Rank Game Berjenjang (`src/lib/gamification/ranks.ts`, `RankBadge.tsx`, `RankLadderModal.tsx`)**: 8 tier kompetitif (**Iron, Bronze, Silver, Gold, Platinum, Diamond, Master** dengan sub-divisi `III → II → I` + **Mythic ★1..∞** tak terbatas), poin liga `0–100 LP`, crest SVG kustom per tier, kartu Rank klik-langsung di sidebar & Focus Home, modal **Tangga Liga Rank**, serta perayaan **RANK UP!** otomatis (audio + confetti) di `XpToast.tsx` & `useSettingsStore.ts`
+- [x] **Exam Countdown Daily Plan & FSRS Exam Cap (`src/lib/cognitive/examPlanner.ts`, `fsrs.ts`)**: Atur tanggal ujian per modul langsung di modal Edit Materi → tampilkan **Rencana Belajar Mundur Ujian (H-X)** lengkap dengan target harian (kartu/bab/soal/menit) & pemadatan otomatis jadwal FSRS agar review tidak pernah melewati hari H ujian
+- [x] **Multi-Source Modul & Multi-Foto Papan Tulis (`modulePersistence.ts`, `UploadHub.tsx`)**: Tambahkan pilihan **"Gabungkan ke Modul yang Ada"** (`appendSourceToModuleInDb`) untuk menggabungkan banyak PDF/PPTX/DOCX/URL/foto ke 1 mata kuliah tanpa menghapus progres lama, serta dukung unggah hingga **5 foto papan tulis/catatan sekaligus**
+- [x] **Simulasi Tryout CBT Lintas Modul (`CbtTryoutModal.tsx`)**: Simulasi ujian berwaktu lintas modul (semua modul atau per Folder/Mata Kuliah) tanpa bocoran tengah jalan, dilengkapi **Peta Nomor Soal**, tanda **Ragu-ragu**, rapor skor & grade (`S/A/B/C`), analisis kelemahan per modul, bonus Rank XP (`+60 XP`), serta integrasi otomatis soal salah ke **Klinik Salah**
+- [x] **Smart Backlog Recovery & Kutipan Sumber Klik-Langsung**: Banner **Mode Cicil Ringan (10 Kartu Terpenting)** saat tumpukan jatuh tempo `>= 15` kartu, serta tombol **"Sumber"** di kartu Active Recall yang langsung membuka tab `Sumber` dengan kata kunci tersorot otomatis
+- [x] **Verifikasi Penuh**: Tambahkan tes E2E Milestone 17 (11/11 tes lulus), lalu verifikasi `npm run lint`, `npx tsc --noEmit`, `npm run build`, dan `npx playwright test`
+
+---
+
+## Milestone 18 (Craft-Anything Clean-Room Interactive Upgrade): Live Workspace Simulator, Highlight-to-Ask, Tutor Aktif & Command Bar `Ctrl+K`
+- [x] **Live Interactive Workspace Simulator di Landing (`LiveWorkspacePreview.tsx`, `LandingShowcase.tsx`)**: Pengunjung dapat langsung mencoba 3 materi demo (*PDF Biologi*, *Slide Fisika*, *YouTube Coding*) melintasi 4 tab aktif (**Catatan + Highlight-to-Ask**, **Flashcard 3D Flip**, **Kuis +10 XP**, dan **Tutor AI**) tanpa perlu login
+- [x] **Highlight-to-Ask Floating Toolbar (`SelectionActionBar.tsx`)**: Blok kalimat/rumus mana saja di tab **Catatan** maupun **Sumber** untuk memunculkan toolbar melayang (*Tanya Tutor*, *Simpelkan*, *+ Flashcard FSRS*, *Simpan Tempel*)
+- [x] **Tutor AI Split-Screen Lebih Hidup (`TutorChatSidebar.tsx`)**: Efek *typing reveal* bertahap pada balasan baru, tombol aksi langsung **`+ Flashcard`** & **`Cek Sumber`** di bawah tiap balasan AI, serta toggle pelebaran panel desktop (`340px ↔ 440px`)
+- [x] **Quick Command Palette `Ctrl + K` (`CommandPaletteModal.tsx`, `AppShell.tsx`)**: Pencarian & navigasi keyboard instan ke semua modul, bab/konsep, mode belajar, Tangga Rank, Boss Fight, Blitz 60s, dan Settings
+- [x] **Uji Paham Kilat (*Inline Quick Check*) di Tab Catatan (`NotesTab.tsx`)**: 3 soal cek pemahaman langsung di bawah catatan (`+10 Rank XP`, efek suara, & pembahasan instan tanpa pindah tab)
+- [x] **Verifikasi Clean-Room (`Check → Ready`)**: Audit screenshot visual desktop (`1440×900`) & mobile (`390×844`), `npm run lint`, `npx tsc --noEmit`, `npm run build`, dan tes Playwright E2E Milestone 18 lulus penuh

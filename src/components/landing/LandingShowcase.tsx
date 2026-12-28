@@ -32,6 +32,7 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { useSettingsStore } from "@/store/useSettingsStore";
+import { LiveWorkspacePreview } from "@/components/landing/LiveWorkspacePreview";
 
 interface DemoTutorMessage {
   id: string;
@@ -401,64 +402,8 @@ export function LandingShowcase({
             </span>
           </div>
 
-          {/* Hero Mini Workspace Preview Strip */}
-          <div className="mx-auto mt-10 max-w-4xl rounded-3xl border border-[var(--border-strong)] bg-[var(--surface-panel)] p-4 sm:p-6 text-left shadow-2xl shadow-black/30">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-3">
-              <div className="flex items-center gap-2">
-                <span className="h-2.5 w-2.5 rounded-full bg-[#2563eb]" />
-                <span className="h-2.5 w-2.5 rounded-full bg-[#38bdf8]" />
-                <span className="h-2.5 w-2.5 rounded-full bg-[#22c55e]" />
-                <span className="ml-2 font-mono text-[11px] font-semibold text-[var(--text-secondary)]">
-                  AlbetLearn.ai Workspace · Deep Navy
-                </span>
-              </div>
-              <span className="rounded-md border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-2.5 py-0.5 font-mono text-[10px] font-bold text-[var(--highlight)]">
-                1 Materi → 5 Mode Adaptif
-              </span>
-            </div>
-
-            <div className="mt-4 grid gap-3 sm:grid-cols-3">
-              <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] p-4">
-                <div className="font-mono text-[10px] font-bold uppercase text-[var(--highlight)]">
-                  Input Materi
-                </div>
-                <div className="mt-1.5 text-sm font-bold text-[var(--text-primary)]">
-                  PDF 42 hal · Catatan Kuliah
-                </div>
-                <p className="mt-1 text-xs text-[var(--text-secondary)]">
-                  Deteksi otomatis profil{" "}
-                  <strong className="text-[var(--text-primary)]">STEM</strong>{" "}
-                  dengan rumus LaTeX & prasyarat DAG.
-                </p>
-              </div>
-
-              <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] p-4">
-                <div className="font-mono text-[10px] font-bold uppercase text-[#22c55e]">
-                  Mesin Kognitif Aktif
-                </div>
-                <div className="mt-1.5 text-sm font-bold text-[var(--text-primary)]">
-                  FSRS 90% · BKT · FIRe 35%
-                </div>
-                <p className="mt-1 text-xs text-[var(--text-secondary)]">
-                  Prioritas otomatis untuk kartu jatuh tempo & deteksi
-                  miskonsepsi Salah + Yakin.
-                </p>
-              </div>
-
-              <div className="rounded-2xl border border-[var(--accent-bg)]/60 bg-[var(--surface-elevated)] p-4">
-                <div className="font-mono text-[10px] font-bold uppercase text-[var(--highlight)]">
-                  Tanya AI Kontekstual
-                </div>
-                <div className="mt-1.5 text-sm font-bold text-[var(--text-primary)]">
-                  &quot;Jelaskan Lebih Sederhana&quot;
-                </div>
-                <p className="mt-1 text-xs text-[var(--text-secondary)]">
-                  Minta bahasa awam, analogi sehari-hari, atau contoh nyata
-                  langsung dari kartu & kuis.
-                </p>
-              </div>
-            </div>
-          </div>
+          {/* Live Interactive Hero Workspace Simulator */}
+          <LiveWorkspacePreview onStartLearning={onStartLearning} />
         </div>
       </section>
 

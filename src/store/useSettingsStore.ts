@@ -9,6 +9,10 @@ import type {
   QuizDifficultySetting,
   QuizFocusSetting,
 } from "@/lib/db/dexie";
+import {
+  getPlayerRankProgress,
+  type RankTierId,
+} from "@/lib/gamification/ranks";
 
 export type PresetId =
   | "mastery_penuh"
@@ -103,6 +107,12 @@ export interface XpRewardEvent {
   reason: string;
   leveledUp?: boolean;
   questReward?: boolean;
+  rankedUpTo?: {
+    fullLabel: string;
+    tierId: RankTierId;
+    division: string | null;
+    mythicStars: number;
+  };
 }
 
 export interface SettingsConfig {
@@ -496,9 +506,20 @@ export const useSettingsStore = create<SettingsStoreState>()(
           }
 
           const prevLevel = state.gamification.level;
+          const prevRank = getPlayerRankProgress(state.gamification.xp);
           const nextXp = Math.max(0, state.gamification.xp) + safeAmount;
           const nextLevel = computeLevelFromXp(nextXp);
+          const nextRank = getPlayerRankProgress(nextXp);
           const leveledUp = nextLevel > prevLevel;
+          const rankedUpTo =
+            nextRank.rankIndex > prevRank.rankIndex
+              ? {
+                  fullLabel: nextRank.fullLabel,
+                  tierId: nextRank.tier.id,
+                  division: nextRank.division,
+                  mythicStars: nextRank.mythicStars,
+                }
+              : undefined;
 
           outcome = { awardedAmount: safeAmount, leveledUp };
 
@@ -531,6 +552,7 @@ export const useSettingsStore = create<SettingsStoreState>()(
               reason:
                 safeMult > 1 ? `${reason} (${safeMult}× Combo)` : reason,
               leveledUp,
+              rankedUpTo,
             },
           };
         });
@@ -572,8 +594,19 @@ export const useSettingsStore = create<SettingsStoreState>()(
             allCompletedJustNow = true;
             nextQuests.rewardClaimed = true;
             const bonusXp = 50;
+            const prevRank = getPlayerRankProgress(state.gamification.xp);
             const nextXp = Math.max(0, state.gamification.xp) + bonusXp;
             const nextLevel = computeLevelFromXp(nextXp);
+            const nextRank = getPlayerRankProgress(nextXp);
+            const rankedUpTo =
+              nextRank.rankIndex > prevRank.rankIndex
+                ? {
+                    fullLabel: nextRank.fullLabel,
+                    tierId: nextRank.tier.id,
+                    division: nextRank.division,
+                    mythicStars: nextRank.mythicStars,
+                  }
+                : undefined;
             const nextFreezes = Math.min(
               MAX_STREAK_FREEZES,
               (state.gamification.streakFreezes ?? 0) + 1
@@ -600,6 +633,7 @@ export const useSettingsStore = create<SettingsStoreState>()(
                 reason: "Daily Quests 3/3 (+1 Streak Freeze)",
                 leveledUp: nextLevel > state.gamification.level,
                 questReward: true,
+                rankedUpTo,
               },
             };
           }

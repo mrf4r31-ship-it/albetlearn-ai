@@ -65,7 +65,7 @@ test.describe("AlbetLearn.ai v2.0 End-to-End Suite", () => {
     await expect(
       page
         .getByRole("main")
-        .getByText(/Neuroplastisitas & Ilmu Memori Adaptif/i)
+        .getByText(/^Neuroplastisitas & Ilmu Memori Adaptif$/i)
         .first()
     ).toBeVisible({ timeout: 10_000 });
     await expect(
@@ -1043,6 +1043,169 @@ test.describe("AlbetLearn.ai v2.0 End-to-End Suite", () => {
       .click();
     const shareDownload = await shareDownloadPromise;
     expect(shareDownload.suggestedFilename()).toMatch(/\.albetlearn\.json$/);
+
+    expect(pageErrors, `Page errors: ${pageErrors.join("; ")}`).toEqual([]);
+    expect(
+      consoleErrors,
+      `Console errors: ${consoleErrors.join("; ")}`
+    ).toEqual([]);
+  });
+
+  test("Milestone 17 (v2.8): Sistem Rank Game (Iron->Mythic), Exam Countdown Planner H-X, Simulasi Tryout CBT, Multi-Source Selector & Cek Sumber Kartu", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    const pageErrors: string[] = [];
+
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => pageErrors.push(err.message));
+
+    await page.goto("/");
+    await dismissOnboardingIfVisible(page);
+
+    // 1. Uji Sistem Rank Game di Focus Home + buka Tangga Liga (Iron -> Mythic)
+    await expect(page.getByTestId("home-rank-card")).toBeVisible();
+    await expect(page.getByTestId("home-rank-card")).toContainText(/Iron III/i);
+    await page.getByTestId("open-rank-ladder-btn").click();
+    const rankDialog = page.getByRole("dialog", {
+      name: /Liga Rank Belajar AlbetLearn\.ai/i,
+    });
+    await expect(rankDialog).toBeVisible();
+    await expect(rankDialog).toContainText(/Iron/i);
+    await expect(rankDialog).toContainText(/Diamond/i);
+    await expect(rankDialog).toContainText(/Mythic/i);
+    await rankDialog.getByRole("button", { name: /Tutup jendela rank/i }).click();
+    await expect(rankDialog).toBeHidden();
+
+    // 2. Muat Modul Demo Instan agar tersedia data untuk Exam Planner, CBT, Multi-Source & Sumber
+    const nav = page.getByRole("navigation", { name: "Navigasi Utama" });
+    await nav.getByRole("button", { name: /Upload Hub/i }).click();
+    await page
+      .getByRole("button", { name: /Muat Modul Demo Instan/i })
+      .first()
+      .click();
+    await expect(
+      page.getByRole("button", { name: /^Buka Modul$/i })
+    ).toBeVisible({ timeout: 10_000 });
+
+    // Verifikasi Multi-Source selector muncul saat sudah ada modul
+    const multiSourceSelect = page.getByLabel("Tujuan Ekstraksi Modul");
+    await expect(multiSourceSelect).toBeVisible();
+
+    // 3. Uji tombol Cek Sumber langsung dari kartu Active Recall -> lompat ke tab Sumber terisi kata kunci
+    await nav.getByRole("button", { name: /Active Recall FSRS/i }).click();
+    await expect(page.getByTestId("verify-card-source-btn")).toBeVisible();
+    await page.getByTestId("verify-card-source-btn").click();
+    await expect(page.getByText(/Dokumen Sumber:/i)).toBeVisible();
+
+    // 4. Focus Home: Atur Tanggal Ujian (H+5) di modal Edit Materi -> Exam Countdown Planner muncul
+    await nav.getByRole("button", { name: /Focus Home/i }).click();
+    await page
+      .getByRole("button", { name: /Edit materi Neuroplastisitas/i })
+      .click();
+    const editModal = page.getByTestId("edit-module-modal");
+    await expect(editModal).toBeVisible();
+    const futureDate = new Date(Date.now() + 5 * 24 * 60 * 60 * 1000)
+      .toISOString()
+      .slice(0, 10);
+    await editModal.locator("#edit-module-exam-date").fill(futureDate);
+    await editModal.getByRole("button", { name: /Simpan Perubahan/i }).click();
+    await expect(editModal).toBeHidden();
+
+    await expect(page.getByTestId("exam-countdown-planner")).toBeVisible();
+    await expect(page.getByTestId("exam-countdown-planner")).toContainText(
+      /Rencana Belajar Mundur Ujian/i
+    );
+
+    // 5. Uji Simulasi Tryout CBT Lintas Modul (setup -> jawab 1 soal + tandai ragu -> kumpulkan -> rapor + Rank XP)
+    await page.getByTestId("open-cbt-tryout-btn").click();
+    const cbtDialog = page.getByRole("dialog", {
+      name: /Simulasi Tryout CBT Lintas Modul/i,
+    });
+    await expect(cbtDialog).toBeVisible();
+    await cbtDialog.getByTestId("start-cbt-btn").click();
+    await expect(cbtDialog.getByText(/Peta Nomor Soal/i)).toBeVisible();
+    await cbtDialog.getByRole("button", { name: /Tandai Ragu-ragu/i }).click();
+    await cbtDialog.locator(".game-option-tile").first().click();
+    await cbtDialog.getByRole("button", { name: /Selesai & Nilai/i }).click();
+    const confirmEarlyBtn = cbtDialog.getByRole("button", {
+      name: /Ya, Kumpulkan/i,
+    });
+    if (await confirmEarlyBtn.isVisible().catch(() => false)) {
+      await confirmEarlyBtn.click();
+    }
+    await expect(
+      cbtDialog.getByText(/Rapor Simulasi Tryout CBT/i)
+    ).toBeVisible();
+    await cbtDialog.getByRole("button", { name: /^Selesai$/i }).click();
+    await expect(cbtDialog).toBeHidden();
+
+    expect(pageErrors, `Page errors: ${pageErrors.join("; ")}`).toEqual([]);
+    expect(
+      consoleErrors,
+      `Console errors: ${consoleErrors.join("; ")}`
+    ).toEqual([]);
+  });
+
+  test("Milestone 18 (Craft-Anything Interactive): Live Workspace Simulator di Landing, Command Bar Ctrl+K, & Uji Paham Kilat di Catatan", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    const pageErrors: string[] = [];
+
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => pageErrors.push(err.message));
+
+    // 1. Uji Live Workspace Simulator langsung di Landing Page
+    await page.goto("/");
+    const sim = page.getByTestId("live-workspace-preview");
+    await expect(sim).toBeVisible();
+    await sim.getByRole("button", { name: /PPTX 32 slide/i }).click();
+    await expect(sim).toContainText(/Hukum Newton/i);
+    await sim.getByRole("button", { name: /Highlight → Tanya Tutor AI/i }).click();
+    await expect(sim).toContainText(/dinding/i);
+    await sim.getByRole("button", { name: /Flashcard 3D/i }).click();
+    await sim.getByRole("button", { name: /Klik untuk balik kartu/i }).click();
+    await expect(sim).toContainText(/Demo XP: \+5/i);
+    await sim.getByRole("button", { name: /Kuis \(\+10 XP\)/i }).click();
+    await sim.getByRole("button", { name: /Nol \(ΣF = 0\)/i }).click();
+    await expect(sim).toContainText(/Demo XP: \+15/i);
+
+    // 2. Masuk workspace & muat demo untuk uji Command Bar (Ctrl+K) & Uji Paham Kilat Catatan
+    await dismissOnboardingIfVisible(page);
+    const nav = page.getByRole("navigation", { name: "Navigasi Utama" });
+    await nav.getByRole("button", { name: /Upload Hub/i }).click();
+    await page
+      .getByRole("button", { name: /Muat Modul Demo Instan/i })
+      .first()
+      .click();
+    await expect(
+      page.getByRole("button", { name: /^Buka Modul$/i })
+    ).toBeVisible({ timeout: 10_000 });
+
+    // Buka Command Palette lewat Ctrl+K -> cari Tangga Rank -> buka modal Rank
+    await page.keyboard.press("Control+k");
+    const cmdModal = page.getByTestId("command-palette-modal");
+    await expect(cmdModal).toBeVisible();
+    await cmdModal
+      .getByRole("textbox", { name: /Cari perintah, modul, atau konsep/i })
+      .fill("Tangga Rank");
+    await page.keyboard.press("Enter");
+    await expect(
+      page.getByRole("dialog", { name: /Liga Rank Belajar AlbetLearn\.ai/i })
+    ).toBeVisible();
+    await page.keyboard.press("Escape");
+
+    // 3. Buka Tab Catatan -> Uji Paham Kilat di bawah catatan
+    await nav.getByRole("button", { name: /^Catatan$/i }).click();
+    const quickCheck = page.getByTestId("notes-inline-quick-check");
+    await expect(quickCheck).toBeVisible({ timeout: 10_000 });
+    await quickCheck.locator("button").first().click();
+    await expect(quickCheck).toContainText(/Tepat!|Belum tepat/i);
 
     expect(pageErrors, `Page errors: ${pageErrors.join("; ")}`).toEqual([]);
     expect(

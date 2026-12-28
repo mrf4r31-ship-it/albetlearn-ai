@@ -58,6 +58,15 @@ import {
   DeleteModuleConfirmModal,
   EditModuleModal,
 } from "@/components/common/ModuleManageModals";
+import { RankBadge } from "@/components/common/RankBadge";
+import { CbtTryoutModal } from "@/components/modes/CbtTryoutModal";
+import { getPlayerRankProgress } from "@/lib/gamification/ranks";
+import {
+  computeBacklogRecovery,
+  computeExamPlans,
+  type BacklogSummary,
+  type ExamPlanItem,
+} from "@/lib/cognitive/examPlanner";
 import { playTick } from "@/lib/audio/soundEngine";
 
 export type QuickContinueTarget = "recall" | "graph" | "quiz";
@@ -65,6 +74,8 @@ export type QuickContinueTarget = "recall" | "graph" | "quiz";
 interface FocusHomeProps {
   modules: StudyModule[];
   onStartTodaySession: () => void;
+  onStartBacklogRecovery?: (limit?: number) => void;
+  onOpenRankLadder?: () => void;
   onSmartContinue?: (target: QuickContinueTarget, moduleId?: string) => void;
   onStartBossFight?: (moduleId?: string) => void;
   onStartBlitz?: (moduleId?: string) => void;
@@ -88,6 +99,8 @@ interface HomeMetrics {
   activeLearningNodeCount: number;
   revengeQuizCount: number;
   revengeModuleId: string | null;
+  examPlans: ExamPlanItem[];
+  backlog: BacklogSummary;
 }
 
 function getTodayKey(): string {
@@ -208,6 +221,8 @@ const ACHIEVEMENT_MEDALS = [
 export function FocusHome({
   modules,
   onStartTodaySession,
+  onStartBacklogRecovery,
+  onOpenRankLadder,
   onSmartContinue,
   onStartBossFight,
   onStartBlitz,
@@ -220,6 +235,10 @@ export function FocusHome({
 }: FocusHomeProps) {
   const gamification = useSettingsStore((s) => s.gamification);
   const { user, openAuthModal } = useAuth();
+  const playerRank = useMemo(
+    () => getPlayerRankProgress(gamification.xp),
+    [gamification.xp]
+  );
 
   const [metrics, setMetrics] = useState<HomeMetrics>({
     dueCardsToday: 0,
@@ -232,8 +251,18 @@ export function FocusHome({
     activeLearningNodeCount: 0,
     revengeQuizCount: 0,
     revengeModuleId: null,
+    examPlans: [],
+    backlog: {
+      totalDue: 0,
+      isOverwhelmed: false,
+      recommendedBatchSize: 0,
+      estimatedMinutes: 0,
+      topPriorityCardIds: [],
+    },
   });
   const [loadingDemo, setLoadingDemo] = useState(false);
+  const [cbtModalOpen, setCbtModalOpen] = useState(false);
+  const [cbtInitialScope, setCbtInitialScope] = useState<string>("all");
 
   // Module Management state (Delete confirmation, Edit/Rename+Folder, Folder Filter)
   const [selectedFolder, setSelectedFolder] = useState<string>("all");
@@ -352,6 +381,9 @@ export function FocusHome({
     const priorityModuleId =
       activeLearningNodes[0]?.moduleId ?? modules[0]?.id ?? null;
 
+    const examPlans = computeExamPlans(modules, nodes, cards, quizzes);
+    const backlog = computeBacklogRecovery(modules, nodes, cards);
+
     return {
       dueCardsToday,
       misconceptionNodes,
@@ -363,6 +395,8 @@ export function FocusHome({
       activeLearningNodeCount: activeLearningNodes.length,
       revengeQuizCount: wrongQuizzes.length,
       revengeModuleId,
+      examPlans,
+      backlog,
     };
   }, [gamification.streakDays, modules]);
 
@@ -520,7 +554,7 @@ export function FocusHome({
 
   const handleSaveEditModule = async (
     moduleId: string,
-    patch: { title: string; folder: string; pinned: boolean }
+    patch: { title: string; folder: string; pinned: boolean; examDate?: string }
   ) => {
     await updateModuleMetadata(moduleId, patch);
     setEditTarget(null);
@@ -706,8 +740,8 @@ export function FocusHome({
             </div>
           </div>
 
-          {/* Focused Action Stack: 1 Giant Primary Play CTA + 2 Game Challenge Pills */}
-          <div className="flex flex-col gap-2.5 lg:shrink-0 lg:min-w-[270px]">
+          {/* Focused Action Stack: 1 Primary CTA + 3-Pill Arcade Row (Boss · Blitz · CBT) */}
+          <div className="flex flex-col gap-2.5 lg:shrink-0 lg:min-w-[290px]">
             {modules.length > 0 ? (
               <>
                 <button
@@ -719,7 +753,7 @@ export function FocusHome({
                   <Play className="h-4 w-4 fill-current" />
                   <span>Lanjut Belajar · 3 Menit</span>
                 </button>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-3 gap-1.5">
                   <button
                     type="button"
                     onClick={() => {
@@ -728,7 +762,7 @@ export function FocusHome({
                         metrics.priorityModuleId ?? modules[0]?.id
                       );
                     }}
-                    className="game-btn-cyan inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-extrabold"
+                    className="game-btn-cyan inline-flex items-center justify-center gap-1 rounded-xl px-2.5 py-2 text-[11px] font-extrabold"
                   >
                     <Swords className="h-3.5 w-3.5 shrink-0" />
                     <span>Boss Fight</span>
@@ -742,10 +776,28 @@ export function FocusHome({
                         metrics.priorityModuleId ?? modules[0]?.id
                       );
                     }}
-                    className="game-btn-amber inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-black"
+                    className="game-btn-amber inline-flex items-center justify-center gap-1 rounded-xl px-2.5 py-2 text-[11px] font-black"
                   >
                     <Timer className="h-3.5 w-3.5 shrink-0" />
                     <span>Blitz 60s</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="open-cbt-tryout-btn"
+                    onClick={() => {
+                      playTick();
+                      setCbtInitialScope(
+                        selectedFolder !== "all" && selectedFolder !== "__pinned__"
+                          ? selectedFolder
+                          : "all"
+                      );
+                      setCbtModalOpen(true);
+                    }}
+                    className="game-btn-surface inline-flex items-center justify-center gap-1 whitespace-nowrap rounded-xl border border-[var(--border-strong)] bg-[var(--surface-bg)] px-2.5 py-2 text-[11px] font-extrabold text-[var(--text-primary)] hover:border-[var(--highlight)]"
+                  >
+                    <Shield className="h-3.5 w-3.5 shrink-0 text-[var(--highlight)]" />
+                    <span className="sm:hidden">Tryout</span>
+                    <span className="hidden sm:inline">Tryout CBT</span>
                   </button>
                 </div>
                 <button
@@ -754,7 +806,7 @@ export function FocusHome({
                     playTick();
                     onStartTodaySession();
                   }}
-                  className="inline-flex items-center justify-center gap-1.5 py-1 text-xs font-semibold text-[var(--text-secondary)] transition-colors hover:text-[var(--highlight)]"
+                  className="inline-flex items-center justify-center gap-1.5 py-0.5 text-xs font-semibold text-[var(--text-secondary)] transition-colors hover:text-[var(--highlight)]"
                 >
                   <Zap className="h-3.5 w-3.5 text-[var(--highlight)]" />
                   <span>Mulai Sesi Hari Ini (Semua Modul)</span>
@@ -799,6 +851,196 @@ export function FocusHome({
             <X className="h-3.5 w-3.5" />
           </button>
         </div>
+      )}
+
+      {/* Sleek Competitive Game Rank Ribbon (Iron III -> Mythic) */}
+      <section
+        data-testid="home-rank-card"
+        className="game-hud-card rounded-2xl border px-4 py-3 transition-colors"
+        style={{
+          borderColor: playerRank.tier.borderColor,
+          background: playerRank.tier.bgTint,
+        }}
+      >
+        <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-3 min-w-0 flex-1">
+            <RankBadge
+              tierId={playerRank.tier.id}
+              division={playerRank.division}
+              mythicStars={playerRank.mythicStars}
+              size="sm"
+            />
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                <span
+                  className="text-sm font-black tracking-tight"
+                  style={{ color: playerRank.tier.accentColor }}
+                >
+                  {playerRank.fullLabel}
+                </span>
+                <span className="rounded bg-[var(--surface-bg)]/85 px-1.5 py-0.5 font-mono text-[10px] font-bold text-[var(--text-primary)]">
+                  {playerRank.lp}/100 LP
+                </span>
+                <span className="text-[11px] font-medium text-[var(--text-secondary)]">
+                  {playerRank.tier.indonesianTitle}
+                </span>
+              </div>
+              <div className="mt-1.5 flex items-center gap-2">
+                <div className="h-1.5 max-w-[240px] flex-1 overflow-hidden rounded-full bg-[var(--surface-bg)]/85">
+                  <div
+                    className="h-full rounded-full transition-all duration-500"
+                    style={{
+                      width: `${Math.max(4, playerRank.progressPct)}%`,
+                      background: `linear-gradient(90deg, ${playerRank.tier.color}, ${playerRank.tier.accentColor})`,
+                    }}
+                  />
+                </div>
+                <span className="font-mono text-[10px] font-semibold text-[var(--text-secondary)]">
+                  +{playerRank.xpToNext} XP → {playerRank.nextLabel}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            data-testid="open-rank-ladder-btn"
+            onClick={() => {
+              playTick();
+              onOpenRankLadder?.();
+            }}
+            className="game-btn-surface inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-bg)] px-3 py-1.5 text-xs font-extrabold text-[var(--text-primary)] hover:border-[var(--highlight)]"
+          >
+            <Trophy className="h-3.5 w-3.5 text-amber-400" />
+            <span>Tangga Rank</span>
+          </button>
+        </div>
+      </section>
+
+      {/* Exam Countdown Daily Plan (appears whenever a module has an upcoming examDate) */}
+      {metrics.examPlans.length > 0 && (
+        <section
+          data-testid="exam-countdown-planner"
+          className="rounded-2xl border border-[var(--highlight)]/45 bg-[var(--surface-panel)] p-4 space-y-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <CalendarClock className="h-4 w-4 text-[var(--highlight)]" />
+              <h2 className="text-sm font-extrabold text-[var(--text-primary)]">
+                Rencana Belajar Mundur Ujian (H-X)
+              </h2>
+            </div>
+            <span className="font-mono text-[10px] font-bold text-[var(--highlight)]">
+              Jadwal FSRS otomatis dipadatkan sebelum hari H
+            </span>
+          </div>
+
+          <div className="grid gap-2.5 sm:grid-cols-2">
+            {metrics.examPlans.slice(0, 4).map((plan) => (
+              <div
+                key={plan.moduleId}
+                className="flex flex-col justify-between gap-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] p-3.5"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="truncate text-xs font-extrabold text-[var(--text-primary)]">
+                      {plan.moduleTitle}
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
+                      Target hari ini:{" "}
+                      <strong className="text-[var(--text-primary)]">
+                        {plan.dailyCardTarget} kartu · {plan.dailyNodeTarget} bab
+                        {plan.dailyQuizTarget > 0
+                          ? ` · ${plan.dailyQuizTarget} soal`
+                          : ""}
+                      </strong>{" "}
+                      (~{plan.estimatedMinutes} mnt)
+                    </div>
+                  </div>
+                  <span
+                    className={`shrink-0 rounded-lg border px-2 py-0.5 font-mono text-[11px] font-black ${
+                      plan.urgency === "critical"
+                        ? "border-rose-500/50 bg-rose-500/15 text-rose-400"
+                        : plan.urgency === "soon"
+                        ? "border-amber-500/50 bg-amber-500/15 text-amber-300"
+                        : "border-sky-500/50 bg-sky-500/15 text-sky-300"
+                    }`}
+                  >
+                    {plan.daysLeft === 0 ? "HARI H!" : `H-${plan.daysLeft}`}
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-mono text-[10px] text-[var(--text-muted)]">
+                    Kesiapan: {plan.readinessPct}% · Ujian {plan.examDate}
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playTick();
+                        setCbtInitialScope(`mod:${plan.moduleId}`);
+                        setCbtModalOpen(true);
+                      }}
+                      className="rounded-lg border border-[var(--border-strong)] bg-[var(--surface-panel)] px-2 py-1 text-[11px] font-bold text-[var(--text-primary)] hover:border-[var(--highlight)]"
+                    >
+                      Tryout
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playTick();
+                        if (onQuickRefreshModule) {
+                          onQuickRefreshModule(plan.moduleId);
+                        } else {
+                          onSelectModule(plan.moduleId, true);
+                        }
+                      }}
+                      className="game-btn-cyan inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-extrabold"
+                    >
+                      <span>Kejar Target</span>
+                      <ArrowRight className="h-3 w-3" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Smart Backlog Recovery Banner (Anti-Guilt when >= 15 cards are due) */}
+      {metrics.backlog.isOverwhelmed && onStartBacklogRecovery && (
+        <section
+          data-testid="backlog-recovery-banner"
+          className="flex flex-col gap-3 rounded-2xl border border-emerald-500/40 bg-emerald-500/10 p-4 sm:flex-row sm:items-center sm:justify-between"
+        >
+          <div className="space-y-0.5">
+            <div className="font-mono text-[10px] font-bold uppercase tracking-widest text-emerald-400">
+              Mode Cicil Ringan · Smart Backlog Recovery
+            </div>
+            <h2 className="text-sm font-extrabold text-[var(--text-primary)]">
+              Ada {metrics.backlog.totalDue} kartu menumpuk — santai, cicil{" "}
+              {metrics.backlog.recommendedBatchSize} kartu terpenting dulu (~
+              {metrics.backlog.estimatedMinutes} mnt)
+            </h2>
+            <p className="text-xs text-[var(--text-secondary)]">
+              Sistem otomatis memilih kartu paling rawan lupa &amp; terdekat dengan ujian agar kamu bisa mulai tanpa stres.
+            </p>
+          </div>
+          <button
+            type="button"
+            data-testid="backlog-recovery-btn"
+            onClick={() => {
+              playTick();
+              onStartBacklogRecovery(metrics.backlog.recommendedBatchSize);
+            }}
+            className="game-btn-emerald inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-extrabold"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            <span>Cicil {metrics.backlog.recommendedBatchSize} Kartu</span>
+          </button>
+        </section>
       )}
 
       {/* Subtle Guest Data Safety Banner (protects guest progress when XP >= 100 or modules >= 2) */}
@@ -925,13 +1167,33 @@ export function FocusHome({
         <div className="mt-4 grid gap-3 sm:grid-cols-3">
           {questItems.map((quest) => {
             const pct = Math.round((quest.current / quest.target) * 100);
+            const canLaunch = !quest.done && modules.length > 0;
+            const handleLaunchQuest = () => {
+              if (!canLaunch) return;
+              playTick();
+              const targetModId = metrics.priorityModuleId ?? modules[0]?.id;
+              if (quest.id === "cards") {
+                if (onSmartContinue) onSmartContinue("recall", targetModId);
+                else onStartTodaySession();
+              } else if (quest.id === "quiz") {
+                if (onSmartContinue) onSmartContinue("quiz", targetModId);
+                else if (targetModId) onSelectModule(targetModId, true);
+              } else if (targetModId) {
+                onSelectModule(targetModId, true);
+              }
+            };
             return (
-              <div
+              <button
                 key={quest.id}
-                className={`rounded-xl border p-3.5 space-y-2 transition-colors ${
+                type="button"
+                disabled={!canLaunch}
+                onClick={handleLaunchQuest}
+                className={`group rounded-xl border p-3.5 space-y-2 text-left transition-all ${
                   quest.done
-                    ? "border-[#22c55e]/45 bg-[#22c55e]/8"
-                    : "border-[var(--border-subtle)] bg-[var(--surface-bg)]"
+                    ? "border-[#22c55e]/45 bg-[#22c55e]/8 cursor-default"
+                    : canLaunch
+                    ? "border-[var(--border-subtle)] bg-[var(--surface-bg)] hover:border-[var(--highlight)]/70 hover:bg-[var(--surface-elevated)] cursor-pointer"
+                    : "border-[var(--border-subtle)] bg-[var(--surface-bg)] opacity-80 cursor-default"
                 }`}
               >
                 <div className="flex items-center justify-between gap-2 text-xs">
@@ -955,7 +1217,13 @@ export function FocusHome({
                       : "bg-gradient-to-r from-[#2563eb] to-[#38bdf8]"
                   }
                 />
-              </div>
+                {canLaunch && (
+                  <div className="inline-flex items-center gap-1 text-[10px] font-bold text-[var(--highlight)] opacity-80 group-hover:opacity-100">
+                    <span>Kerjakan sekarang</span>
+                    <ArrowRight className="h-2.5 w-2.5" />
+                  </div>
+                )}
+              </button>
             );
           })}
         </div>
@@ -1001,61 +1269,6 @@ export function FocusHome({
           })}
         </div>
       </section>
-
-      {calendarNotice && (
-        <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--highlight)]/45 bg-[var(--accent-soft)] px-4 py-2.5 text-xs font-semibold text-[var(--text-primary)]">
-          <span>{calendarNotice}</span>
-          <button
-            type="button"
-            onClick={() => setCalendarNotice(null)}
-            aria-label="Tutup pemberitahuan"
-            className="rounded p-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      )}
-
-      {/* Subtle Guest Data Safety Banner (protects guest progress when XP >= 100 or modules >= 2) */}
-      {showGuestSafetyBanner && (
-        <section
-          data-testid="guest-safety-banner"
-          className="flex flex-col gap-3 rounded-2xl border border-[#f59e0b]/45 bg-[#f59e0b]/10 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
-        >
-          <div className="flex items-center gap-2.5 text-xs text-[var(--text-primary)]">
-            <Shield className="h-4 w-4 shrink-0 text-[#f59e0b]" />
-            <span>
-              <strong>Amankan progres belajarmu:</strong> Data Mode Tamu hanya
-              tersimpan di browser ini. Login Google gratis atau unduh Backup JSON.
-            </span>
-          </div>
-          <div className="flex shrink-0 items-center gap-2">
-            <button
-              type="button"
-              onClick={() => openAuthModal("login")}
-              className="rounded-lg border border-[var(--accent-bg)] bg-[var(--accent-bg)] px-3 py-1.5 text-[11px] font-bold text-[var(--accent-fg)]"
-            >
-              Login Google
-            </button>
-            <button
-              type="button"
-              onClick={() => void exportAlbetLearnBackup()}
-              className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-bg)] px-2.5 py-1.5 text-[11px] font-bold text-[var(--text-primary)]"
-            >
-              <Download className="h-3 w-3" />
-              <span>Backup</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setGuestBannerDismissed(true)}
-              aria-label="Tutup pengingat backup"
-              className="rounded p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        </section>
-      )}
 
       {/* Module Library Quick Grid + Folder Filter + Delete/Edit/Pin + Freshness & Rank */}
       <section className="game-hud-card rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-5 sm:p-6">
@@ -1344,6 +1557,21 @@ export function FocusHome({
         onCancel={() => setEditTarget(null)}
         onSave={handleSaveEditModule}
       />
+
+      {/* Cross-Module CBT Tryout Simulator */}
+      {cbtModalOpen && (
+        <CbtTryoutModal
+          open={cbtModalOpen}
+          modules={modules}
+          initialScope={cbtInitialScope}
+          onClose={() => setCbtModalOpen(false)}
+          onDataUpdated={async () => {
+            await onModulesChanged?.();
+            const refreshed = await loadMetrics();
+            setMetrics(refreshed);
+          }}
+        />
+      )}
     </div>
   );
 }

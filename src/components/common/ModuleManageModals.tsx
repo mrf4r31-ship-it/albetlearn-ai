@@ -121,7 +121,7 @@ interface EditModuleModalProps {
   onCancel: () => void;
   onSave: (
     moduleId: string,
-    patch: { title: string; folder: string; pinned: boolean }
+    patch: { title: string; folder: string; pinned: boolean; examDate?: string }
   ) => Promise<void>;
 }
 
@@ -133,6 +133,7 @@ export function EditModuleModal({
 }: EditModuleModalProps) {
   const [title, setTitle] = useState(targetModule?.title ?? "");
   const [folder, setFolder] = useState(targetModule?.folder ?? "");
+  const [examDate, setExamDate] = useState(targetModule?.examDate ?? "");
   const [pinned, setPinned] = useState(Boolean(targetModule?.pinned));
   const [saving, setSaving] = useState(false);
 
@@ -147,6 +148,7 @@ export function EditModuleModal({
         title: title.trim(),
         folder: folder.trim(),
         pinned,
+        examDate: examDate.trim(),
       });
     } finally {
       setSaving(false);
@@ -242,6 +244,22 @@ export function EditModuleModal({
                 ))}
               </div>
             )}
+          </div>
+
+          <div>
+            <label
+              htmlFor="edit-module-exam-date"
+              className="text-xs font-bold text-[var(--text-primary)]"
+            >
+              Tanggal Ujian Target (Opsional · Aktifkan Rencana H-X &amp; FSRS Pra-Ujian)
+            </label>
+            <input
+              id="edit-module-exam-date"
+              type="date"
+              value={examDate}
+              onChange={(e) => setExamDate(e.target.value)}
+              className="mt-1 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[var(--highlight)] focus:outline-none"
+            />
           </div>
 
           <label className="flex cursor-pointer items-center justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-3.5 py-2.5">
