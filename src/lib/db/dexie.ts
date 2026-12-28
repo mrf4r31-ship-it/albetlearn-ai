@@ -72,6 +72,9 @@ export interface StudyModule {
   sourceName?: string;
   sourceText?: string;
   storagePath?: string;
+  folder?: string;
+  pinned?: boolean;
+  examDate?: string;
   subjectDomain?: SubjectDomain;
   aiProvider?: string;
   language: ContentLanguage;

@@ -215,6 +215,209 @@ html[data-theme="light"] .navy-hero-glow {
     radial-gradient(40% 35% at 85% 20%, rgba(15, 42, 107, 0.08), transparent 70%);
 }
 
+/* ============================================================
+   AlbetLearn.ai Clean Game UI System (Tactile RPG / Arcade HUD)
+   ============================================================ */
+
+.game-stage-bg {
+  background-image:
+    radial-gradient(60% 38% at 50% -8%, rgba(37, 99, 235, 0.12), transparent 70%),
+    radial-gradient(35% 28% at 92% 10%, rgba(56, 189, 248, 0.06), transparent 68%),
+    radial-gradient(rgba(56, 189, 248, 0.045) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 28px 28px;
+}
+
+html[data-theme="light"] .game-stage-bg {
+  background-image:
+    radial-gradient(60% 38% at 50% -8%, rgba(37, 99, 235, 0.06), transparent 70%),
+    radial-gradient(rgba(15, 42, 107, 0.04) 1px, transparent 1px);
+  background-size: 100% 100%, 28px 28px;
+}
+
+.game-hud-card {
+  position: relative;
+  background-image: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.025) 0%,
+    rgba(255, 255, 255, 0) 45%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(148, 163, 184, 0.1),
+    0 8px 22px -12px rgba(2, 6, 23, 0.45);
+}
+
+html[data-theme="light"] .game-hud-card {
+  background-image: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.9) 0%,
+    rgba(244, 248, 255, 0.45) 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 8px 22px -10px rgba(15, 42, 107, 0.16);
+}
+
+/* Tactile 3D Pushable Game Buttons */
+.game-btn-primary {
+  background: linear-gradient(180deg, #3b82f6 0%, #2563eb 100%);
+  color: #ffffff;
+  border: 1px solid rgba(147, 197, 253, 0.35);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.25),
+    0 4px 0 #1d4ed8,
+    0 10px 20px -6px rgba(37, 99, 235, 0.45);
+  transition: transform 90ms ease, box-shadow 90ms ease, filter 120ms ease;
+}
+
+.game-btn-primary:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+
+.game-btn-primary:active:not(:disabled) {
+  transform: translateY(3px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    0 1px 0 #1d4ed8,
+    0 3px 8px -2px rgba(37, 99, 235, 0.35);
+}
+
+.game-btn-cyan {
+  background: linear-gradient(180deg, rgba(14, 165, 233, 0.26) 0%, rgba(37, 99, 235, 0.22) 100%);
+  color: var(--highlight);
+  border: 1px solid rgba(56, 189, 248, 0.5);
+  box-shadow:
+    inset 0 1px 0 rgba(186, 230, 253, 0.22),
+    0 3px 0 rgba(14, 116, 144, 0.65);
+  transition: transform 90ms ease, box-shadow 90ms ease, background-color 120ms ease;
+}
+
+.game-btn-cyan:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 rgba(14, 116, 144, 0.65);
+}
+
+.game-btn-amber {
+  background: linear-gradient(180deg, #fbbf24 0%, #f59e0b 100%);
+  color: #060d1f;
+  border: 1px solid rgba(254, 243, 199, 0.5);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.35),
+    0 4px 0 #b45309,
+    0 8px 18px -6px rgba(245, 158, 11, 0.4);
+  transition: transform 90ms ease, box-shadow 90ms ease, filter 120ms ease;
+}
+
+.game-btn-amber:hover:not(:disabled) {
+  filter: brightness(1.05);
+}
+
+.game-btn-amber:active:not(:disabled) {
+  transform: translateY(3px);
+  box-shadow: 0 1px 0 #b45309;
+}
+
+.game-btn-crimson {
+  background: linear-gradient(180deg, #f87171 0%, #ef4444 100%);
+  color: #ffffff;
+  border: 1px solid rgba(254, 202, 202, 0.35);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.25),
+    0 4px 0 #991b1b,
+    0 8px 18px -6px rgba(239, 68, 68, 0.4);
+  transition: transform 90ms ease, box-shadow 90ms ease, filter 120ms ease;
+}
+
+.game-btn-crimson:active:not(:disabled) {
+  transform: translateY(3px);
+  box-shadow: 0 1px 0 #991b1b;
+}
+
+.game-btn-emerald {
+  background: linear-gradient(180deg, rgba(34, 197, 94, 0.2) 0%, rgba(22, 163, 74, 0.14) 100%);
+  border: 2px solid #22c55e;
+  box-shadow:
+    inset 0 1px 0 rgba(187, 247, 208, 0.18),
+    0 4px 0 #15803d;
+  transition: transform 90ms ease, box-shadow 90ms ease;
+}
+
+.game-btn-emerald:active:not(:disabled) {
+  transform: translateY(3px);
+  box-shadow: 0 1px 0 #15803d;
+}
+
+.game-btn-surface {
+  box-shadow:
+    inset 0 1px 0 rgba(148, 163, 184, 0.12),
+    0 3px 0 var(--border-subtle);
+  transition: transform 90ms ease, box-shadow 90ms ease, border-color 120ms ease;
+}
+
+.game-btn-surface:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 var(--border-subtle);
+}
+
+/* Arcade Keycap Answer Tile */
+.game-option-tile {
+  box-shadow:
+    inset 0 1px 0 rgba(148, 163, 184, 0.1),
+    0 3px 0 var(--border-subtle);
+  transition: transform 90ms ease, box-shadow 90ms ease, border-color 120ms ease, background-color 120ms ease;
+}
+
+.game-option-tile:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow:
+    inset 0 1px 0 rgba(56, 189, 248, 0.18),
+    0 4px 0 var(--border-strong);
+}
+
+.game-option-tile:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 var(--border-subtle);
+}
+
+/* Collectible Card Foil Accent */
+.game-card-foil {
+  background-image: linear-gradient(
+    135deg,
+    rgba(56, 189, 248, 0.07) 0%,
+    rgba(37, 99, 235, 0.02) 38%,
+    rgba(255, 255, 255, 0.03) 50%,
+    rgba(37, 99, 235, 0.01) 65%,
+    rgba(56, 189, 248, 0.05) 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(186, 230, 253, 0.18),
+    0 14px 32px -12px rgba(2, 6, 23, 0.65);
+}
+
+html[data-theme="light"] .game-card-foil {
+  background-image: linear-gradient(
+    135deg,
+    rgba(37, 99, 235, 0.05) 0%,
+    rgba(255, 255, 255, 0.9) 50%,
+    rgba(56, 189, 248, 0.06) 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 10px 24px -10px rgba(15, 42, 107, 0.14);
+}
+
+@keyframes game-boss-aura {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(56, 189, 248, 0.28);
+  }
+  50% {
+    box-shadow: 0 0 0 6px rgba(56, 189, 248, 0);
+  }
+}
+
+.game-boss-emblem {
+  animation: game-boss-aura 2.2s ease-in-out infinite;
+}
+
 /* Clean PDF Export via @media print for Catatan (Structured Notes) */
 @media print {
   @page {

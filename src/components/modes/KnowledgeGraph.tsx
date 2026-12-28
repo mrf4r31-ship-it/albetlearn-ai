@@ -138,7 +138,7 @@ const ConceptGraphNode = memo(function ConceptGraphNode({
 
   return (
     <div
-      className={`relative w-[236px] rounded-xl border-2 bg-[var(--surface-panel)] px-3.5 py-3 shadow-sm transition-all ${
+      className={`game-card-foil relative w-[236px] rounded-xl border-2 bg-[var(--surface-panel)] px-3.5 py-3 shadow-sm transition-all ${
         status === "locked" ? "opacity-65 grayscale-[30%]" : ""
       } ${selected ? "ring-2 ring-[var(--accent-bg)] ring-offset-2 ring-offset-[var(--surface-bg)]" : ""}`}
       style={{

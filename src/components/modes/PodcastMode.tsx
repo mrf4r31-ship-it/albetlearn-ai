@@ -46,21 +46,57 @@ interface FlatLineItem {
 
 const SPEED_OPTIONS = [0.8, 1.0, 1.25, 1.5] as const;
 
-function pickTwoVoices(
-  langPrefix: string
-): { hostVoice: SpeechSynthesisVoice | null; mentorVoice: SpeechSynthesisVoice | null } {
+function scoreVoiceNaturalness(voice: SpeechSynthesisVoice): number {
+  const n = voice.name.toLowerCase();
+  let score = 0;
+  if (n.includes("natural")) score += 50;
+  if (n.includes("online") || n.includes("neural") || n.includes("wavenet")) score += 45;
+  if (n.includes("gadis") || n.includes("ardi")) score += 40;
+  if (n.includes("google")) score += 35;
+  if (n.includes("microsoft")) score += 15;
+  if (!voice.localService) score += 10;
+  return score;
+}
+
+function getRankedVoices(langPrefix: string): SpeechSynthesisVoice[] {
   if (typeof window === "undefined" || !("speechSynthesis" in window)) {
-    return { hostVoice: null, mentorVoice: null };
+    return [];
   }
   const all = window.speechSynthesis.getVoices();
-  if (all.length === 0) return { hostVoice: null, mentorVoice: null };
+  if (all.length === 0) return [];
 
   const matching = all.filter((v) =>
     v.lang.toLowerCase().startsWith(langPrefix.toLowerCase())
   );
   const pool = matching.length > 0 ? matching : all;
-  const hostVoice = pool[0] ?? null;
-  const mentorVoice = pool.length > 1 ? pool[1] : pool[0] ?? null;
+  return [...pool].sort(
+    (a, b) => scoreVoiceNaturalness(b) - scoreVoiceNaturalness(a)
+  );
+}
+
+function pickTwoVoices(
+  langPrefix: string,
+  hostVoiceUri?: string,
+  mentorVoiceUri?: string
+): {
+  hostVoice: SpeechSynthesisVoice | null;
+  mentorVoice: SpeechSynthesisVoice | null;
+} {
+  const ranked = getRankedVoices(langPrefix);
+  if (ranked.length === 0) return { hostVoice: null, mentorVoice: null };
+
+  const hostVoice =
+    (hostVoiceUri ? ranked.find((v) => v.voiceURI === hostVoiceUri) : null) ??
+    ranked[0] ??
+    null;
+  const mentorVoice =
+    (mentorVoiceUri
+      ? ranked.find((v) => v.voiceURI === mentorVoiceUri)
+      : null) ??
+    ranked.find((v) => v.voiceURI !== hostVoice?.voiceURI) ??
+    ranked[0] ??
+    null;
+
   return { hostVoice, mentorVoice };
 }
 
@@ -90,6 +126,11 @@ export function PodcastMode({
   const [isPaused, setIsPaused] = useState(false);
   const [rate, setRate] = useState<number>(1.0);
   const [activeLineIdx, setActiveLineIdx] = useState<number>(0);
+  const [availableVoices, setAvailableVoices] = useState<
+    { uri: string; name: string }[]
+  >([]);
+  const [hostVoiceUri, setHostVoiceUri] = useState("");
+  const [mentorVoiceUri, setMentorVoiceUri] = useState("");
 
   const playbackTokenRef = useRef(0);
   const rateRef = useRef(rate);
@@ -98,6 +139,25 @@ export function PodcastMode({
   useEffect(() => {
     rateRef.current = rate;
   }, [rate]);
+
+  useEffect(() => {
+    if (!ttsSupported) return;
+    const langPrefix =
+      extraction.language === "en"
+        ? "en"
+        : (session.feynmanVoiceLang || "id-ID").slice(0, 2);
+    const syncVoices = () => {
+      const ranked = getRankedVoices(langPrefix);
+      setAvailableVoices(
+        ranked.slice(0, 10).map((v) => ({ uri: v.voiceURI, name: v.name }))
+      );
+    };
+    syncVoices();
+    window.speechSynthesis.onvoiceschanged = syncVoices;
+    return () => {
+      window.speechSynthesis.onvoiceschanged = null;
+    };
+  }, [ttsSupported, extraction.language, session.feynmanVoiceLang]);
 
   const scriptId = `${activeModule.id}__podcast`;
   const loading = loadedModuleId !== activeModule.id;
@@ -175,7 +235,11 @@ export function PodcastMode({
         extraction.language === "en"
           ? "en-US"
           : session.feynmanVoiceLang || "id-ID";
-      const { hostVoice, mentorVoice } = pickTwoVoices(langCode.slice(0, 2));
+      const { hostVoice, mentorVoice } = pickTwoVoices(
+        langCode.slice(0, 2),
+        hostVoiceUri || undefined,
+        mentorVoiceUri || undefined
+      );
 
       const speakStep = (idx: number) => {
         if (playbackTokenRef.current !== token) return;
@@ -232,6 +296,8 @@ export function PodcastMode({
       awardXp,
       extraction.language,
       flatLines,
+      hostVoiceUri,
+      mentorVoiceUri,
       session.feynmanVoiceLang,
       stopSpeech,
       ttsSupported,
@@ -555,6 +621,48 @@ export function PodcastMode({
                 Web Speech API tidak terdeteksi pada browser ini — Anda tetap dapat
                 membaca dan menavigasi seluruh transkrip 2 peran di bawah.
               </p>
+            )}
+
+            {/* Optional Neural Voice Picker (when browser exposes multiple voices) */}
+            {ttsSupported && availableVoices.length >= 2 && (
+              <div className="grid grid-cols-1 gap-2 border-t border-[var(--border-subtle)]/70 pt-2.5 sm:grid-cols-2">
+                <label className="flex items-center gap-2 text-[11px] text-[var(--text-secondary)]">
+                  <span className="shrink-0 font-mono text-[10px] font-bold uppercase text-[var(--highlight)]">
+                    Suara Host
+                  </span>
+                  <select
+                    aria-label="Pilih Suara Host"
+                    value={hostVoiceUri}
+                    onChange={(e) => setHostVoiceUri(e.target.value)}
+                    className="min-w-0 flex-1 truncate rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2 py-1 text-[11px] text-[var(--text-primary)]"
+                  >
+                    <option value="">Otomatis (Suara Terbaik)</option>
+                    {availableVoices.map((v) => (
+                      <option key={v.uri} value={v.uri}>
+                        {v.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="flex items-center gap-2 text-[11px] text-[var(--text-secondary)]">
+                  <span className="shrink-0 font-mono text-[10px] font-bold uppercase text-[#22c55e]">
+                    Suara Mentor
+                  </span>
+                  <select
+                    aria-label="Pilih Suara Mentor"
+                    value={mentorVoiceUri}
+                    onChange={(e) => setMentorVoiceUri(e.target.value)}
+                    className="min-w-0 flex-1 truncate rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2 py-1 text-[11px] text-[var(--text-primary)]"
+                  >
+                    <option value="">Otomatis (Suara Terbaik)</option>
+                    {availableVoices.map((v) => (
+                      <option key={v.uri} value={v.uri}>
+                        {v.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
             )}
 
             {/* Segment Jump Chips */}

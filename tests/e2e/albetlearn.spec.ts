@@ -877,4 +877,177 @@ test.describe("AlbetLearn.ai v2.0 End-to-End Suite", () => {
       `Console errors: ${consoleErrors.join("; ")}`
     ).toEqual([]);
   });
+
+  test("Milestone 15 (v2.6): Hapus Materi Konfirmasi Aman, Edit & Folder, Kesegaran Memori, Blitz 60s & Pomodoro Pill", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const consoleErrors: string[] = [];
+    const pageErrors: string[] = [];
+
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => {
+      pageErrors.push(err.message);
+    });
+
+    await page.goto("/");
+    await dismissOnboardingIfVisible(page);
+
+    // 1. Muat Modul Demo Instan lalu kembali ke Focus Home
+    const nav = page.getByRole("navigation", { name: "Navigasi Utama" });
+    await nav.getByRole("button", { name: /Upload Hub/i }).click();
+    await page
+      .getByRole("button", { name: /Muat Modul Demo Instan/i })
+      .first()
+      .click();
+    await expect(
+      page.getByRole("button", { name: /^Buka Modul$/i })
+    ).toBeVisible({ timeout: 10_000 });
+    await nav.getByRole("button", { name: /Focus Home/i }).click();
+
+    // 2. Verifikasi Pomodoro Pill di Header
+    await page.getByTestId("pomodoro-pill-btn").click();
+    await expect(page.getByTestId("pomodoro-popover")).toBeVisible();
+    await page.getByTestId("pomodoro-pill-btn").click();
+
+    // 3. Verifikasi Pangkat Modul & Kesegaran Memori + Edit Nama & Folder
+    await expect(page.getByText(/Memori \d+%/i).first()).toBeVisible();
+    await page
+      .getByRole("button", { name: /Edit materi Neuroplastisitas/i })
+      .click();
+    const editModal = page.getByTestId("edit-module-modal");
+    await expect(editModal).toBeVisible();
+    await editModal.getByLabel(/Judul Materi/i).fill("Neurosains Belajar");
+    await editModal.getByLabel(/Folder/i).fill("Psikologi");
+    await editModal.getByTestId("save-module-edit-btn").click();
+    await expect(editModal).toBeHidden();
+    await expect(
+      page.getByRole("heading", { name: "Neurosains Belajar" })
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: /^Psikologi$/i })
+    ).toBeVisible();
+
+    // 4. Uji Tantangan Kilat Blitz 60 Detik dari FocusHome
+    await page.getByTestId("home-blitz-btn").click();
+    const startBlitzBtn = page.getByTestId("start-blitz-btn");
+    await expect(startBlitzBtn).toBeVisible({ timeout: 10_000 });
+    await startBlitzBtn.click();
+    await expect(page.getByTestId("blitz-hud")).toBeVisible({
+      timeout: 10_000,
+    });
+
+    // Klik 1 opsi langsung lanjut (1-tap speedrun)
+    await page
+      .locator("button")
+      .filter({ has: page.locator("span", { hasText: /^A$/ }) })
+      .first()
+      .click();
+
+    // 5. Kembali ke FocusHome -> Hapus Materi lewat Konfirmasi Aman
+    await nav.getByRole("button", { name: /Focus Home/i }).click();
+    await page
+      .getByRole("button", { name: /Hapus materi Neurosains Belajar/i })
+      .click();
+    const deleteModal = page.getByTestId("delete-module-modal");
+    await expect(deleteModal).toBeVisible();
+    await deleteModal.getByTestId("confirm-delete-module-btn").click();
+    await expect(deleteModal).toBeHidden();
+    await expect(page.getByText(/Daftar Modul Anda \(0\)/i)).toBeVisible();
+
+    expect(pageErrors, `Page errors: ${pageErrors.join("; ")}`).toEqual([]);
+    expect(
+      consoleErrors,
+      `Console errors: ${consoleErrors.join("; ")}`
+    ).toEqual([]);
+  });
+
+  test("Milestone 16 (v2.7): Uji Jujur Flashcard, Coretan Hitung Kuis, Bedah Soal Step-by-Step, Tab Link URL, Kalender .ics & Bagikan Modul", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const consoleErrors: string[] = [];
+    const pageErrors: string[] = [];
+
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => {
+      pageErrors.push(err.message);
+    });
+
+    await page.goto("/");
+    await dismissOnboardingIfVisible(page);
+
+    // 1. Upload Hub: Verifikasi Tab Link YouTube/Web + Bedah Soal Step-by-Step
+    const nav = page.getByRole("navigation", { name: "Navigasi Utama" });
+    await nav.getByRole("button", { name: /Upload Hub/i }).click();
+    await page.getByRole("tab", { name: /Link YouTube \/ Web/i }).click();
+    await expect(page.getByTestId("url-ingest-input")).toBeVisible();
+
+    // Uji Bedah Soal Step-by-Step (bekerja offline fallback juga)
+    await page.getByTestId("open-step-solver-btn").click();
+    const solverModal = page.getByTestId("step-solver-modal");
+    await expect(solverModal).toBeVisible();
+    await solverModal
+      .locator("#step-solver-input")
+      .fill("Sebuah benda bermassa 4 kg didorong gaya 20 N pada bidang licin. Hitung percepatannya.");
+    await solverModal.getByTestId("step-solver-submit-btn").click();
+    await expect(
+      solverModal.getByTestId("step-solver-active-step")
+    ).toBeVisible({ timeout: 20_000 });
+    await solverModal.getByTestId("step-solver-reveal-btn").click();
+    await solverModal.getByTestId("step-solver-next-btn").click();
+    await solverModal.getByRole("button", { name: /Tutup Bedah Soal/i }).click();
+    await expect(solverModal).toBeHidden();
+
+    // Muat Modul Demo Instan
+    await page
+      .getByRole("button", { name: /Muat Modul Demo Instan/i })
+      .first()
+      .click();
+    await expect(
+      page.getByRole("button", { name: /^Buka Modul$/i })
+    ).toBeVisible({ timeout: 10_000 });
+
+    // 2. Uji Mode Uji Jujur (Ketik Dulu) di Active Recall Flashcard
+    await nav.getByRole("button", { name: /Active Recall FSRS/i }).click();
+    await page.getByTestId("honest-mode-toggle").click();
+    await expect(page.getByTestId("honest-recall-input")).toBeVisible();
+    await page.getByTestId("honest-recall-input").fill("Kapasitas memori kerja sekitar 4 unit dan diatasi dengan chunking.");
+    await page.getByRole("button", { name: /^Yakin/i }).click();
+    await page.getByRole("button", { name: /Buka Jawaban/i }).click();
+    await expect(page.getByTestId("honest-comparison-box")).toBeVisible();
+
+    // 3. Uji Coretan Hitung (Scratchpad) di Kuis
+    await nav.getByRole("button", { name: /Interleaved Quiz/i }).click();
+    await page.getByRole("button", { name: /^5$/ }).click();
+    await page.getByRole("button", { name: /Mulai Kuis \(5 Soal\)/i }).click();
+    await page.getByTestId("scratchpad-toggle").click();
+    await expect(page.getByTestId("quiz-scratchpad")).toBeVisible();
+
+    // 4. Focus Home: Uji Pengingat Kalender .ics & Unduh Share Pack (.albetlearn.json)
+    await nav.getByRole("button", { name: /Focus Home/i }).click();
+    await page.getByTestId("calendar-ics-trigger").click();
+    await expect(page.getByTestId("calendar-ics-popover")).toBeVisible();
+    const icsDownloadPromise = page.waitForEvent("download");
+    await page.getByTestId("download-ics-btn").click();
+    const icsDownload = await icsDownloadPromise;
+    expect(icsDownload.suggestedFilename()).toMatch(/\.ics$/);
+
+    const shareDownloadPromise = page.waitForEvent("download");
+    await page
+      .getByRole("button", { name: /Bagikan materi Neuroplastisitas/i })
+      .click();
+    const shareDownload = await shareDownloadPromise;
+    expect(shareDownload.suggestedFilename()).toMatch(/\.albetlearn\.json$/);
+
+    expect(pageErrors, `Page errors: ${pageErrors.join("; ")}`).toEqual([]);
+    expect(
+      consoleErrors,
+      `Console errors: ${consoleErrors.join("; ")}`
+    ).toEqual([]);
+  });
 });

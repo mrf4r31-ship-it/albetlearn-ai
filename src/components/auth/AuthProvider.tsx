@@ -271,6 +271,37 @@ export function AuthProvider({ children, onCloudPulled }: AuthProviderProps) {
           "Layanan login cloud belum aktif di server ini. Anda tetap bisa belajar penuh dalam Mode Tamu.",
       };
     }
+
+    // Pre-check whether Google OAuth is enabled in Supabase Dashboard to prevent redirecting to a raw JSON 400 error page
+    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+    const supabaseAnonKey =
+      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+      process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
+    if (supabaseUrl && supabaseAnonKey) {
+      try {
+        const settingsRes = await fetch(
+          `${supabaseUrl.replace(/\/$/, "")}/auth/v1/settings`,
+          {
+            headers: { apikey: supabaseAnonKey },
+            signal: AbortSignal.timeout(4000),
+          }
+        );
+        if (settingsRes.ok) {
+          const settings = (await settingsRes.json()) as {
+            external?: { google?: boolean };
+          };
+          if (settings.external && settings.external.google === false) {
+            return {
+              error:
+                "Login Google belum diaktifkan di Dashboard Supabase (Authentication → Providers → Google). Silakan gunakan Login / Daftar dengan Email & Password di bawah.",
+            };
+          }
+        }
+      } catch {
+        // Proceed normally if pre-check is unreachable
+      }
+    }
+
     const { error } = await supabase.auth.signInWithOAuth({
       provider: "google",
       options: {

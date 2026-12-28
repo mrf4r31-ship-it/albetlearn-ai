@@ -12,6 +12,7 @@ import {
   type SubjectDomain,
 } from "@/lib/db/dexie";
 import { sanitizeModuleOutput, type ModuleOutput } from "@/lib/ai/schemas";
+import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 
 export interface SaveModuleOptions {
   sourceType: ModuleSourceType;
@@ -232,7 +233,42 @@ export async function saveModuleOutputToDb(
   return studyModule;
 }
 
+export async function updateModuleMetadata(
+  moduleId: string,
+  patch: {
+    title?: string;
+    folder?: string;
+    pinned?: boolean;
+    examDate?: string;
+  }
+): Promise<void> {
+  const existing = await db.modules.get(moduleId);
+  if (!existing) return;
+
+  const cleanPatch: Partial<StudyModule> = {
+    updatedAt: Date.now(),
+  };
+
+  if (typeof patch.title === "string" && patch.title.trim().length > 0) {
+    cleanPatch.title = patch.title.trim();
+  }
+  if (typeof patch.folder === "string") {
+    cleanPatch.folder = patch.folder.trim() || undefined;
+  }
+  if (typeof patch.pinned === "boolean") {
+    cleanPatch.pinned = patch.pinned;
+  }
+  if (typeof patch.examDate === "string") {
+    cleanPatch.examDate = patch.examDate.trim() || undefined;
+  }
+
+  await db.modules.update(moduleId, cleanPatch);
+}
+
 export async function deleteModuleCascade(moduleId: string): Promise<void> {
+  const existing = await db.modules.get(moduleId);
+  const storagePath = existing?.storagePath;
+
   await db.transaction(
     "rw",
     [
@@ -262,4 +298,16 @@ export async function deleteModuleCascade(moduleId: string): Promise<void> {
       ]);
     }
   );
+
+  // Best-effort remove cloud archive in Supabase Storage if present
+  if (storagePath && typeof window !== "undefined") {
+    try {
+      const supabase = createSupabaseBrowserClient();
+      if (supabase) {
+        void supabase.storage.from("module-files").remove([storagePath]);
+      }
+    } catch {
+      // Ignore offline/cloud cleanup errors; local module is already removed
+    }
+  }
 }

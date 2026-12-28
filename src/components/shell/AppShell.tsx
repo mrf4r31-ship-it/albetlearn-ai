@@ -52,6 +52,7 @@ import { AccountMenu } from "@/components/auth/AccountMenu";
 import { QuickOnboardingModal } from "@/components/onboarding/QuickOnboardingModal";
 import { LandingShowcase } from "@/components/landing/LandingShowcase";
 import { XpToast } from "@/components/common/XpToast";
+import { PomodoroPill } from "@/components/common/PomodoroPill";
 import {
   ensureAudioUnlockListeners,
   playTick,
@@ -78,6 +79,14 @@ const INITIAL_DB_SNAPSHOT: DbSnapshot = {
   quizzes: 0,
   studyLogs: 0,
 };
+
+function getPlayerRankTitle(level: number): string {
+  if (level >= 15) return "Grandmaster";
+  if (level >= 10) return "Lore Sage";
+  if (level >= 6) return "Tactician";
+  if (level >= 3) return "Apprentice";
+  return "Novice";
+}
 
 export function AppShell() {
   const [refreshTick, setRefreshTick] = useState(0);
@@ -111,7 +120,7 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
   const [studioOpen, setStudioOpen] = useState(false);
   const [mobileStudioOpen, setMobileStudioOpen] = useState(false);
   const [quizLaunchPreset, setQuizLaunchPreset] = useState<
-    "standard" | "boss"
+    "standard" | "boss" | "blitz" | "revenge"
   >("standard");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTabId>("modes");
@@ -377,6 +386,39 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
     setActiveView("mode");
   };
 
+  const handleStartBlitz = (moduleId?: string) => {
+    if (moduleId) setActiveModuleId(moduleId);
+    if (!learningModes.quiz) {
+      useSettingsStore.getState().setLearningModes({ quiz: true });
+    }
+    setQuizLaunchPreset("blitz");
+    setSelectedMode("quiz");
+    setAllModulesRecall(false);
+    setActiveView("mode");
+  };
+
+  const handleStartRevenge = (moduleId?: string) => {
+    if (moduleId) setActiveModuleId(moduleId);
+    if (!learningModes.quiz) {
+      useSettingsStore.getState().setLearningModes({ quiz: true });
+    }
+    setQuizLaunchPreset("revenge");
+    setSelectedMode("quiz");
+    setAllModulesRecall(false);
+    setActiveView("mode");
+  };
+
+  const handleQuickRefreshModule = (moduleId: string) => {
+    setActiveModuleId(moduleId);
+    setFocusNodeId(null);
+    setAllModulesRecall(false);
+    if (!learningModes.recall) {
+      useSettingsStore.getState().setLearningModes({ recall: true });
+    }
+    setSelectedMode("recall");
+    setActiveView("mode");
+  };
+
   const coreNavItems = useMemo(() => {
     const items: {
       id: WorkspaceTabId;
@@ -528,7 +570,7 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
   return (
     <MotionConfig reducedMotion={appearance.reducedMotion ? "always" : "user"}>
       <QuickOnboardingModal />
-      <div className="flex min-h-dvh w-full bg-[var(--surface-bg)] text-[var(--text-primary)]">
+      <div className="game-stage-bg flex min-h-dvh w-full bg-[var(--surface-bg)] text-[var(--text-primary)]">
         {/* Desktop Slim Sidebar Rail (hidden in Mode Zen) */}
         {!appearance.zenMode && (
           <aside className="no-print hidden md:flex md:w-56 md:shrink-0 md:flex-col border-r border-[var(--border-subtle)] bg-[var(--surface-panel)]">
@@ -548,7 +590,7 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
                   </div>
                   <div className="flex items-center gap-1 font-mono text-[9px] text-[var(--text-muted)]">
                     <WifiOff className="h-2.5 w-2.5" />
-                    <span>OFFLINE-FIRST · v2.1</span>
+                    <span>OFFLINE-FIRST · v2.7</span>
                   </div>
                 </div>
               </button>
@@ -730,9 +772,37 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
               </div>
             </nav>
 
-            {/* Sidebar Footer */}
+            {/* Sidebar Footer: RPG Player Status Card + Preset + Settings */}
             <div className="space-y-2 border-t border-[var(--border-subtle)] p-3">
-              <div className="flex items-center justify-between rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-2.5 py-2 text-[11px]">
+              {/* Compact Player RPG Card */}
+              <div
+                data-testid="player-rpg-card"
+                className="game-hud-card rounded-xl border border-[var(--border-strong)]/80 bg-[var(--surface-bg)] p-2.5 space-y-2"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[#38BDF8]/50 bg-gradient-to-br from-[#2563EB] to-[#0EA5E9] font-mono text-[11px] font-black text-white shadow-sm shadow-sky-500/30">
+                      {gamification.level}
+                    </div>
+                    <div className="min-w-0">
+                      <div className="truncate text-[11px] font-extrabold text-[var(--text-primary)] leading-tight">
+                        {getPlayerRankTitle(gamification.level)}
+                      </div>
+                      <div className="font-mono text-[9px] text-[var(--highlight)]">
+                        {gamification.xp % 100}/100 XP · {(gamification.earnedBadges ?? []).length}/4 Trofi
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface-elevated)]">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-[#2563EB] via-[#38BDF8] to-[#22C55E] transition-all duration-300"
+                    style={{ width: `${Math.max(4, gamification.xp % 100)}%` }}
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-2.5 py-1.5 text-[11px]">
                 <span className="text-[var(--text-muted)]">Preset</span>
                 <span className="truncate max-w-[130px] font-semibold text-[var(--text-primary)]">
                   {PRESET_DEFINITIONS[activePreset].label}
@@ -788,9 +858,6 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
 
               {!appearance.zenMode && (
                 <div className="hidden md:flex items-center gap-2 text-xs text-[var(--text-secondary)] min-w-0">
-                  <span className="font-mono text-[10px] uppercase tracking-widest text-[var(--text-muted)]">
-                    Modul
-                  </span>
                   {modules.length > 0 ? (
                     <div className="relative flex items-center">
                       <select
@@ -801,7 +868,7 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
                             handleSelectModule(e.target.value, false);
                           }
                         }}
-                        className="max-w-[260px] cursor-pointer appearance-none truncate rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] py-1 pl-2.5 pr-7 text-xs font-semibold text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent-bg)] focus:outline-none"
+                        className="max-w-[280px] cursor-pointer appearance-none truncate rounded-xl border border-[var(--border-subtle)]/80 bg-[var(--surface-panel)] py-1.5 pl-3 pr-8 text-xs font-bold text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)] focus:border-[var(--highlight)] focus:outline-none"
                       >
                         {modules.map((mod) => (
                           <option key={mod.id} value={mod.id}>
@@ -809,11 +876,11 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
                           </option>
                         ))}
                       </select>
-                      <ChevronDown className="pointer-events-none absolute right-2 h-3.5 w-3.5 text-[var(--text-muted)]" />
+                      <ChevronDown className="pointer-events-none absolute right-2.5 h-3.5 w-3.5 text-[var(--text-muted)]" />
                     </div>
                   ) : (
-                    <span className="truncate max-w-[240px] rounded-md border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2 py-0.5 font-semibold text-[var(--text-primary)]">
-                      Belum dipilih
+                    <span className="truncate max-w-[240px] rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-3 py-1.5 text-xs font-medium text-[var(--text-muted)]">
+                      Belum ada modul
                     </span>
                   )}
                 </div>
@@ -889,30 +956,30 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
               )}
             </div>
 
-            {/* Right Controls + Minimalist Streak, Level & XP Badges */}
+            {/* Right Controls + Game HUD Streak, Level & XP Resource Bar */}
             <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
               <div
                 data-testid="gamification-badges"
                 aria-label={`Streak ${gamification.streakDays} hari, Level ${gamification.level}, ${gamification.xp} XP`}
-                className="flex shrink-0 items-center gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2 py-1 font-mono text-[10px] font-bold"
+                className="flex shrink-0 items-center gap-1.5 rounded-xl border border-[var(--border-strong)]/80 bg-[var(--surface-panel)] px-2.5 py-1 font-mono text-[10px] font-extrabold shadow-sm"
               >
                 <span
                   title="Streak Belajar Harian"
-                  className="inline-flex items-center gap-0.5 text-[var(--highlight)]"
+                  className="inline-flex items-center gap-0.5 text-[#f59e0b]"
                 >
-                  <Flame className="h-3 w-3 shrink-0" />
+                  <Flame className="h-3.5 w-3.5 shrink-0 fill-current" />
                   <span>{gamification.streakDays}</span>
                 </span>
-                <span className="text-[var(--border-strong)]">·</span>
+                <span className="text-[var(--border-strong)]">|</span>
                 <span
                   title="Level Belajar"
-                  className="inline-flex items-center gap-0.5 text-[var(--text-primary)]"
+                  className="inline-flex items-center gap-1 text-[var(--highlight)]"
                 >
-                  <Award className="h-3 w-3 shrink-0 text-[var(--highlight)]" />
+                  <Award className="h-3.5 w-3.5 shrink-0" />
                   <span>Lv.{gamification.level}</span>
                 </span>
                 <span className="hidden sm:inline text-[var(--border-strong)]">
-                  ·
+                  |
                 </span>
                 <span
                   title="Total XP"
@@ -967,6 +1034,8 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
               >
                 <BarChart3 className="h-3.5 w-3.5" />
               </button>
+
+              <PomodoroPill />
 
               <button
                 type="button"
@@ -1072,7 +1141,11 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
                 onStartTodaySession={handleStartTodaySession}
                 onSmartContinue={handleSmartContinue}
                 onStartBossFight={handleStartBossFight}
+                onStartBlitz={handleStartBlitz}
+                onStartRevenge={handleStartRevenge}
+                onQuickRefreshModule={handleQuickRefreshModule}
                 onSelectModule={handleSelectModule}
+                onModulesChanged={() => refreshDatabase()}
                 onOpenUploadHub={() => setActiveView("upload")}
                 onOpenAnalytics={() => setActiveView("analytics")}
                 onQuickLoadDemo={handleQuickLoadDemo}

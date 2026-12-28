@@ -93,6 +93,8 @@ export interface GamificationState {
   streakFreezes: number;
   earnedBadges: string[];
   dailyQuests: DailyQuestsState;
+  blitzBestScores?: Record<string, number>;
+  blitzDailyXpRuns?: { dateKey: string; count: number };
 }
 
 export interface XpRewardEvent {
@@ -156,6 +158,7 @@ export const DEFAULT_GAMIFICATION: GamificationState = {
   streakFreezes: 1,
   earnedBadges: [],
   dailyQuests: createFreshDailyQuests(""),
+  blitzBestScores: {},
 };
 
 export function computeLevelFromXp(xp: number): number {
@@ -385,6 +388,11 @@ export interface SettingsStoreState extends SettingsConfig {
     delta?: number
   ) => { allCompletedJustNow: boolean };
   unlockBadge: (badgeId: string) => void;
+  recordBlitzScore: (
+    moduleId: string,
+    score: number
+  ) => { isNewBest: boolean; bestScore: number };
+  consumeBlitzXpAllowance: () => { xpAllowed: boolean; runsUsedToday: number };
   clearLastXpEvent: () => void;
   resetDefaults: () => void;
   setHasHydrated: (hydrated: boolean) => void;
@@ -618,6 +626,55 @@ export const useSettingsStore = create<SettingsStoreState>()(
           };
         }),
 
+      recordBlitzScore: (moduleId, score) => {
+        let isNewBest = false;
+        let bestScore = Math.max(0, Math.round(score));
+        set((state) => {
+          const prevMap = state.gamification.blitzBestScores ?? {};
+          const prevBest = prevMap[moduleId] ?? 0;
+          if (bestScore > prevBest) {
+            isNewBest = true;
+            return {
+              gamification: {
+                ...state.gamification,
+                blitzBestScores: {
+                  ...prevMap,
+                  [moduleId]: bestScore,
+                },
+              },
+            };
+          }
+          bestScore = prevBest;
+          return state;
+        });
+        return { isNewBest, bestScore };
+      },
+
+      consumeBlitzXpAllowance: () => {
+        const MAX_DAILY_BLITZ_XP_RUNS = 3;
+        let xpAllowed = true;
+        let runsUsedToday = 1;
+        set((state) => {
+          const today = getLocalDateKey(new Date());
+          const prev = state.gamification.blitzDailyXpRuns;
+          const prevCount = prev?.dateKey === today ? prev.count : 0;
+          if (prevCount >= MAX_DAILY_BLITZ_XP_RUNS) {
+            xpAllowed = false;
+            runsUsedToday = prevCount;
+            return state;
+          }
+          runsUsedToday = prevCount + 1;
+          xpAllowed = true;
+          return {
+            gamification: {
+              ...state.gamification,
+              blitzDailyXpRuns: { dateKey: today, count: runsUsedToday },
+            },
+          };
+        });
+        return { xpAllowed, runsUsedToday };
+      },
+
       clearLastXpEvent: () => set({ lastXpEvent: null }),
 
       resetDefaults: () =>
@@ -700,6 +757,11 @@ export const useSettingsStore = create<SettingsStoreState>()(
                 ...persisted.gamification.dailyQuests,
               }
             : currentState.gamification.dailyQuests,
+          blitzBestScores:
+            persisted.gamification?.blitzBestScores &&
+            typeof persisted.gamification.blitzBestScores === "object"
+              ? persisted.gamification.blitzBestScores
+              : {},
           level: computeLevelFromXp(
             Number(persisted.gamification?.xp ?? currentState.gamification.xp) || 0
           ),

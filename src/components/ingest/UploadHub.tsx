@@ -13,14 +13,18 @@ import {
   FileText,
   FileUp,
   Layers,
+  Link2,
   ListChecks,
   Loader2,
   LogIn,
   Network,
+  Pencil,
+  Share2,
   SlidersHorizontal,
   Sparkles,
   Trash2,
   Upload,
+  Wrench,
   X,
 } from "lucide-react";
 import {
@@ -32,7 +36,17 @@ import {
 import {
   deleteModuleCascade,
   saveModuleOutputToDb,
+  updateModuleMetadata,
 } from "@/lib/db/modulePersistence";
+import {
+  exportSingleModulePack,
+  importSingleModulePack,
+} from "@/lib/db/moduleShare";
+import {
+  DeleteModuleConfirmModal,
+  EditModuleModal,
+} from "@/components/common/ModuleManageModals";
+import { StepSolverModal } from "@/components/common/StepSolverModal";
 import {
   DEMO_MODULE_OUTPUT,
   DEMO_SOURCE_TEXT,
@@ -61,7 +75,7 @@ import {
 import type { SettingsTabId } from "@/lib/modes";
 import { useSettingsStore } from "@/store/useSettingsStore";
 
-type InputTab = "file" | "paste" | "image";
+type InputTab = "file" | "paste" | "image" | "url";
 type ExtractionStage = "idle" | "parsing" | "ai" | "saving" | "done" | "error";
 
 const MAX_CLOUD_FILE_BYTES = 10 * 1024 * 1024; // 10MB
@@ -233,6 +247,14 @@ export function UploadHub({
   const [pasteTitle, setPasteTitle] = useState("");
   const [pasteText, setPasteText] = useState("");
 
+  // Link URL (YouTube / Web Article) state
+  const [urlInput, setUrlInput] = useState("");
+
+  // Step-by-Step Solver & Module Share Import state
+  const [solverOpen, setSolverOpen] = useState(false);
+  const [shareFeedback, setShareFeedback] = useState<string | null>(null);
+  const shareImportInputRef = useRef<HTMLInputElement>(null);
+
   // Image / Camera state
   const [selectedImageFile, setSelectedImageFile] = useState<File | null>(null);
   const [parsedImage, setParsedImage] = useState<ParsedImageDocument | null>(
@@ -247,6 +269,9 @@ export function UploadHub({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [lastCreatedModule, setLastCreatedModule] =
     useState<StudyModule | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<StudyModule | null>(null);
+  const [deletingModule, setDeletingModule] = useState(false);
+  const [editTarget, setEditTarget] = useState<StudyModule | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
@@ -595,10 +620,17 @@ export function UploadHub({
           originalFile: selectedFile,
         });
       } else {
+        if (parsed.diagramImageDataUrls && parsed.diagramImageDataUrls.length > 0) {
+          setOcrInfoNote(
+            `PDF campuran: ${parsed.diagramImageDataUrls.length} halaman bergambar/diagram terdeteksi & ikut dianalisis Vision AI bersama teks.`
+          );
+        }
         await runAiIngest({
           sourceType: parsed.sourceType,
           sourceName: parsed.fileName,
           textContent: parsed.text,
+          imageDataUrls: parsed.diagramImageDataUrls,
+          imageMimeType: parsed.diagramImageDataUrls ? "image/jpeg" : undefined,
           pageRangeLabel: parsed.pageRangeLabel,
           originalFile: selectedFile,
         });
@@ -632,6 +664,97 @@ export function UploadHub({
       setStage("error");
       setErrorMessage(
         err instanceof Error ? err.message : "Gagal memproses teks materi."
+      );
+    }
+  };
+
+  const handleExtractUrl = async () => {
+    if (isBusy) return;
+    resetFeedback();
+
+    const trimmed = urlInput.trim();
+    if (!/^https?:\/\//i.test(trimmed)) {
+      setStage("error");
+      setErrorMessage(
+        "Masukkan tautan lengkap yang diawali https:// (YouTube atau artikel web)."
+      );
+      return;
+    }
+
+    try {
+      setStage("parsing");
+      setProgressPercent(25);
+      setStatusMessage(
+        "Mengambil transkrip YouTube / teks artikel dari tautan..."
+      );
+
+      const urlRes = await fetch("/api/ingest/url", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: trimmed }),
+      });
+
+      const urlData = (await urlRes.json()) as {
+        kind?: "youtube" | "article";
+        title?: string;
+        text?: string;
+        error?: string;
+      };
+
+      if (!urlRes.ok || !urlData.text) {
+        throw new Error(
+          urlData.error ??
+            "Gagal membaca isi tautan. Pastikan halaman bersifat publik."
+        );
+      }
+
+      setOcrInfoNote(
+        urlData.kind === "youtube"
+          ? `Transkrip YouTube berhasil diambil (${urlData.text.length.toLocaleString("id-ID")} karakter).`
+          : `Teks artikel web berhasil diambil (${urlData.text.length.toLocaleString("id-ID")} karakter).`
+      );
+
+      await runAiIngest({
+        sourceType: "text",
+        sourceName: urlData.title || trimmed,
+        textContent: urlData.text,
+      });
+    } catch (err) {
+      setStage("error");
+      setErrorMessage(
+        err instanceof Error
+          ? err.message
+          : "Gagal mengekstrak materi dari tautan."
+      );
+    }
+  };
+
+  const handleShareModulePack = async (mod: StudyModule) => {
+    try {
+      const { filename } = await exportSingleModulePack(mod.id);
+      setShareFeedback(
+        `Paket modul "${filename}" diunduh — kirim file ini ke teman untuk langsung diimpor!`
+      );
+      window.setTimeout(() => setShareFeedback(null), 4500);
+    } catch (err) {
+      setShareFeedback(
+        err instanceof Error ? err.message : "Gagal mengekspor modul bagikan."
+      );
+    }
+  };
+
+  const handleImportSharedPack = async (file: File) => {
+    try {
+      const raw = await file.text();
+      const imported = await importSingleModulePack(raw, cognitive.masteryGating);
+      await onModulesChanged(imported.id);
+      setShareFeedback(
+        `Modul "${imported.title}" (${imported.nodeCount} konsep, ${imported.flashcardCount} kartu) berhasil diimpor!`
+      );
+      window.setTimeout(() => setShareFeedback(null), 4500);
+    } catch (err) {
+      setShareFeedback(
+        err instanceof Error ? err.message : "Gagal mengimpor file modul."
       );
     }
   };
@@ -691,10 +814,29 @@ export function UploadHub({
     }
   };
 
-  const handleDeleteModule = async (moduleId: string) => {
-    await deleteModuleCascade(moduleId);
+  const handleConfirmDeleteModule = async (moduleId: string) => {
+    setDeletingModule(true);
+    try {
+      await deleteModuleCascade(moduleId);
+      setDeleteTarget(null);
+      await onModulesChanged();
+    } finally {
+      setDeletingModule(false);
+    }
+  };
+
+  const handleSaveEditModule = async (
+    moduleId: string,
+    patch: { title: string; folder: string; pinned: boolean }
+  ) => {
+    await updateModuleMetadata(moduleId, patch);
+    setEditTarget(null);
     await onModulesChanged();
   };
+
+  const existingFolders = Array.from(
+    new Set(modules.map((m) => m.folder?.trim()).filter(Boolean) as string[])
+  ).sort((a, b) => a.localeCompare(b));
 
   const activeModesCount = Object.values(learningModes).filter(Boolean).length;
 
@@ -746,15 +888,26 @@ export function UploadHub({
             </div>
           </div>
 
-          <button
-            type="button"
-            disabled={isBusy}
-            onClick={() => void handleLoadDemoModule()}
-            className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl border border-[var(--accent-bg)] bg-[var(--accent-bg)] px-4 py-2.5 text-xs font-bold text-[var(--accent-fg)] transition-opacity hover:opacity-90 disabled:opacity-50"
-          >
-            <Sparkles className="h-4 w-4" />
-            <span>Muat Modul Demo Instan</span>
-          </button>
+          <div className="flex flex-wrap shrink-0 items-center gap-2">
+            <button
+              type="button"
+              data-testid="open-step-solver-btn"
+              onClick={() => setSolverOpen(true)}
+              className="game-btn-cyan inline-flex items-center justify-center gap-1.5 rounded-xl px-3.5 py-2.5 text-xs font-extrabold"
+            >
+              <Wrench className="h-3.5 w-3.5" />
+              <span>Bedah Soal Step-by-Step</span>
+            </button>
+            <button
+              type="button"
+              disabled={isBusy}
+              onClick={() => void handleLoadDemoModule()}
+              className="game-btn-primary inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-black disabled:opacity-50"
+            >
+              <Sparkles className="h-4 w-4" />
+              <span>Muat Modul Demo Instan</span>
+            </button>
+          </div>
         </div>
 
         {/* Active Settings Strip */}
@@ -858,11 +1011,12 @@ export function UploadHub({
         <div
           role="tablist"
           aria-label="Metode Input Materi"
-          className="grid grid-cols-3 gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] p-1.5"
+          className="grid grid-cols-2 gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] p-1.5 sm:grid-cols-4"
         >
           {(
             [
               { id: "file", label: "File Dokumen", icon: Upload },
+              { id: "url", label: "Link YouTube / Web", icon: Link2 },
               { id: "paste", label: "Paste Teks", icon: ClipboardPaste },
               { id: "image", label: "Foto / Kamera", icon: Camera },
             ] as const
@@ -891,6 +1045,53 @@ export function UploadHub({
             );
           })}
         </div>
+
+        {/* TAB 2: LINK YOUTUBE / ARTIKEL WEB */}
+        {inputTab === "url" && (
+          <div className="mt-5 space-y-4">
+            <div className="rounded-xl border border-[var(--highlight)]/35 bg-[var(--accent-soft)] p-3.5 text-xs text-[var(--text-secondary)]">
+              <strong className="text-[var(--highlight)]">
+                YouTube &amp; Artikel Web Otomatis:
+              </strong>{" "}
+              Tempel tautan video YouTube (bersubtitle) atau artikel blog/Wikipedia.
+              AlbetLearn menarik transkrip/teksnya otomatis lalu memecahnya jadi
+              Catatan, Flashcard, dan Kuis.
+            </div>
+
+            <div>
+              <label
+                htmlFor="url-ingest-input"
+                className="text-xs font-bold text-[var(--text-primary)]"
+              >
+                Tautan YouTube atau Artikel Web
+              </label>
+              <input
+                id="url-ingest-input"
+                data-testid="url-ingest-input"
+                type="url"
+                value={urlInput}
+                onChange={(e) => setUrlInput(e.target.value)}
+                placeholder="https://www.youtube.com/watch?v=... atau https://id.wikipedia.org/wiki/..."
+                className="mt-1.5 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-3.5 py-2.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--highlight)] focus:outline-none"
+              />
+            </div>
+
+            <button
+              type="button"
+              data-testid="url-ingest-submit-btn"
+              disabled={isBusy || !urlInput.trim()}
+              onClick={() => void handleExtractUrl()}
+              className="game-btn-primary inline-flex w-full items-center justify-center gap-2 rounded-xl px-4 py-3 text-xs font-black disabled:opacity-40"
+            >
+              {isBusy ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Link2 className="h-4 w-4" />
+              )}
+              <span>Ambil &amp; Ekstrak Materi dari Tautan</span>
+            </button>
+          </div>
+        )}
 
         {/* TAB 1: FILE DROPZONE */}
         {inputTab === "file" && (
@@ -1334,15 +1535,46 @@ export function UploadHub({
 
       {/* Saved Modules List (AlbetLearnDB) */}
       <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-5 sm:p-6">
-        <div>
-          <h2 className="text-base font-bold tracking-tight text-[var(--text-primary)]">
-            Modul Tersimpan di AlbetLearnDB ({modules.length})
-          </h2>
-          <p className="text-xs text-[var(--text-secondary)]">
-            Seluruh modul tersimpan lokal di perangkat Anda dan siap dipakai
-            offline kapan saja.
-          </p>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-bold tracking-tight text-[var(--text-primary)]">
+              Modul Tersimpan di AlbetLearnDB ({modules.length})
+            </h2>
+            <p className="text-xs text-[var(--text-secondary)]">
+              Seluruh modul tersimpan lokal, siap dipakai offline, atau dibagikan
+              ke teman sekelas.
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <input
+              ref={shareImportInputRef}
+              type="file"
+              accept=".json,.albetlearn.json"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) void handleImportSharedPack(file);
+                e.target.value = "";
+              }}
+            />
+            <button
+              type="button"
+              data-testid="import-shared-module-btn"
+              onClick={() => shareImportInputRef.current?.click()}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-bg)] px-3 py-1.5 text-xs font-bold text-[var(--text-primary)] hover:border-[var(--highlight)]"
+            >
+              <Upload className="h-3.5 w-3.5 text-[var(--highlight)]" />
+              <span>Impor Modul Teman</span>
+            </button>
+          </div>
         </div>
+
+        {shareFeedback && (
+          <div className="mt-3 rounded-xl border border-[var(--highlight)]/45 bg-[var(--accent-soft)] px-3.5 py-2 text-xs font-semibold text-[var(--text-primary)]">
+            {shareFeedback}
+          </div>
+        )}
 
         {modules.length === 0 ? (
           <div className="mt-4 rounded-xl border border-dashed border-[var(--border-subtle)] bg-[var(--surface-bg)] px-4 py-8 text-center">
@@ -1388,15 +1620,35 @@ export function UploadHub({
                           </span>
                         )}
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => void handleDeleteModule(mod.id)}
-                        title="Hapus modul dari AlbetLearnDB"
-                        aria-label={`Hapus modul ${mod.title}`}
-                        className="rounded-lg p-1 text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => void handleShareModulePack(mod)}
+                          title="Bagikan modul ke teman (.albetlearn.json)"
+                          aria-label={`Bagikan modul ${mod.title}`}
+                          className="rounded-lg p-1 text-[var(--text-muted)] transition-colors hover:bg-[var(--accent-soft)] hover:text-[var(--highlight)]"
+                        >
+                          <Share2 className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditTarget(mod)}
+                          title="Ganti Nama & Folder"
+                          aria-label={`Edit modul ${mod.title}`}
+                          className="rounded-lg p-1 text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDeleteTarget(mod)}
+                          title="Hapus materi dari AlbetLearnDB"
+                          aria-label={`Hapus modul ${mod.title}`}
+                          className="rounded-lg p-1 text-[var(--text-muted)] transition-colors hover:bg-[#ef4444]/15 hover:text-[#ef4444]"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
                     </div>
 
                     <h3 className="mt-2.5 text-sm font-bold text-[var(--text-primary)] line-clamp-2">
@@ -1447,6 +1699,27 @@ export function UploadHub({
           </div>
         )}
       </section>
+
+      <DeleteModuleConfirmModal
+        targetModule={deleteTarget}
+        deleting={deletingModule}
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={handleConfirmDeleteModule}
+      />
+
+      <EditModuleModal
+        key={editTarget?.id ?? "none"}
+        targetModule={editTarget}
+        existingFolders={existingFolders}
+        onCancel={() => setEditTarget(null)}
+        onSave={handleSaveEditModule}
+      />
+
+      <StepSolverModal
+        open={solverOpen}
+        onClose={() => setSolverOpen(false)}
+        subjectDomain={selectedDomain}
+      />
     </div>
   );
 }

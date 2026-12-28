@@ -59,7 +59,7 @@ interface ModeWorkspaceProps {
   activeModule: StudyModule | null;
   allModulesRecall?: boolean;
   focusNodeId: string | null;
-  initialQuizPracticeMode?: "standard" | "boss";
+  initialQuizPracticeMode?: "standard" | "boss" | "blitz" | "revenge";
   dbSnapshot: DbSnapshot;
   onClearFocusNode: () => void;
   onExitAllModulesRecall?: () => void;
@@ -417,130 +417,120 @@ export function ModeWorkspace({
         </div>
         )}
 
-        {/* Mode Hero Header (hidden in Zen Mode for full focus) */}
+        {/* Slim, Focus-First Mode Header Bar (hidden in Zen Mode) */}
         {!appearance.zenMode && (
-        <section className="no-print rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-4 sm:p-5">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex items-start gap-3.5 min-w-0">
-              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[var(--border-strong)] bg-[var(--accent-bg)] text-[var(--accent-fg)]">
-                <ModeIcon mode={activeMode} className="h-5 w-5" />
+        <section className="no-print rounded-2xl border border-[var(--border-subtle)]/80 bg-[var(--surface-panel)]/90 px-4 py-3 sm:px-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--accent-bg)] text-[var(--accent-fg)] shadow-sm">
+                <ModeIcon mode={activeMode} className="h-4 w-4" />
               </div>
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
-                  <h1 className="text-lg font-bold tracking-tight text-[var(--text-primary)] sm:text-xl">
+                  <h1 className="text-base font-extrabold tracking-tight text-[var(--text-primary)] sm:text-lg">
                     {meta.label}
                   </h1>
                   {activeModule && (
-                    <span className="max-w-[240px] truncate rounded-md border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-2 py-0.5 text-[11px] font-semibold text-[var(--text-primary)]">
+                    <span className="hidden sm:inline max-w-[220px] truncate rounded-md bg-[var(--surface-bg)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-secondary)]">
                       {activeModule.title}
                     </span>
                   )}
                 </div>
-                <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+                <p className="text-[11px] text-[var(--text-muted)] line-clamp-1">
                   {meta.tagline}
                 </p>
               </div>
             </div>
 
-            <div className="flex shrink-0 flex-wrap items-center gap-2">
+            <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+              {activeModule && (
+                <button
+                  type="button"
+                  onClick={() => setSummaryOpen((prev) => !prev)}
+                  aria-expanded={summaryOpen}
+                  className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                    summaryOpen
+                      ? "border-[var(--highlight)]/50 bg-[var(--accent-soft)] text-[var(--highlight)]"
+                      : "border-[var(--border-subtle)] bg-[var(--surface-bg)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  <BookOpen className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Ringkasan</span>
+                  {summaryOpen ? (
+                    <ChevronUp className="h-3 w-3" />
+                  ) : (
+                    <ChevronDown className="h-3 w-3" />
+                  )}
+                </button>
+              )}
               <TutorToggleButton open={tutorOpen} onClick={handleToggleTutor} />
               <button
                 type="button"
-                onClick={onOpenUploadHub}
-                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--accent-bg)] bg-[var(--accent-bg)] px-3 py-2 text-xs font-bold text-[var(--accent-fg)] transition-opacity hover:opacity-90"
-              >
-                <FileUp className="h-3.5 w-3.5" />
-                <span>Upload Hub</span>
-              </button>
-              <button
-                type="button"
                 onClick={() => onOpenSettings(meta.defaultSettingsTab)}
-                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3 py-2 text-xs font-semibold text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-hover)]"
+                title="Atur parameter mode ini"
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-2.5 py-1.5 text-xs font-semibold text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
               >
                 <SlidersHorizontal className="h-3.5 w-3.5" />
-                <span>Parameter</span>
+                <span className="hidden sm:inline">Atur</span>
               </button>
             </div>
           </div>
 
-          {/* Real-Time Parameter Telemetry */}
-          <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
-            {liveParams.map((param) => (
-              <div
-                key={param.label}
-                className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-3 py-2.5"
-              >
-                <div className="flex items-center gap-1.5 text-[10px] text-[var(--text-muted)]">
-                  <Gauge className="h-3 w-3 shrink-0" />
-                  <span className="truncate">{param.label}</span>
-                </div>
-                <div className="mt-0.5 font-mono text-xs font-bold capitalize text-[var(--text-primary)]">
-                  {param.value}
-                </div>
-              </div>
-            ))}
-          </div>
+          {/* Expandable Summary, Concept Chips & Live Parameters (hidden by default so gameplay stays front-and-center!) */}
+          {summaryOpen && activeModule && (
+            <div className="mt-3 space-y-3 border-t border-[var(--border-subtle)] pt-3">
+              <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
+                {activeModule.summary}
+              </p>
 
-          {/* Ringkasan Instan & Peta Konsep Cepat (Collapsible 1-Click Bar) */}
-          {activeModule && (
-            <div className="mt-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)]">
-              <button
-                type="button"
-                onClick={() => setSummaryOpen((prev) => !prev)}
-                aria-expanded={summaryOpen}
-                className="flex w-full items-center justify-between gap-2 px-3.5 py-2 text-left text-xs font-semibold text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"
-              >
-                <span className="inline-flex items-center gap-2 min-w-0">
-                  <BookOpen className="h-3.5 w-3.5 shrink-0 text-[var(--highlight)]" />
-                  <span className="truncate">
-                    Ringkasan Instan &amp; Daftar Konsep ({activeModule.nodeCount} konsep)
-                  </span>
-                </span>
-                {summaryOpen ? (
-                  <ChevronUp className="h-3.5 w-3.5 shrink-0" />
-                ) : (
-                  <ChevronDown className="h-3.5 w-3.5 shrink-0" />
-                )}
-              </button>
-
-              {summaryOpen && (
-                <div className="border-t border-[var(--border-subtle)] px-3.5 py-3 space-y-3">
-                  <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
-                    {activeModule.summary}
-                  </p>
-                  {moduleNodes.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5">
-                      {moduleNodes.map((node) => {
-                        const pct = Math.round(node.masteryScore * 100);
-                        const dotColor = node.hasMisconception
-                          ? "#ef4444"
-                          : node.masteryScore >= cognitive.bktThreshold
-                            ? "#22c55e"
-                            : "#eab308";
-                        return (
-                          <button
-                            key={node.id}
-                            type="button"
-                            onClick={() => onPracticeNode(node.id)}
-                            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--highlight)]"
-                          >
-                            <span
-                              className="h-2 w-2 rounded-full shrink-0"
-                              style={{ backgroundColor: dotColor }}
-                            />
-                            <span className="max-w-[180px] truncate">
-                              {node.title}
-                            </span>
-                            <span className="font-mono text-[10px] text-[var(--text-muted)]">
-                              {pct}%
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
+              {moduleNodes.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {moduleNodes.map((node) => {
+                    const pct = Math.round(node.masteryScore * 100);
+                    const dotColor = node.hasMisconception
+                      ? "#ef4444"
+                      : node.masteryScore >= cognitive.bktThreshold
+                        ? "#22c55e"
+                        : "#38bdf8";
+                    return (
+                      <button
+                        key={node.id}
+                        type="button"
+                        onClick={() => onPracticeNode(node.id)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--highlight)]"
+                      >
+                        <span
+                          className="h-2 w-2 rounded-full shrink-0"
+                          style={{ backgroundColor: dotColor }}
+                        />
+                        <span className="max-w-[180px] truncate">
+                          {node.title}
+                        </span>
+                        <span className="font-mono text-[10px] text-[var(--text-muted)]">
+                          {pct}%
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
               )}
+
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                {liveParams.map((param) => (
+                  <div
+                    key={param.label}
+                    className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-3 py-2"
+                  >
+                    <div className="flex items-center gap-1 text-[10px] text-[var(--text-muted)]">
+                      <Gauge className="h-3 w-3 shrink-0" />
+                      <span className="truncate">{param.label}</span>
+                    </div>
+                    <div className="mt-0.5 font-mono text-xs font-bold capitalize text-[var(--text-primary)]">
+                      {param.value}
+                    </div>
+                  </div>
+                ))}
+              </div>
             </div>
           )}
         </section>

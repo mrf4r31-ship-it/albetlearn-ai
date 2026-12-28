@@ -56,6 +56,7 @@ import {
   XpFloater,
   type XpFloatItem,
 } from "@/components/common/MotionPrimitives";
+import { SessionRecapCard } from "@/components/common/SessionRecapCard";
 import {
   playCorrect,
   playFlip,
@@ -139,6 +140,31 @@ function isEditableElement(target: EventTarget | null): boolean {
   );
 }
 
+function computeHonestMatch(
+  typed: string,
+  expected: string
+): { percent: number; matched: string[]; missed: string[] } {
+  const tokenize = (s: string) =>
+    Array.from(
+      new Set(
+        s
+          .toLowerCase()
+          .replace(/[^a-z0-9\u00c0-\u024f\s]/g, " ")
+          .split(/\s+/)
+          .filter((w) => w.length >= 4)
+      )
+    );
+  const expectedWords = tokenize(expected);
+  const typedSet = new Set(tokenize(typed));
+  if (expectedWords.length === 0) {
+    return { percent: typed.trim().length >= 3 ? 100 : 0, matched: [], missed: [] };
+  }
+  const matched = expectedWords.filter((w) => typedSet.has(w));
+  const missed = expectedWords.filter((w) => !typedSet.has(w));
+  const percent = Math.round((matched.length / expectedWords.length) * 100);
+  return { percent, matched: matched.slice(0, 8), missed: missed.slice(0, 6) };
+}
+
 export function ActiveRecall({
   activeModule,
   allModulesMode = false,
@@ -157,6 +183,8 @@ export function ActiveRecall({
 
   const [isFlipped, setIsFlipped] = useState(false);
   const [showHint, setShowHint] = useState(false);
+  const [honestMode, setHonestMode] = useState(false);
+  const [honestInput, setHonestInput] = useState("");
   const [selectedConfidence, setSelectedConfidence] =
     useState<ConfidenceLevel | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -173,6 +201,8 @@ export function ActiveRecall({
   const [correctCount, setCorrectCount] = useState(0);
   const [misconceptionsCaught, setMisconceptionsCaught] = useState(0);
   const [combo, setCombo] = useState(0);
+  const [maxCombo, setMaxCombo] = useState(0);
+  const [sessionXpEarned, setSessionXpEarned] = useState(0);
   const [swipeDir, setSwipeDir] = useState<"left" | "up" | "right" | null>(null);
   const [xpFloaters, setXpFloaters] = useState<XpFloatItem[]>([]);
   const floaterSeqRef = useRef(0);
@@ -281,6 +311,7 @@ export function ActiveRecall({
         setLockedCardCount(locked);
         setIsFlipped(false);
         setShowHint(false);
+        setHonestInput("");
         setSelectedConfidence(null);
         setMisconceptionAlert(null);
         setFireNotice(null);
@@ -288,6 +319,9 @@ export function ActiveRecall({
         setReviewedCount(0);
         setCorrectCount(0);
         setMisconceptionsCaught(0);
+        setCombo(0);
+        setMaxCombo(0);
+        setSessionXpEarned(0);
         setConfirmDeleteCardId(null);
         setLoading(false);
         cardShownAtRef.current = new Date().getTime();
@@ -330,7 +364,9 @@ export function ActiveRecall({
   }, []);
 
   const calibrationRequired = cognitive.confidenceCalibration;
-  const canReveal = !calibrationRequired || selectedConfidence !== null;
+  const honestReady = !honestMode || honestInput.trim().length >= 3;
+  const canReveal =
+    (!calibrationRequired || selectedConfidence !== null) && honestReady;
 
   const handleReveal = useCallback(() => {
     if (!canReveal) return;
@@ -486,9 +522,11 @@ export function ActiveRecall({
           setCorrectCount((c) => c + 1);
           const nextCombo = combo + 1;
           setCombo(nextCombo);
+          setMaxCombo((m) => Math.max(m, nextCombo));
           const mult = getComboMultiplier(nextCombo);
           playCorrect(nextCombo);
           const xpRes = settingsState.awardXp(5, "Recall Benar", mult);
+          setSessionXpEarned((x) => x + xpRes.awardedAmount);
           spawnXpFloater(
             xpRes.awardedAmount,
             mult > 1 ? `×${mult}` : undefined
@@ -496,7 +534,8 @@ export function ActiveRecall({
         } else {
           setCombo(0);
           playWrong();
-          settingsState.awardXp(5, "Latihan Recall");
+          const xpRes = settingsState.awardXp(5, "Latihan Recall");
+          setSessionXpEarned((x) => x + xpRes.awardedAmount);
         }
 
         const refreshedNodes = allModulesMode
@@ -509,6 +548,7 @@ export function ActiveRecall({
 
         setIsFlipped(false);
         setShowHint(false);
+        setHonestInput("");
         setSelectedConfidence(null);
         setSwipeDir(null);
         setConfirmDeleteCardId(null);
@@ -787,8 +827,8 @@ export function ActiveRecall({
             </span>
           )}
           {lockedCardCount > 0 && (
-            <span className="font-mono text-[11px] text-[var(--text-muted)]">
-              ({lockedCardCount} kartu terkunci Mastery Gating)
+            <span className="text-[11px] text-[var(--text-muted)]">
+              ({lockedCardCount} kartu terbuka setelah materi dasar dikuasai)
             </span>
           )}
         </div>
@@ -824,6 +864,25 @@ export function ActiveRecall({
               </button>
             </span>
           )}
+          <button
+            type="button"
+            data-testid="honest-mode-toggle"
+            aria-pressed={honestMode}
+            onClick={() => {
+              playTick();
+              setHonestMode((prev) => !prev);
+              setHonestInput("");
+            }}
+            title="Wajib ketik jawaban dari ingatan sebelum membuka kunci"
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition-colors ${
+              honestMode
+                ? "border-[var(--highlight)] bg-[var(--accent-soft)] text-[var(--highlight)]"
+                : "border-[var(--border-subtle)] bg-[var(--surface-bg)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+            }`}
+          >
+            <Pencil className="h-3 w-3" />
+            <span>Uji Jujur {honestMode ? "ON" : "OFF"}</span>
+          </button>
           <span className="font-mono text-[11px] text-[var(--text-muted)]">
             Retensi {Math.round(cognitive.fsrsTargetRetention * 100)}%
           </span>
@@ -885,23 +944,47 @@ export function ActiveRecall({
 
       {/* Main Flashcard Stage or Session Complete */}
       {!currentItem ? (
+        reviewedCount > 0 ? (
+          <div className="mx-auto w-full max-w-2xl">
+            <SessionRecapCard
+              badgeLabel="Active Recall Selesai"
+              headline={`${reviewedCount} Kartu Berhasil Disegarkan!`}
+              subtitle={`Akurasi ${Math.round(
+                (correctCount / reviewedCount) * 100
+              )}% · ${misconceptionsCaught} miskonsepsi terdeteksi & jadwal ulang otomatis tersimpan.`}
+              xpEarned={Math.max(5, sessionXpEarned)}
+              accuracyPercent={Math.round((correctCount / reviewedCount) * 100)}
+              maxCombo={maxCombo}
+              scoreDisplay={`${correctCount}/${reviewedCount}`}
+              primaryAction={{
+                label: "Ulangi 1 Ronde Lagi",
+                onClick: () => setSessionId((s) => s + 1),
+              }}
+              secondaryAction={
+                focusNodeId
+                  ? {
+                      label: "Tampilkan Semua Kartu",
+                      onClick: onClearFocusNode,
+                    }
+                  : {
+                      label: "Buka Peta Belajar",
+                      onClick: onOpenGraph,
+                    }
+              }
+            />
+          </div>
+        ) : (
         <div className="rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-panel)] p-8 text-center">
           <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-[var(--border-strong)] bg-[var(--accent-bg)] text-[var(--accent-fg)]">
             <CheckCircle2 className="h-6 w-6" />
           </div>
           <h2 className="mt-4 text-lg font-bold text-[var(--text-primary)]">
-            {reviewedCount > 0
-              ? "Sesi Active Recall Selesai!"
-              : "Tidak Ada Kartu Tersedia"}
+            Tidak Ada Kartu Tersedia
           </h2>
           <p className="mt-1.5 text-sm text-[var(--text-secondary)]">
-            {reviewedCount > 0
-              ? `${reviewedCount} kartu ditinjau · Akurasi ${Math.round(
-                  (correctCount / reviewedCount) * 100
-                )}% · ${misconceptionsCaught} miskonsepsi terdeteksi.`
-              : lockedCardCount > 0
-                ? "Semua kartu tersisa masih terkunci oleh Mastery Gating. Kuasai node prasyarat di Knowledge Graph terlebih dahulu."
-                : "Modul ini belum memiliki kartu flashcard."}
+            {lockedCardCount > 0
+              ? "Semua kartu tersisa masih terkunci oleh Mastery Gating. Kuasai node prasyarat di Knowledge Graph terlebih dahulu."
+              : "Modul ini belum memiliki kartu flashcard."}
           </p>
 
           <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
@@ -932,6 +1015,7 @@ export function ActiveRecall({
             </button>
           </div>
         </div>
+        )
       ) : (
         <div className="mx-auto w-full max-w-3xl space-y-4">
           {/* Flip Card Container — 3D Spring Flip + Tactile Drag/Swipe */}
@@ -966,7 +1050,7 @@ export function ActiveRecall({
               onDragEnd={handleCardDragEnd}
               whileDrag={{ scale: 1.015, cursor: "grabbing" }}
               style={{ transformStyle: "preserve-3d" }}
-              className={`relative min-h-[290px] flex flex-col justify-between rounded-2xl border-2 bg-[var(--surface-panel)] p-6 sm:p-8 transition-colors ${
+              className={`game-card-foil relative min-h-[290px] flex flex-col justify-between overflow-hidden rounded-2xl border-2 bg-[var(--surface-panel)] p-6 sm:p-8 transition-colors ${
                 isFlipped ? "cursor-grab active:cursor-grabbing" : ""
               } ${
                 swipeDir === "left"
@@ -980,6 +1064,17 @@ export function ActiveRecall({
                         : "border-[var(--border-strong)]"
               }`}
             >
+              {/* Collectible Card Rarity Top Trim */}
+              <span
+                aria-hidden="true"
+                className={`pointer-events-none absolute inset-x-0 top-0 h-1 ${
+                  currentItem.isMisconceptionRetry
+                    ? "bg-gradient-to-r from-[#ef4444] via-[#f59e0b] to-[#ef4444]"
+                    : (currentNode?.masteryScore ?? 0) >= 0.8
+                      ? "bg-gradient-to-r from-[#22c55e] via-[#38bdf8] to-[#22c55e]"
+                      : "bg-gradient-to-r from-[#2563eb] via-[#38bdf8] to-[#2563eb]"
+                }`}
+              />
               {/* Directional Swipe Tint Badge */}
               <AnimatePresence>
                 {swipeDir && (
@@ -1011,8 +1106,10 @@ export function ActiveRecall({
                       {currentNode.title}
                     </span>
                   )}
-                  <span className="rounded-md border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-2 py-0.5 font-mono text-[10px] font-bold uppercase text-[var(--text-secondary)]">
-                    {stateLabel(currentItem.card.state)} · reps {currentItem.card.reps}
+                  <span className="rounded-md bg-[var(--surface-elevated)] px-2 py-0.5 font-mono text-[10px] font-semibold text-[var(--text-secondary)]">
+                    {currentItem.card.reps === 0
+                      ? "Kartu Baru"
+                      : `${stateLabel(currentItem.card.state)} · Ulang ${currentItem.card.reps}×`}
                   </span>
                   {currentItem.isMisconceptionRetry && (
                     <span className="inline-flex items-center gap-1 rounded-md bg-[rgba(239,68,68,0.18)] px-2 py-0.5 font-mono text-[10px] font-bold uppercase text-[#ef4444]">
@@ -1115,6 +1212,27 @@ export function ActiveRecall({
                         )}
                       </div>
                     )}
+
+                    {/* Mode Uji Jujur: Ketik Jawaban dari Ingatan Sebelum Membuka */}
+                    {honestMode && (
+                      <div className="mt-4 space-y-1.5">
+                        <label
+                          htmlFor="honest-recall-input"
+                          className="block font-mono text-[10px] font-bold uppercase tracking-wider text-[var(--highlight)]"
+                        >
+                          Mode Uji Jujur — Ketik jawaban dari ingatanmu dulu
+                        </label>
+                        <textarea
+                          id="honest-recall-input"
+                          data-testid="honest-recall-input"
+                          rows={2}
+                          value={honestInput}
+                          onChange={(e) => setHonestInput(e.target.value)}
+                          placeholder="Tulis inti jawaban dengan kata-katamu sendiri sebelum membuka kunci..."
+                          className="w-full resize-none rounded-xl border border-[var(--highlight)]/45 bg-[var(--surface-bg)] p-3 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--highlight)] focus:outline-none"
+                        />
+                      </div>
+                    )}
                   </>
                 ) : (
                   <div className="space-y-4">
@@ -1124,6 +1242,61 @@ export function ActiveRecall({
                         clozeMode="reveal"
                       />
                     </div>
+
+                    {/* Side-by-side Honest Mode comparison */}
+                    {honestMode && honestInput.trim().length > 0 && (() => {
+                      const cmp = computeHonestMatch(
+                        honestInput,
+                        currentItem.card.back
+                      );
+                      return (
+                        <div
+                          data-testid="honest-comparison-box"
+                          className="rounded-xl border border-[var(--highlight)]/45 bg-[var(--surface-bg)] p-3.5 space-y-2"
+                        >
+                          <div className="flex items-center justify-between font-mono text-[10px] font-bold">
+                            <span className="uppercase text-[var(--highlight)]">
+                              Jawaban Ketikanmu
+                            </span>
+                            <span
+                              style={{
+                                color:
+                                  cmp.percent >= 55
+                                    ? "#22c55e"
+                                    : cmp.percent >= 30
+                                      ? "#f59e0b"
+                                      : "#ef4444",
+                              }}
+                            >
+                              Kecocokan kata kunci: {cmp.percent}%
+                            </span>
+                          </div>
+                          <p className="text-xs leading-relaxed text-[var(--text-primary)]">
+                            {honestInput}
+                          </p>
+                          {(cmp.matched.length > 0 || cmp.missed.length > 0) && (
+                            <div className="flex flex-wrap gap-1 pt-1">
+                              {cmp.matched.map((w) => (
+                                <span
+                                  key={`m_${w}`}
+                                  className="rounded bg-[#22c55e]/15 px-1.5 py-0.5 font-mono text-[10px] text-[#22c55e]"
+                                >
+                                  ✓ {w}
+                                </span>
+                              ))}
+                              {cmp.missed.map((w) => (
+                                <span
+                                  key={`x_${w}`}
+                                  className="rounded bg-[#f59e0b]/15 px-1.5 py-0.5 font-mono text-[10px] text-[#f59e0b]"
+                                >
+                                  · {w}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
                     {hasClozeSyntax(currentItem.card.front) && (
                       <div className="flex flex-wrap gap-1.5">
                         {extractClozeAnswers(currentItem.card.front).map(
@@ -1159,10 +1332,10 @@ export function ActiveRecall({
               </div>
 
               {/* Card Footer Status */}
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-3 text-[11px] text-[var(--text-muted)]">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)]/70 pt-3 text-[11px] text-[var(--text-muted)]">
                 {currentNode ? (
                   <span className="font-mono">
-                    Mastery node: {Math.round(currentNode.masteryScore * 100)}%
+                    Tingkat paham: {Math.round(currentNode.masteryScore * 100)}%
                   </span>
                 ) : (
                   <span />
@@ -1188,10 +1361,10 @@ export function ActiveRecall({
                 <div>
                   <div className="mb-2.5 flex items-center justify-between">
                     <span className="text-xs font-bold text-[var(--text-primary)]">
-                      Pilih Tingkat Keyakinan Sebelum Membuka Jawaban *
+                      Seberapa yakin kamu tahu jawabannya?
                     </span>
                     <span className="hidden sm:inline font-mono text-[10px] uppercase text-[var(--text-muted)]">
-                      Shortcut: 1 · 2 · 3
+                      Tombol 1 · 2 · 3
                     </span>
                   </div>
                   <div className="grid grid-cols-3 gap-2">
@@ -1206,9 +1379,9 @@ export function ActiveRecall({
                             playTick();
                             setSelectedConfidence(opt.id);
                           }}
-                          className={`relative flex flex-col items-center justify-center gap-1 rounded-xl border px-3 py-3 text-center transition-colors ${
+                          className={`game-option-tile relative flex flex-col items-center justify-center gap-1 rounded-xl border-2 px-3 py-3 text-center ${
                             active
-                              ? "border-[var(--accent-bg)] bg-[var(--accent-bg)] text-[var(--accent-fg)]"
+                              ? "border-[var(--highlight)] bg-[var(--accent-bg)] text-[var(--accent-fg)]"
                               : "border-[var(--border-subtle)] bg-[var(--surface-bg)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
                           }`}
                         >
@@ -1234,7 +1407,7 @@ export function ActiveRecall({
                 type="button"
                 disabled={!canReveal}
                 onClick={handleReveal}
-                className="flex w-full items-center justify-center gap-2 rounded-xl border border-[var(--accent-bg)] bg-[var(--accent-bg)] px-4 py-3 text-sm font-bold text-[var(--accent-fg)] transition-opacity hover:opacity-90 disabled:opacity-35"
+                className="game-btn-primary flex w-full items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-black disabled:opacity-35"
               >
                 <Eye className="h-4 w-4" />
                 <span>
@@ -1275,7 +1448,7 @@ export function ActiveRecall({
                         type="button"
                         disabled={submitting}
                         onClick={() => void commitReview(false)}
-                        className={`flex flex-col items-start rounded-xl border-2 px-4 py-3 text-left transition-colors disabled:opacity-50 ${
+                        className={`game-option-tile flex flex-col items-start rounded-xl border-2 px-4 py-3 text-left disabled:opacity-50 ${
                           isMisconceptionRisk
                             ? "border-[#ef4444] bg-[rgba(239,68,68,0.12)] hover:bg-[rgba(239,68,68,0.2)]"
                             : "border-[var(--border-strong)] bg-[var(--surface-bg)] hover:bg-[var(--surface-hover)]"
@@ -1310,7 +1483,7 @@ export function ActiveRecall({
                         type="button"
                         disabled={submitting}
                         onClick={() => void commitReview(true)}
-                        className="flex flex-col items-start rounded-xl border-2 border-[#22c55e] bg-[rgba(34,197,94,0.12)] px-4 py-3 text-left transition-colors hover:bg-[rgba(34,197,94,0.2)] disabled:opacity-50"
+                        className="game-btn-emerald flex flex-col items-start rounded-xl px-4 py-3 text-left disabled:opacity-50"
                       >
                         <div className="flex w-full items-center justify-between">
                           <span className="inline-flex items-center gap-1.5 text-sm font-bold text-[var(--text-primary)]">

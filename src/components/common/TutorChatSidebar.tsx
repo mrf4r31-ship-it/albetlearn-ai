@@ -8,6 +8,7 @@ import {
   Send,
   Sparkles,
   Trash2,
+  Wrench,
   X,
 } from "lucide-react";
 import {
@@ -17,6 +18,7 @@ import {
   type TutorMessage,
 } from "@/lib/db/dexie";
 import { RichContent } from "@/components/common/RichContent";
+import { StepSolverModal } from "@/components/common/StepSolverModal";
 import { useSettingsStore } from "@/store/useSettingsStore";
 
 const QUICK_PROMPT_CHIPS = [
@@ -51,6 +53,7 @@ export function TutorChatSidebar({
   const [engineLabel, setEngineLabel] = useState<string | null>(null);
   const [followUps, setFollowUps] = useState<string[]>(QUICK_PROMPT_CHIPS);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [solverOpen, setSolverOpen] = useState(false);
 
   const listEndRef = useRef<HTMLDivElement>(null);
   const consumedPromptIdRef = useRef<number | null>(null);
@@ -250,6 +253,16 @@ export function TutorChatSidebar({
           )}
           <button
             type="button"
+            onClick={() => setSolverOpen(true)}
+            title="Bedah Soal Step-by-Step"
+            aria-label="Buka Bedah Soal Step-by-Step"
+            className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-2 py-1 text-[10px] font-bold text-[var(--highlight)] transition-colors hover:border-[var(--highlight)]"
+          >
+            <Wrench className="h-3 w-3" />
+            <span>Bedah Soal</span>
+          </button>
+          <button
+            type="button"
             onClick={onClose}
             aria-label="Tutup Tutor AI"
             className="rounded-lg p-1.5 text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--text-primary)]"
@@ -410,6 +423,13 @@ export function TutorChatSidebar({
       >
         {panelBody}
       </aside>
+
+      <StepSolverModal
+        open={solverOpen}
+        onClose={() => setSolverOpen(false)}
+        moduleTitle={activeModule?.title}
+        subjectDomain={activeModule?.subjectDomain}
+      />
     </>
   );
 }

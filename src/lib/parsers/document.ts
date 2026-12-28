@@ -8,7 +8,27 @@ export const MAX_SCAN_TOTAL_BASE64_BYTES = 2_800_000; // < 3 MB safe under Verce
 const SCAN_JPEG_MAX_WIDTH = 1280;
 const SCAN_JPEG_QUALITY = 0.7;
 const MAX_IMAGE_DIMENSION = 1400;
-const PDF_WORKER_URL = "/pdf.worker.min.mjs";
+const PDF_WORKER_URL = "/pdf.worker.min.mjs?v=legacy5";
+
+function ensureUint8ArrayHexPolyfill() {
+  if (typeof Uint8Array === "undefined") return;
+  const proto = Uint8Array.prototype as unknown as {
+    toHex?: () => string;
+  };
+  if (typeof proto.toHex !== "function") {
+    Object.defineProperty(Uint8Array.prototype, "toHex", {
+      configurable: true,
+      writable: true,
+      value: function toHex(this: Uint8Array): string {
+        let out = "";
+        for (let i = 0; i < this.length; i++) {
+          out += this[i].toString(16).padStart(2, "0");
+        }
+        return out;
+      },
+    });
+  }
+}
 
 export type SupportedFileKind =
   | "pdf"
@@ -47,6 +67,8 @@ export interface ParsedTextDocument {
   pageCount?: number;
   slideCount?: number;
   pageRangeLabel?: string;
+  diagramImageDataUrls?: string[];
+  diagramPageCount?: number;
 }
 
 export interface ParsedImageDocument {
@@ -142,7 +164,8 @@ function formatPdfError(err: unknown, fallback: string): Error {
 }
 
 async function loadPdfJs() {
-  const pdfjsLib = await import("pdfjs-dist");
+  ensureUint8ArrayHexPolyfill();
+  const pdfjsLib = await import("pdfjs-dist/legacy/build/pdf.mjs");
   if (!pdfjsLib.GlobalWorkerOptions.workerSrc) {
     pdfjsLib.GlobalWorkerOptions.workerSrc = PDF_WORKER_URL;
   }
@@ -295,6 +318,7 @@ export async function parsePdfFile(
         : `Hal. ${startPage}–${endPage} dari ${total}`;
 
     const chunks: string[] = [];
+    const diagramPageNumbers: number[] = [];
     let meaningfulChars = 0;
 
     for (let pageNum = startPage; pageNum <= endPage; pageNum++) {
@@ -311,6 +335,23 @@ export async function parsePdfFile(
         meaningfulChars += pageText.replace(/\s+/g, "").length;
       }
 
+      // Detect embedded images/diagrams on text pages (cap at 3 pages for lightweight Vision payload)
+      if (diagramPageNumbers.length < 3) {
+        try {
+          const opList = await page.getOperatorList();
+          const hasEmbeddedImage = opList.fnArray.some(
+            (fn) =>
+              fn === pdfjsLib.OPS.paintImageXObject ||
+              fn === pdfjsLib.OPS.paintInlineImageXObject
+          );
+          if (hasEmbeddedImage) {
+            diagramPageNumbers.push(pageNum);
+          }
+        } catch {
+          // Operator list inspection is best-effort
+        }
+      }
+
       if (options?.onProgress) {
         const done = pageNum - startPage + 1;
         options.onProgress(Math.round((done / totalSelected) * 70));
@@ -322,6 +363,47 @@ export async function parsePdfFile(
     const isLikelyScanned = meaningfulChars < 45 || avgCharsPerPage < 20;
 
     if (!isLikelyScanned && combinedText.length >= 20) {
+      const diagramImageDataUrls: string[] = [];
+      let diagramBytes = 0;
+      const MAX_MIXED_DIAGRAM_BYTES = 1_400_000;
+
+      if (diagramPageNumbers.length > 0 && typeof document !== "undefined") {
+        for (let i = 0; i < diagramPageNumbers.length; i++) {
+          const pageNum = diagramPageNumbers[i];
+          options?.onProgress?.(
+            75 + Math.round(((i + 1) / diagramPageNumbers.length) * 20),
+            `Mendeteksi diagram/gambar pada halaman ${pageNum} untuk Vision AI...`
+          );
+          try {
+            const page = await pdf.getPage(pageNum);
+            const baseViewport = page.getViewport({ scale: 1 });
+            const scale = Math.min(1.3, 1024 / Math.max(1, baseViewport.width));
+            const viewport = page.getViewport({ scale });
+
+            const canvas = document.createElement("canvas");
+            canvas.width = Math.max(1, Math.round(viewport.width));
+            canvas.height = Math.max(1, Math.round(viewport.height));
+            const ctx = canvas.getContext("2d");
+            if (!ctx) continue;
+
+            ctx.fillStyle = "#ffffff";
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            await page.render({ canvas, canvasContext: ctx, viewport }).promise;
+
+            const jpeg = canvas.toDataURL("image/jpeg", 0.62);
+            canvas.width = 0;
+            canvas.height = 0;
+
+            if (diagramBytes + jpeg.length <= MAX_MIXED_DIAGRAM_BYTES) {
+              diagramImageDataUrls.push(jpeg);
+              diagramBytes += jpeg.length;
+            }
+          } catch {
+            // Skip diagram page if canvas render fails
+          }
+        }
+      }
+
       options?.onProgress?.(100);
       return {
         kind: "text",
@@ -330,6 +412,12 @@ export async function parsePdfFile(
         text: combinedText,
         pageCount: total,
         pageRangeLabel: rangeLabel,
+        diagramImageDataUrls:
+          diagramImageDataUrls.length > 0 ? diagramImageDataUrls : undefined,
+        diagramPageCount:
+          diagramImageDataUrls.length > 0
+            ? diagramImageDataUrls.length
+            : undefined,
       };
     }
 

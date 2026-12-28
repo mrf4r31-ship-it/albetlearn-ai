@@ -121,7 +121,8 @@ export async function recordAiUsage(params: {
     | "chat"
     | "podcast"
     | "blurting"
-    | "essay-grade";
+    | "essay-grade"
+    | "solve-steps";
   engineUsed: string;
 }): Promise<number> {
   const { actor, endpoint, engineUsed } = params;
