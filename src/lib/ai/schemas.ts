@@ -233,6 +233,7 @@ export const IngestRequestSchema = z
     imageDataUrls: z.array(z.string().startsWith("data:image/")).max(10).optional(),
     imageMimeType: z.string().optional(),
     pageRangeLabel: z.string().optional(),
+    isTopicGenerator: z.boolean().optional(),
     settings: IngestSettingsSchema,
   })
   .refine(
@@ -254,21 +255,45 @@ export type IngestRequest = z.infer<typeof IngestRequestSchema>;
  * 2. Every edge connects valid distinct nodes and forms a strict cycle-free DAG
  * 3. Every flashcard/quiz points to an existing nodeId
  */
+const RAW_PAGE_TAG_RE = /\[(?:halaman|page|slide|hal\.?)\s*\d+(?:\s*[-–]\s*\d+)?\]\s*/gi;
+
+function stripPageTags(text: string): string {
+  return text.replace(RAW_PAGE_TAG_RE, " ").replace(/\s{2,}/g, " ").trim();
+}
+
 export function sanitizeModuleOutput(raw: ModuleOutput): ModuleOutput {
   const seenNodeIds = new Set<string>();
+  const seenNodeTitles = new Map<string, number>();
   const nodes = raw.nodes.map((node, index) => {
     let id = node.id.trim() || `node-${index + 1}`;
     if (seenNodeIds.has(id)) {
       id = `${id}-${index + 1}`;
     }
     seenNodeIds.add(id);
+
+    const cleanedTitleBase = stripPageTags(node.title) || `Konsep ${index + 1}`;
+    const titleKey = cleanedTitleBase.toLowerCase();
+    const prevCount = seenNodeTitles.get(titleKey) ?? 0;
+    seenNodeTitles.set(titleKey, prevCount + 1);
+    const uniqueTitle =
+      prevCount > 0 ? `${cleanedTitleBase} (${prevCount + 1})` : cleanedTitleBase;
+
     return {
       ...node,
       id,
+      title: uniqueTitle,
+      microLesson: stripPageTags(node.microLesson) || node.microLesson,
+      workedExample: stripPageTags(node.workedExample) || node.workedExample,
       examWeight: Math.min(5, Math.max(1, Math.round(node.examWeight))),
       mastery: 0,
     };
   });
+
+  const cleanModuleTitle =
+    stripPageTags(raw.title) ||
+    nodes[0]?.title ||
+    "Modul Belajar Adaptif";
+  const cleanModuleSummary = stripPageTags(raw.summary) || raw.summary;
 
   const validNodeIds = new Set(nodes.map((n) => n.id));
   const fallbackNodeId = nodes[0]?.id ?? "node-1";
@@ -316,23 +341,45 @@ export function sanitizeModuleOutput(raw: ModuleOutput): ModuleOutput {
     });
   }
 
-  const flashcards = raw.flashcards.map((card, index) => ({
-    ...card,
-    id: card.id.trim() || `card-${index + 1}`,
-    nodeId: validNodeIds.has(card.nodeId) ? card.nodeId : fallbackNodeId,
-    hint: card.hint ?? "",
-  }));
+  const seenCardIds = new Set<string>();
+  const flashcards = raw.flashcards.map((card, index) => {
+    const baseId = card.id.trim() || `card-${index + 1}`;
+    let uniqueId = baseId;
+    let suffix = 2;
+    while (seenCardIds.has(uniqueId)) {
+      uniqueId = `${baseId}-${suffix++}`;
+    }
+    seenCardIds.add(uniqueId);
+    return {
+      ...card,
+      id: uniqueId,
+      nodeId: validNodeIds.has(card.nodeId) ? card.nodeId : fallbackNodeId,
+      hint: card.hint ?? "",
+    };
+  });
 
-  const quizzes = raw.quizzes.map((quiz, index) => ({
-    ...quiz,
-    id: quiz.id.trim() || `quiz-${index + 1}`,
-    nodeId: validNodeIds.has(quiz.nodeId) ? quiz.nodeId : fallbackNodeId,
-    difficulty: quiz.difficulty ?? "medium",
-    options: Array.isArray(quiz.options) ? quiz.options : [],
-  }));
+  const seenQuizIds = new Set<string>();
+  const quizzes = raw.quizzes.map((quiz, index) => {
+    const baseId = quiz.id.trim() || `quiz-${index + 1}`;
+    let uniqueId = baseId;
+    let suffix = 2;
+    while (seenQuizIds.has(uniqueId)) {
+      uniqueId = `${baseId}-${suffix++}`;
+    }
+    seenQuizIds.add(uniqueId);
+    return {
+      ...quiz,
+      id: uniqueId,
+      nodeId: validNodeIds.has(quiz.nodeId) ? quiz.nodeId : fallbackNodeId,
+      difficulty: quiz.difficulty ?? "medium",
+      options: Array.isArray(quiz.options) ? quiz.options : [],
+    };
+  });
 
   return {
     ...raw,
+    title: cleanModuleTitle,
+    summary: cleanModuleSummary,
     nodes,
     edges,
     flashcards,

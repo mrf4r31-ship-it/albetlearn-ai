@@ -48,3 +48,4 @@ next-env.d.ts
 .agent/
 docs/references/
 albet-*.png
+public/companion/makima/raw/

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Award,
@@ -17,8 +17,11 @@ import {
   XCircle,
 } from "lucide-react";
 import { db, type QuizItem, type StudyModule } from "@/lib/db/dexie";
+import { syncModuleMasteryGating, updateBktMastery } from "@/lib/cognitive/bkt";
+import { propagateFireCredit } from "@/lib/cognitive/fire";
 import { RichContent } from "@/components/common/RichContent";
 import { useSettingsStore } from "@/store/useSettingsStore";
+import { useCompanionStore } from "@/store/useCompanionStore";
 import {
   playLevelUp,
   playTick,
@@ -134,34 +137,102 @@ export function CbtTryoutModal({
     try {
       const now = Date.now();
       let correctTotal = 0;
+      const affectedModules = new Set<string>();
+      const fireJobs: { moduleId: string; nodeId: string; delta: number }[] = [];
+      const moduleResults = new Map<
+        string,
+        { correct: number; total: number }
+      >();
 
-      await db.transaction("rw", [db.quizzes, db.studyLogs], async () => {
-        for (const q of questions) {
-          const chosen = answers[q.id];
-          const isCorrect = Boolean(
-            chosen &&
-              chosen.trim().toLowerCase() ===
-                q.correctAnswer.trim().toLowerCase()
+      await db.transaction(
+        "rw",
+        [db.quizzes, db.nodes, db.studyLogs],
+        async () => {
+          for (const q of questions) {
+            const chosen = answers[q.id];
+            const isCorrect = Boolean(
+              chosen &&
+                chosen.trim().toLowerCase() ===
+                  q.correctAnswer.trim().toLowerCase()
+            );
+            if (isCorrect) correctTotal += 1;
+            affectedModules.add(q.moduleId);
+            const bucket = moduleResults.get(q.moduleId) ?? {
+              correct: 0,
+              total: 0,
+            };
+            bucket.total += 1;
+            if (isCorrect) bucket.correct += 1;
+            moduleResults.set(q.moduleId, bucket);
+
+            await db.quizzes.update(q.id, {
+              attempts: (q.attempts ?? 0) + 1,
+              correctCount: (q.correctCount ?? 0) + (isCorrect ? 1 : 0),
+              misconceptionCount:
+                (q.misconceptionCount ?? 0) + (isCorrect ? 0 : 1),
+              updatedAt: now,
+            });
+
+            if (q.nodeId) {
+              const node = await db.nodes.get(q.nodeId);
+              if (node) {
+                const nextMastery = updateBktMastery(
+                  node.masteryScore,
+                  isCorrect
+                );
+                await db.nodes.update(node.id, {
+                  masteryScore: nextMastery,
+                  hasMisconception: isCorrect ? node.hasMisconception : true,
+                  lastReviewedAt: now,
+                  updatedAt: now,
+                });
+                if (isCorrect && nextMastery > node.masteryScore) {
+                  fireJobs.push({
+                    moduleId: q.moduleId,
+                    nodeId: node.id,
+                    delta: nextMastery - node.masteryScore,
+                  });
+                }
+              }
+            }
+          }
+
+          const avgDurationPerQuestion = Math.max(
+            1000,
+            Math.round((elapsedSeconds * 1000) / Math.max(1, questions.length))
           );
-          if (isCorrect) correctTotal += 1;
+          let logIdx = 0;
+          for (const [modId, stats] of moduleResults.entries()) {
+            await db.studyLogs.put({
+              id: `log_cbt_${now}_${logIdx++}`,
+              moduleId: modId,
+              mode: "quiz",
+              isCorrect: stats.correct >= Math.ceil(stats.total * 0.6),
+              durationMs: avgDurationPerQuestion * stats.total,
+              createdAt: now + logIdx,
+            });
+          }
+        }
+      );
 
-          await db.quizzes.update(q.id, {
-            attempts: (q.attempts ?? 0) + 1,
-            correctCount: (q.correctCount ?? 0) + (isCorrect ? 1 : 0),
-            updatedAt: now,
-          });
-        }
-        if (questions[0]) {
-          await db.studyLogs.put({
-            id: `log_cbt_${now}`,
-            moduleId: questions[0].moduleId,
-            mode: "quiz",
-            isCorrect: correctTotal >= Math.ceil(questions.length * 0.6),
-            durationMs: Math.max(1000, elapsedSeconds * 1000),
-            createdAt: now,
-          });
-        }
-      });
+      const { cognitive } = useSettingsStore.getState();
+      for (const job of fireJobs) {
+        await propagateFireCredit({
+          moduleId: job.moduleId,
+          completedNodeId: job.nodeId,
+          baseDelta: job.delta,
+          fireEnabled: cognitive.fireEnabled,
+          fireCreditWeightPercent: cognitive.fireCreditWeight,
+          bktThreshold: cognitive.bktThreshold,
+          masteryGating: cognitive.masteryGating,
+        });
+      }
+      for (const modId of affectedModules) {
+        await syncModuleMasteryGating(modId, {
+          masteryGating: cognitive.masteryGating,
+          bktThreshold: cognitive.bktThreshold,
+        });
+      }
 
       const pct =
         questions.length > 0
@@ -179,6 +250,10 @@ export function CbtTryoutModal({
         playTick();
       }
 
+      void useCompanionStore
+        .getState()
+        .triggerReaction("cbt_done", { scorePct: pct }, { force: true });
+
       setPhase("result");
       await onDataUpdated();
     } finally {
@@ -195,17 +270,25 @@ export function CbtTryoutModal({
     submitting,
   ]);
 
-  // Countdown timer when running
+  const finishTryoutRef = useRef(finishTryout);
+  const autoSubmittedRef = useRef(false);
+  useEffect(() => {
+    finishTryoutRef.current = finishTryout;
+  }, [finishTryout]);
+
+  useEffect(() => {
+    if (phase === "running") {
+      autoSubmittedRef.current = false;
+    }
+  }, [phase, open]);
+
+  // Countdown timer when running (stable interval, pure state updater)
   useEffect(() => {
     if (!open || phase !== "running") return;
     const id = window.setInterval(() => {
       setElapsedSeconds((prev) => prev + 1);
       setRemainingSeconds((prev) => {
-        if (prev <= 1) {
-          window.clearInterval(id);
-          void finishTryout();
-          return 0;
-        }
+        if (prev <= 1) return 0;
         if (prev <= 11) {
           playTimerTick();
         }
@@ -213,7 +296,15 @@ export function CbtTryoutModal({
       });
     }, 1000);
     return () => window.clearInterval(id);
-  }, [open, phase, finishTryout]);
+  }, [open, phase]);
+
+  // Auto-submit once when countdown hits 0
+  useEffect(() => {
+    if (open && phase === "running" && remainingSeconds === 0 && !autoSubmittedRef.current) {
+      autoSubmittedRef.current = true;
+      void finishTryoutRef.current();
+    }
+  }, [open, phase, remainingSeconds]);
 
   const resultStats = useMemo(() => {
     if (phase !== "result" || questions.length === 0) return null;
@@ -488,7 +579,7 @@ export function CbtTryoutModal({
           {phase === "running" && currentQuestion && (
             <div className="grid gap-5 lg:grid-cols-[1fr_220px]">
               {/* Question Column */}
-              <div className="space-y-4">
+              <div className="min-w-0 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <span className="rounded-lg bg-[var(--accent-bg)] px-2.5 py-1 font-mono text-xs font-black text-[var(--accent-fg)]">

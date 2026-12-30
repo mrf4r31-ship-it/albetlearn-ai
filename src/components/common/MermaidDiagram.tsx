@@ -14,6 +14,7 @@ export function MermaidDiagram({ chart }: MermaidDiagramProps) {
   const safeId = `albet-mermaid-${rawId.replace(/[^a-zA-Z0-9_-]/g, "")}`;
 
   const containerRef = useRef<HTMLDivElement>(null);
+  const bindFunctionsRef = useRef<((el: Element) => void) | null>(null);
   const [svgOutput, setSvgOutput] = useState<string | null>(null);
   const [renderError, setRenderError] = useState<string | null>(null);
 
@@ -70,11 +71,12 @@ export function MermaidDiagram({ chart }: MermaidDiagramProps) {
         );
         if (!active) return;
 
-        setSvgOutput(svg);
+        const safeSvg = svg
+          .replace(/<script[\s\S]*?<\/script>/gi, "")
+          .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "");
+        bindFunctionsRef.current = bindFunctions ?? null;
+        setSvgOutput(safeSvg);
         setRenderError(null);
-        if (containerRef.current && bindFunctions) {
-          bindFunctions(containerRef.current);
-        }
       } catch (err) {
         if (!active) return;
         setSvgOutput(null);
@@ -91,6 +93,17 @@ export function MermaidDiagram({ chart }: MermaidDiagramProps) {
       active = false;
     };
   }, [trimmedChart, isLight, safeId]);
+
+  // Run Mermaid bindFunctions AFTER svgOutput has committed to containerRef in the DOM
+  useEffect(() => {
+    if (svgOutput && containerRef.current && bindFunctionsRef.current) {
+      try {
+        bindFunctionsRef.current(containerRef.current);
+      } catch {
+        // Ignore non-critical interactive binding failures
+      }
+    }
+  }, [svgOutput]);
 
   if (renderError) {
     return (

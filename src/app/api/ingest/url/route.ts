@@ -7,30 +7,77 @@ const UrlIngestSchema = z.object({
   url: z.string().trim().url("Format URL tidak valid."),
 });
 
+function isPrivateIpOrHost(rawHost: string): boolean {
+  const host = rawHost.toLowerCase().replace(/^\[|\]$/g, "");
+  if (
+    !host ||
+    host === "localhost" ||
+    host === "127.0.0.1" ||
+    host === "0.0.0.0" ||
+    host === "::1" ||
+    host === "::" ||
+    host.endsWith(".local") ||
+    host.endsWith(".internal") ||
+    host.startsWith("127.") ||
+    host.startsWith("10.") ||
+    host.startsWith("192.168.") ||
+    host.startsWith("169.254.") ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+    /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host) ||
+    host.startsWith("fe80:") ||
+    host.startsWith("fc") ||
+    host.startsWith("fd") ||
+    host.startsWith("::ffff:")
+  ) {
+    return true;
+  }
+  return false;
+}
+
 function isSafePublicUrl(raw: string): boolean {
   try {
     const parsed = new URL(raw);
     if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
       return false;
     }
-    const host = parsed.hostname.toLowerCase();
-    if (
-      host === "localhost" ||
-      host === "127.0.0.1" ||
-      host === "0.0.0.0" ||
-      host === "::1" ||
-      host.endsWith(".local") ||
-      host.startsWith("10.") ||
-      host.startsWith("192.168.") ||
-      /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
-      host === "169.254.169.254"
-    ) {
+    if (parsed.username || parsed.password) return false;
+    if (isPrivateIpOrHost(parsed.hostname)) {
       return false;
     }
     return true;
   } catch {
     return false;
   }
+}
+
+async function fetchPublicWithSafeRedirects(
+  initialUrl: string,
+  headers: Record<string, string>,
+  timeoutMs = 12_000,
+  maxHops = 4
+): Promise<Response> {
+  let currentUrl = initialUrl;
+  for (let hop = 0; hop <= maxHops; hop++) {
+    if (!isSafePublicUrl(currentUrl)) {
+      throw new Error("Tautan lokal atau privat tidak diizinkan.");
+    }
+    const res = await fetch(currentUrl, {
+      headers,
+      redirect: "manual",
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (
+      res.status >= 300 &&
+      res.status < 400 &&
+      res.headers.get("location")
+    ) {
+      const nextUrl = new URL(res.headers.get("location")!, currentUrl).toString();
+      currentUrl = nextUrl;
+      continue;
+    }
+    return res;
+  }
+  throw new Error("Terlalu banyak redirect pada tautan tersebut.");
 }
 
 function extractYoutubeId(rawUrl: string): string | null {
@@ -121,7 +168,7 @@ async function fetchYoutubeTranscript(videoId: string): Promise<{
     tracks.find((t) => t.languageCode?.startsWith("en")) ??
     tracks[0];
 
-  if (!preferred?.baseUrl) {
+  if (!preferred?.baseUrl || !isSafePublicUrl(preferred.baseUrl)) {
     throw new Error(
       `Subtitle video "${rawTitle}" tidak tersedia. Gunakan tab "Paste Teks" untuk menempel transkripnya.`
     );
@@ -160,14 +207,15 @@ async function fetchWebArticle(url: string): Promise<{
   title: string;
   text: string;
 }> {
-  const res = await fetch(url, {
-    headers: {
+  const res = await fetchPublicWithSafeRedirects(
+    url,
+    {
       "User-Agent":
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
       Accept: "text/html,application/xhtml+xml,text/plain;q=0.9",
     },
-    signal: AbortSignal.timeout(12_000),
-  });
+    12_000
+  );
 
   if (!res.ok) {
     throw new Error(

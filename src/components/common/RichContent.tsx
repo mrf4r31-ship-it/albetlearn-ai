@@ -307,7 +307,7 @@ export function RichContent({
   );
 
   return (
-    <div className={`albet-markdown ${className}`}>
+    <div className={`albet-markdown min-w-0 max-w-full break-words ${className}`}>
       {blocks.map((block, idx) => {
         if (block.type === "table" && block.headers) {
           return (

@@ -97,10 +97,11 @@ export async function POST(req: Request) {
     const routed = await executeWithAutoConnectAI<OfflineEssayRubricResult>({
       hasImage: false,
       quotaAllowed: actor.allowed,
-      task: async (candidate) => {
+      task: async (candidate, abortSignal) => {
         const { object } = await generateObject({
           model: candidate.model,
           maxRetries: 0,
+          abortSignal,
           schema: EssayGradeOutputSchema,
           schemaName: "AlbetLearnEssayRubric",
           schemaDescription:
@@ -108,7 +109,15 @@ export async function POST(req: Request) {
           system: systemPrompt,
           prompt,
         });
-        return object;
+        const normalizedScore = Math.min(
+          100,
+          Math.max(0, Math.round(object.overallScore))
+        );
+        return {
+          ...object,
+          overallScore: normalizedScore,
+          passed: normalizedScore >= 70,
+        };
       },
       offlineFallback: () =>
         evaluateOfflineEssayRubric({

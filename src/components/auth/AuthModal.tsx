@@ -75,6 +75,7 @@ export function AuthModal() {
   }, [authModalOpen, closeAuthModal]);
 
   const handleClose = () => {
+    setBusy(false);
     setErrorMsg(null);
     setSuccessMsg(null);
     setPassword("");
@@ -86,9 +87,17 @@ export function AuthModal() {
     setBusy(true);
     setErrorMsg(null);
     setSuccessMsg(null);
-    const res = await signInWithGoogle();
-    if (res.error) {
-      setErrorMsg(res.error);
+    try {
+      const res = await signInWithGoogle();
+      if (res.error) {
+        setErrorMsg(res.error);
+        setBusy(false);
+      } else {
+        // Safety unlock if browser blocked/cancelled OAuth navigation
+        window.setTimeout(() => setBusy(false), 6000);
+      }
+    } catch {
+      setErrorMsg("Gagal memulai login Google. Silakan coba lagi.");
       setBusy(false);
     }
   };
@@ -173,7 +182,7 @@ export function AuthModal() {
             animate={{ opacity: 1, scale: 1 }}
             exit={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.97 }}
             transition={{ duration: reducedMotion ? 0 : 0.16 }}
-            className="relative z-10 w-full max-w-md rounded-2xl border-2 border-[var(--border-strong)] bg-[var(--surface-panel)] p-6 shadow-2xl"
+            className="relative z-10 max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-2xl border-2 border-[var(--border-strong)] bg-[var(--surface-panel)] p-5 shadow-2xl sm:p-6"
           >
             {/* Header */}
             <div className="flex items-start justify-between gap-3">

@@ -324,7 +324,7 @@ export function LiveWorkspacePreview({
       {/* Main Split Simulator Body */}
       <div className="grid lg:grid-cols-[200px_1fr]">
         {/* Mini Left Mode Rail */}
-        <div className="flex gap-1.5 overflow-x-auto border-b border-[var(--border-subtle)] bg-[var(--surface-bg)]/60 p-3 lg:flex-col lg:border-r lg:border-b-0">
+        <div className="albet-no-scrollbar flex min-w-0 gap-1.5 overflow-x-auto border-b border-[var(--border-subtle)] bg-[var(--surface-bg)]/60 p-3 lg:flex-col lg:border-r lg:border-b-0">
           {(
             [
               { id: "notes", label: "Catatan", icon: BookOpen },

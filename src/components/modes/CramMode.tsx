@@ -8,6 +8,7 @@ import {
   Clock,
   Eye,
   Flame,
+  MessageSquare,
   Play,
   RotateCcw,
   Sparkles,
@@ -42,6 +43,7 @@ interface DrillCardItem {
 
 interface CramModeProps {
   activeModule: StudyModule;
+  onAskTutor?: (prompt: string) => void;
   onDataUpdated: () => Promise<void>;
 }
 
@@ -52,7 +54,11 @@ function formatClock(totalSeconds: number): string {
   return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
 }
 
-export function CramMode({ activeModule, onDataUpdated }: CramModeProps) {
+export function CramMode({
+  activeModule,
+  onAskTutor,
+  onDataUpdated,
+}: CramModeProps) {
   const { session, cognitive } = useSettingsStore();
 
   const [subTab, setSubTab] = useState<CramSubTab>("priority");
@@ -83,6 +89,7 @@ export function CramMode({ activeModule, onDataUpdated }: CramModeProps) {
   const [correctCount, setCorrectCount] = useState(0);
 
   const itemStartRef = useRef<number>(0);
+  const drillAwardedRef = useRef<boolean>(false);
 
   const loadData = useCallback(async () => {
     const [modNodes, modCards, modQuizzes] = await Promise.all([
@@ -101,6 +108,16 @@ export function CramMode({ activeModule, onDataUpdated }: CramModeProps) {
         setNodes(modNodes);
         setFlashcards(modCards);
         setQuizzes(modQuizzes);
+        setDrillState("ready");
+        setDrillDeck([]);
+        setDrillIdx(0);
+        setShowAnswer(false);
+        setCombo(0);
+        setBestCombo(0);
+        setScore(0);
+        setAnsweredCount(0);
+        setCorrectCount(0);
+        setRevealedMnemonics({});
         setLoading(false);
       })
       .catch(() => {
@@ -113,22 +130,26 @@ export function CramMode({ activeModule, onDataUpdated }: CramModeProps) {
 
   const displaySeconds = drillState === "ready" ? totalDrillSeconds : secondsLeft;
 
-  // Drill countdown interval
+  // Drill countdown interval (pure state updater)
   useEffect(() => {
     if (drillState !== "running") return;
+    drillAwardedRef.current = false;
     const interval = window.setInterval(() => {
-      setSecondsLeft((prev) => {
-        if (prev <= 1) {
-          window.clearInterval(interval);
-          setDrillState("finished");
-          useSettingsStore.getState().awardXp(20, "Selesai Drill Cram H-1");
-          return 0;
-        }
-        return prev - 1;
-      });
+      setSecondsLeft((prev) => Math.max(0, prev - 1));
     }, 1000);
     return () => window.clearInterval(interval);
   }, [drillState]);
+
+  // Finish drill cleanly once timer reaches 0 (single XP award even in StrictMode)
+  useEffect(() => {
+    if (drillState !== "running" || secondsLeft > 0 || drillAwardedRef.current) {
+      return;
+    }
+    drillAwardedRef.current = true;
+    useSettingsStore.getState().awardXp(20, "Selesai Drill Cram H-1");
+    const t = window.setTimeout(() => setDrillState("finished"), 0);
+    return () => window.clearTimeout(t);
+  }, [drillState, secondsLeft]);
 
   // Priority-sorted nodes: highest examWeight first, then lowest masteryScore first
   const priorityNodes = useMemo(() => {
@@ -237,19 +258,20 @@ export function CramMode({ activeModule, onDataUpdated }: CramModeProps) {
       setShowAnswer(false);
       itemStartRef.current = nowMs;
 
-      // Persist lightweight updates to AlbetLearnDB in background
+      // Persist lightweight updates to AlbetLearnDB in background using fresh FSRS card state
       try {
         if (currentDrillItem.flashcard) {
+          const freshCard =
+            (await db.flashcards.get(currentDrillItem.flashcard.id)) ??
+            currentDrillItem.flashcard;
           const scheduled = scheduleFlashcardReview(
-            currentDrillItem.flashcard,
+            freshCard,
             isCorrect ? Rating.Good : Rating.Again,
             cognitive.fsrsTargetRetention,
-            now
+            now,
+            activeModule.examDate
           );
-          await db.flashcards.update(
-            currentDrillItem.flashcard.id,
-            scheduled.updatedFields
-          );
+          await db.flashcards.update(freshCard.id, scheduled.updatedFields);
         }
 
         const node = await db.nodes.get(currentDrillItem.nodeId);
@@ -288,6 +310,7 @@ export function CramMode({ activeModule, onDataUpdated }: CramModeProps) {
       }
     },
     [
+      activeModule.examDate,
       activeModule.id,
       cognitive.fsrsTargetRetention,
       combo,
@@ -297,10 +320,20 @@ export function CramMode({ activeModule, onDataUpdated }: CramModeProps) {
     ]
   );
 
-  // Keyboard shortcuts during Drill Kilat (Space to reveal, 1=Salah, 2=Benar)
+  // Keyboard shortcuts during Drill Kilat (Space to reveal, 1=Salah, 2=Benar), ignoring editable inputs
   useEffect(() => {
     if (subTab !== "drill" || drillState !== "running") return;
     const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target;
+      if (
+        target instanceof HTMLElement &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
       if (e.code === "Space" && !showAnswer) {
         e.preventDefault();
         setShowAnswer(true);
@@ -365,7 +398,7 @@ export function CramMode({ activeModule, onDataUpdated }: CramModeProps) {
               role="tab"
               aria-selected={active}
               onClick={() => setSubTab(tab.id)}
-              className={`flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-2.5 text-xs font-bold transition-colors ${
+              className={`flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 rounded-lg px-1.5 sm:px-2.5 py-2 text-[11px] sm:text-xs font-bold transition-colors ${
                 active
                   ? "bg-[var(--accent-bg)] text-[var(--accent-fg)]"
                   : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
@@ -390,17 +423,46 @@ export function CramMode({ activeModule, onDataUpdated }: CramModeProps) {
       {/* SUB-TAB 1: INTISARI PRIORITAS UJIAN */}
       {subTab === "priority" && (
         <div className="space-y-4">
-          {activeModule.cramSummary && (
-            <section className="rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-panel)] p-5">
-              <div className="flex items-center gap-2 font-mono text-[10px] font-bold uppercase tracking-widest text-[var(--text-muted)]">
-                <Sparkles className="h-3.5 w-3.5 text-[var(--text-primary)]" />
-                <span>Lembar Contekan Kilat H-1</span>
-              </div>
-              <div className="mt-3 text-sm leading-relaxed text-[var(--text-primary)]">
-                <RichContent content={activeModule.cramSummary} />
-              </div>
-            </section>
-          )}
+          {activeModule.cramSummary && (() => {
+            const cramItems = activeModule.cramSummary
+              .split(/\n+|(?=\s*•\s+)/)
+              .map((line) => line.replace(/^\s*[•\-*]\s*/, "").trim())
+              .filter((line) => line.length >= 6);
+            return (
+              <section className="game-hud-panel rounded-2xl p-5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 font-mono text-[10px] font-bold uppercase tracking-widest text-[var(--highlight)]">
+                    <Sparkles className="h-3.5 w-3.5" />
+                    <span>Lembar Contekan Kilat H-1</span>
+                  </div>
+                  <span className="font-mono text-[10px] text-[var(--text-muted)]">
+                    {cramItems.length} poin inti
+                  </span>
+                </div>
+                {cramItems.length >= 2 ? (
+                  <ul className="mt-3 space-y-2">
+                    {cramItems.map((item, idx) => (
+                      <li
+                        key={idx}
+                        className="flex items-start gap-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)]/80 px-3.5 py-2.5 text-xs sm:text-sm leading-relaxed text-[var(--text-primary)]"
+                      >
+                        <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-[#2563EB]/20 font-mono text-[10px] font-bold text-[#38BDF8]">
+                          {idx + 1}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <RichContent content={item} />
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <div className="mt-3 text-sm leading-relaxed text-[var(--text-primary)]">
+                    <RichContent content={activeModule.cramSummary} />
+                  </div>
+                )}
+              </section>
+            );
+          })()}
 
           <section className="space-y-3">
             <div className="flex items-center justify-between px-1">
@@ -478,6 +540,23 @@ export function CramMode({ activeModule, onDataUpdated }: CramModeProps) {
                         Contoh Cepat:{" "}
                       </strong>
                       <RichContent content={node.workedExample} className="mt-1" />
+                    </div>
+                  )}
+
+                  {onAskTutor && (
+                    <div className="mt-3 flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onAskTutor(
+                            `Saya sedang kebut H-1 untuk konsep prioritas tinggi "${node.title}" (bobot ${weight}/5). Berikan 3 poin paling sering keluar di ujian & 1 jebakan soal yang harus diwaspadai!`
+                          )
+                        }
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#38BDF8]/40 bg-[#2563EB]/12 px-2.5 py-1.5 text-[11px] font-bold text-[#38BDF8] hover:bg-[#2563EB]/22"
+                      >
+                        <MessageSquare className="h-3 w-3" />
+                        <span>Tanya Jebakan Ujian ke Tutor</span>
+                      </button>
                     </div>
                   )}
                 </article>
@@ -575,7 +654,7 @@ export function CramMode({ activeModule, onDataUpdated }: CramModeProps) {
           {drillState === "running" && currentDrillItem && (
             <>
               {/* Live Drill HUD */}
-              <div className="grid grid-cols-4 gap-2">
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                 <div
                   className={`rounded-xl border px-3 py-2.5 text-center ${
                     secondsLeft <= 30

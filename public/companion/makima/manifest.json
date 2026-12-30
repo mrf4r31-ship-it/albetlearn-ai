@@ -1,0 +1,550 @@
+{
+  "version": 2,
+  "canvasSize": {
+    "width": 836,
+    "height": 1344
+  },
+  "safePaddingX": 40,
+  "idleFrames": {
+    "idle_open_closed": "/companion/makima/idle_open_closed.webp",
+    "idle_half_closed": "/companion/makima/idle_half_closed.webp",
+    "idle_closed_closed": "/companion/makima/idle_closed_closed.webp",
+    "idle_mouth_mid": "/companion/makima/idle_mouth_mid.webp",
+    "idle_open_open": "/companion/makima/idle_open_open.webp",
+    "idle_mouth_o": "/companion/makima/idle_mouth_o.webp",
+    "idle_closed_open": "/companion/makima/idle_closed_open.webp",
+    "idle_half_open": "/companion/makima/idle_half_open.webp",
+    "idle_mouth_smile": "/companion/makima/idle_mouth_smile.webp",
+    "idle_mouth_mid_closed": "/companion/makima/idle_mouth_mid_closed.webp",
+    "idle_mouth_o_closed": "/companion/makima/idle_mouth_o_closed.webp"
+  },
+  "idleLipFrames": {
+    "lip_open_closed": "/companion/makima/lip_open_closed.webp",
+    "lip_half_closed": "/companion/makima/lip_half_closed.webp",
+    "lip_closed_closed": "/companion/makima/lip_closed_closed.webp",
+    "lip_mouth_mid": "/companion/makima/lip_mouth_mid.webp",
+    "lip_open_open": "/companion/makima/lip_open_open.webp",
+    "lip_mouth_o": "/companion/makima/lip_mouth_o.webp",
+    "lip_closed_open": "/companion/makima/lip_closed_open.webp",
+    "lip_half_open": "/companion/makima/lip_half_open.webp",
+    "lip_mouth_smile": "/companion/makima/lip_mouth_smile.webp",
+    "lip_mouth_mid_closed": "/companion/makima/lip_mouth_mid_closed.webp",
+    "lip_mouth_o_closed": "/companion/makima/lip_mouth_o_closed.webp"
+  },
+  "poses": {
+    "think": "/companion/makima/think.webp",
+    "think_alt": "/companion/makima/think_alt.webp",
+    "tease": "/companion/makima/tease.webp",
+    "shy": "/companion/makima/shy.webp",
+    "pout": "/companion/makima/pout.webp",
+    "encourage": "/companion/makima/encourage.webp",
+    "praise_clap": "/companion/makima/praise_clap.webp",
+    "side": "/companion/makima/side.webp",
+    "sleepy": "/companion/makima/sleepy.webp",
+    "celebrate": "/companion/makima/celebrate.webp",
+    "smug": "/companion/makima/smug.webp",
+    "annoyed": "/companion/makima/annoyed.webp",
+    "angry": "/companion/makima/angry.webp",
+    "flustered": "/companion/makima/flustered.webp",
+    "shocked": "/companion/makima/shocked.webp",
+    "heart_hands": "/companion/makima/heart_hands.webp",
+    "cute_cheek": "/companion/makima/cute_cheek.webp",
+    "cute_peace": "/companion/makima/cute_peace.webp"
+  },
+  "talkingPoses": {
+    "think": {
+      "mid": "/companion/makima/think_talk_mid.webp",
+      "open": "/companion/makima/think_talk_open.webp",
+      "o": "/companion/makima/think_talk_o.webp"
+    },
+    "think_alt": {
+      "mid": "/companion/makima/think_alt_talk_mid.webp",
+      "open": "/companion/makima/think_alt_talk_open.webp",
+      "o": "/companion/makima/think_alt_talk_o.webp"
+    },
+    "tease": {
+      "mid": "/companion/makima/tease_talk_mid.webp",
+      "open": "/companion/makima/tease_talk_open.webp",
+      "o": "/companion/makima/tease_talk_o.webp"
+    },
+    "shy": {
+      "mid": "/companion/makima/shy_talk_mid.webp",
+      "open": "/companion/makima/shy_talk_open.webp",
+      "o": "/companion/makima/shy_talk_o.webp"
+    },
+    "encourage": {
+      "mid": "/companion/makima/encourage_talk_mid.webp",
+      "open": "/companion/makima/encourage_talk_open.webp",
+      "o": "/companion/makima/encourage_talk_o.webp"
+    },
+    "praise_clap": {
+      "mid": "/companion/makima/praise_clap_talk_mid.webp",
+      "open": "/companion/makima/praise_clap_talk_open.webp",
+      "o": "/companion/makima/praise_clap_talk_o.webp"
+    },
+    "celebrate": {
+      "mid": "/companion/makima/celebrate_talk_mid.webp",
+      "open": "/companion/makima/celebrate_talk_open.webp",
+      "o": "/companion/makima/celebrate_talk_o.webp"
+    },
+    "pout": {
+      "o": "/companion/makima/pout_talk_o.webp"
+    },
+    "smug": {
+      "mid": "/companion/makima/smug_talk_mid.webp",
+      "open": "/companion/makima/smug_talk_open.webp",
+      "o": "/companion/makima/smug_talk_o.webp"
+    },
+    "angry": {
+      "mid": "/companion/makima/angry_talk_mid.webp",
+      "open": "/companion/makima/angry_talk_open.webp",
+      "o": "/companion/makima/angry_talk_o.webp"
+    },
+    "annoyed": {
+      "mid": "/companion/makima/annoyed_talk_mid.webp",
+      "open": "/companion/makima/annoyed_talk_open.webp",
+      "o": "/companion/makima/annoyed_talk_o.webp"
+    },
+    "flustered": {
+      "mid": "/companion/makima/flustered_talk_mid.webp",
+      "open": "/companion/makima/flustered_talk_open.webp",
+      "o": "/companion/makima/flustered_talk_o.webp"
+    },
+    "shocked": {
+      "mid": "/companion/makima/shocked_talk_mid.webp",
+      "open": "/companion/makima/shocked_talk_open.webp",
+      "o": "/companion/makima/shocked_talk_o.webp"
+    },
+    "heart_hands": {
+      "mid": "/companion/makima/heart_hands_talk_mid.webp",
+      "open": "/companion/makima/heart_hands_talk_open.webp",
+      "o": "/companion/makima/heart_hands_talk_o.webp"
+    },
+    "cute_cheek": {
+      "mid": "/companion/makima/cute_cheek_talk_mid.webp",
+      "open": "/companion/makima/cute_cheek_talk_open.webp",
+      "o": "/companion/makima/cute_cheek_talk_o.webp"
+    },
+    "cute_peace": {
+      "mid": "/companion/makima/cute_peace_talk_mid.webp",
+      "open": "/companion/makima/cute_peace_talk_open.webp",
+      "o": "/companion/makima/cute_peace_talk_o.webp"
+    }
+  },
+  "smilePoses": {
+    "think": "/companion/makima/think_smile.webp",
+    "shy": "/companion/makima/shy_smile.webp",
+    "encourage": "/companion/makima/encourage_smile.webp",
+    "praise_clap": "/companion/makima/praise_clap_smile.webp",
+    "celebrate": "/companion/makima/celebrate_smile.webp"
+  },
+  "blinkPoses": {
+    "celebrate": {
+      "half": "/companion/makima/celebrate_half.webp",
+      "closed": "/companion/makima/celebrate_closed.webp"
+    },
+    "smug": {
+      "half": "/companion/makima/smug_half.webp",
+      "closed": "/companion/makima/smug_closed.webp"
+    },
+    "angry": {
+      "half": "/companion/makima/angry_half.webp",
+      "closed": "/companion/makima/angry_closed.webp"
+    },
+    "annoyed": {
+      "half": "/companion/makima/annoyed_half.webp",
+      "closed": "/companion/makima/annoyed_closed.webp"
+    },
+    "flustered": {
+      "half": "/companion/makima/flustered_half.webp",
+      "closed": "/companion/makima/flustered_closed.webp"
+    },
+    "shocked": {
+      "half": "/companion/makima/shocked_half.webp",
+      "closed": "/companion/makima/shocked_closed.webp"
+    },
+    "heart_hands": {
+      "half": "/companion/makima/heart_hands_half.webp",
+      "closed": "/companion/makima/heart_hands_closed.webp"
+    },
+    "cute_cheek": {
+      "half": "/companion/makima/cute_cheek_half.webp",
+      "closed": "/companion/makima/cute_cheek_closed.webp"
+    },
+    "cute_peace": {
+      "half": "/companion/makima/cute_peace_half.webp",
+      "closed": "/companion/makima/cute_peace_closed.webp"
+    }
+  },
+  "loops": {},
+  "hasDepth": true,
+  "depthUrl": "/companion/makima/depth.png",
+  "depthCompatibleSets": [
+    "idleFrames"
+  ],
+  "hasMotionMask": true,
+  "motionMasks": {
+    "idle": "/companion/makima/motion_mask.png",
+    "lip": "/companion/makima/lip_motion_mask.png"
+  },
+  "preloadGroups": {
+    "eager": [
+      "idle_open_closed",
+      "idle_half_closed",
+      "idle_closed_closed",
+      "idle_mouth_mid",
+      "idle_open_open",
+      "idle_mouth_o",
+      "idle_closed_open",
+      "idle_half_open",
+      "idle_mouth_smile",
+      "lip_open_closed",
+      "lip_half_closed",
+      "lip_open_open",
+      "lip_closed_closed",
+      "think",
+      "think_alt",
+      "tease",
+      "shy",
+      "pout",
+      "encourage",
+      "praise_clap",
+      "side",
+      "sleepy",
+      "celebrate",
+      "smug",
+      "annoyed",
+      "angry"
+    ],
+    "lazy": [
+      "flustered",
+      "shocked",
+      "heart_hands",
+      "cute_cheek",
+      "cute_peace",
+      "idle_mouth_mid_closed",
+      "idle_mouth_o_closed",
+      "lip_mouth_mid",
+      "lip_mouth_o",
+      "lip_closed_open",
+      "lip_half_open",
+      "lip_mouth_smile",
+      "lip_mouth_mid_closed",
+      "lip_mouth_o_closed",
+      "think_talk_mid",
+      "think_talk_open",
+      "think_talk_o",
+      "think_alt_talk_mid",
+      "think_alt_talk_open",
+      "think_alt_talk_o",
+      "tease_talk_mid",
+      "tease_talk_open",
+      "tease_talk_o",
+      "shy_talk_mid",
+      "shy_talk_open",
+      "shy_talk_o",
+      "encourage_talk_mid",
+      "encourage_talk_open",
+      "encourage_talk_o",
+      "praise_clap_talk_mid",
+      "praise_clap_talk_open",
+      "praise_clap_talk_o",
+      "celebrate_talk_mid",
+      "celebrate_talk_open",
+      "celebrate_talk_o",
+      "pout_talk_o",
+      "think_smile",
+      "shy_smile",
+      "encourage_smile",
+      "praise_clap_smile",
+      "celebrate_smile",
+      "celebrate_half",
+      "celebrate_closed",
+      "/companion/makima/smug_talk_mid.webp",
+      "/companion/makima/smug_talk_open.webp",
+      "/companion/makima/smug_talk_o.webp",
+      "/companion/makima/smug_half.webp",
+      "/companion/makima/smug_closed.webp",
+      "/companion/makima/angry_talk_mid.webp",
+      "/companion/makima/angry_talk_open.webp",
+      "/companion/makima/angry_talk_o.webp",
+      "/companion/makima/angry_half.webp",
+      "/companion/makima/angry_closed.webp",
+      "/companion/makima/annoyed_talk_mid.webp",
+      "/companion/makima/annoyed_talk_open.webp",
+      "/companion/makima/annoyed_talk_o.webp",
+      "/companion/makima/annoyed_half.webp",
+      "/companion/makima/annoyed_closed.webp",
+      "/companion/makima/flustered_talk_mid.webp",
+      "/companion/makima/flustered_talk_open.webp",
+      "/companion/makima/flustered_talk_o.webp",
+      "/companion/makima/flustered_half.webp",
+      "/companion/makima/flustered_closed.webp",
+      "/companion/makima/shocked_talk_mid.webp",
+      "/companion/makima/shocked_talk_open.webp",
+      "/companion/makima/shocked_talk_o.webp",
+      "/companion/makima/shocked_half.webp",
+      "/companion/makima/shocked_closed.webp",
+      "/companion/makima/heart_hands_talk_mid.webp",
+      "/companion/makima/heart_hands_talk_open.webp",
+      "/companion/makima/heart_hands_talk_o.webp",
+      "/companion/makima/heart_hands_half.webp",
+      "/companion/makima/heart_hands_closed.webp",
+      "/companion/makima/cute_cheek_talk_mid.webp",
+      "/companion/makima/cute_cheek_talk_open.webp",
+      "/companion/makima/cute_cheek_talk_o.webp",
+      "/companion/makima/cute_cheek_half.webp",
+      "/companion/makima/cute_cheek_closed.webp",
+      "/companion/makima/cute_peace_talk_mid.webp",
+      "/companion/makima/cute_peace_talk_open.webp",
+      "/companion/makima/cute_peace_talk_o.webp",
+      "/companion/makima/cute_peace_half.webp",
+      "/companion/makima/cute_peace_closed.webp"
+    ]
+  },
+  "calibration": {
+    "idle_open_closed": {
+      "scale": 1.0,
+      "offsetX": -0.2,
+      "offsetY": 0.0,
+      "headTopYNorm": 0.026,
+      "headCenterXNorm": 0.5134,
+      "eyeLineYNorm": 0.205,
+      "shoulderWidthPx": 515,
+      "bottomWidthPct": 74.2,
+      "depthEnabled": true,
+      "motionMaskKey": "idle"
+    },
+    "lip_open_closed": {
+      "scale": 1.0,
+      "offsetX": 0.7,
+      "offsetY": 0.0,
+      "headTopYNorm": 0.026,
+      "headCenterXNorm": 0.5123,
+      "eyeLineYNorm": 0.205,
+      "shoulderWidthPx": 529,
+      "bottomWidthPct": 63.9,
+      "depthEnabled": false,
+      "motionMaskKey": "lip"
+    },
+    "think": {
+      "scale": 1.0,
+      "offsetX": -0.2,
+      "offsetY": 0.0,
+      "headTopYNorm": 0.026,
+      "headCenterXNorm": 0.5134,
+      "eyeLineYNorm": 0.205,
+      "shoulderWidthPx": 515,
+      "bottomWidthPct": 67.5,
+      "depthEnabled": false,
+      "motionMaskKey": "idle"
+    },
+    "think_alt": {
+      "scale": 1.0,
+      "offsetX": 0.7,
+      "offsetY": 0.0,
+      "headTopYNorm": 0.026,
+      "headCenterXNorm": 0.5123,
+      "eyeLineYNorm": 0.205,
+      "shoulderWidthPx": 523,
+      "bottomWidthPct": 62.0,
+      "depthEnabled": false,
+      "motionMaskKey": "lip"
+    },
+    "tease": {
+      "scale": 1.0,
+      "offsetX": 0.7,
+      "offsetY": 0.0,
+      "headTopYNorm": 0.026,
+      "headCenterXNorm": 0.5123,
+      "eyeLineYNorm": 0.205,
+      "shoulderWidthPx": 545,
+      "bottomWidthPct": 62.0,
+      "depthEnabled": false,
+      "motionMaskKey": "lip"
+    },
+    "shy": {
+      "scale": 1.0,
+      "offsetX": 0.7,
+      "offsetY": 0.0,
+      "headTopYNorm": 0.026,
+      "headCenterXNorm": 0.5123,
+      "eyeLineYNorm": 0.205,
+      "shoulderWidthPx": 526,
+      "bottomWidthPct": 62.0,
+      "depthEnabled": false,
+      "motionMaskKey": "lip"
+    },
+    "pout": {
+      "scale": 1.0,
+      "offsetX": 0.7,
+      "offsetY": 0.0,
+      "headTopYNorm": 0.026,
+      "headCenterXNorm": 0.5123,
+      "eyeLineYNorm": 0.205,
+      "shoulderWidthPx": 521,
+      "bottomWidthPct": 62.0,
+      "depthEnabled": false,
+      "motionMaskKey": "lip"
+    },
+    "encourage": {
+      "scale": 1.0,
+      "offsetX": 0.7,
+      "offsetY": 0.0,
+      "headTopYNorm": 0.026,
+      "headCenterXNorm": 0.5123,
+      "eyeLineYNorm": 0.205,
+      "shoulderWidthPx": 624,
+      "bottomWidthPct": 63.9,
+      "depthEnabled": false,
+      "motionMaskKey": "lip"
+    },
+    "praise_clap": {
+      "scale": 1.0,
+      "offsetX": 0.7,
+      "offsetY": 0.0,
+      "headTopYNorm": 0.026,
+      "headCenterXNorm": 0.5123,
+      "eyeLineYNorm": 0.205,
+      "shoulderWidthPx": 527,
+      "bottomWidthPct": 62.0,
+      "depthEnabled": false,
+      "motionMaskKey": "lip"
+    },
+    "side": {
+      "scale": 1.04,
+      "offsetX": -2.5,
+      "offsetY": -1.0,
+      "headTopYNorm": 0.0268,
+      "headCenterXNorm": 0.5161,
+      "eyeLineYNorm": 0.205,
+      "shoulderWidthPx": 410,
+      "bottomWidthPct": 50.6,
+      "depthEnabled": false,
+      "motionMaskKey": null
+    },
+    "sleepy": {
+      "scale": 1.0,
+      "offsetX": 0.7,
+      "offsetY": 0.0,
+      "headTopYNorm": 0.026,
+      "headCenterXNorm": 0.5123,
+      "eyeLineYNorm": 0.205,
+      "shoulderWidthPx": 529,
+      "bottomWidthPct": 63.9,
+      "depthEnabled": false,
+      "motionMaskKey": "lip"
+    },
+    "celebrate": {
+      "scale": 1.0,
+      "offsetX": 0.7,
+      "offsetY": -1.0,
+      "headTopYNorm": 0.0268,
+      "headCenterXNorm": 0.5124,
+      "eyeLineYNorm": 0.205,
+      "shoulderWidthPx": 526,
+      "bottomWidthPct": 62.0,
+      "depthEnabled": false,
+      "motionMaskKey": "lip"
+    },
+    "smug": {
+      "scale": 1.0,
+      "offsetX": -0.2,
+      "offsetY": 0.0,
+      "headTopYNorm": 0.026,
+      "headCenterXNorm": 0.5134,
+      "eyeLineYNorm": 0.205,
+      "shoulderWidthPx": 518,
+      "bottomWidthPct": 68.0,
+      "depthEnabled": false,
+      "motionMaskKey": "idle"
+    },
+    "annoyed": {
+      "scale": 1.0,
+      "offsetX": -0.2,
+      "offsetY": 0.0,
+      "headTopYNorm": 0.026,
+      "headCenterXNorm": 0.5134,
+      "eyeLineYNorm": 0.205,
+      "shoulderWidthPx": 525,
+      "bottomWidthPct": 68.0,
+      "depthEnabled": false,
+      "motionMaskKey": "idle"
+    },
+    "angry": {
+      "scale": 1.0,
+      "offsetX": -0.2,
+      "offsetY": 0.0,
+      "headTopYNorm": 0.026,
+      "headCenterXNorm": 0.5134,
+      "eyeLineYNorm": 0.205,
+      "shoulderWidthPx": 520,
+      "bottomWidthPct": 68.0,
+      "depthEnabled": false,
+      "motionMaskKey": "idle"
+    },
+    "flustered": {
+      "scale": 1.0,
+      "offsetX": -0.2,
+      "offsetY": 0.0,
+      "headTopYNorm": 0.026,
+      "headCenterXNorm": 0.5134,
+      "eyeLineYNorm": 0.205,
+      "shoulderWidthPx": 512,
+      "bottomWidthPct": 66.5,
+      "depthEnabled": false,
+      "motionMaskKey": "idle"
+    },
+    "shocked": {
+      "scale": 1.0,
+      "offsetX": -0.2,
+      "offsetY": 0.0,
+      "headTopYNorm": 0.026,
+      "headCenterXNorm": 0.5134,
+      "eyeLineYNorm": 0.205,
+      "shoulderWidthPx": 522,
+      "bottomWidthPct": 68.0,
+      "depthEnabled": false,
+      "motionMaskKey": "idle"
+    },
+    "heart_hands": {
+      "scale": 1.0,
+      "offsetX": -0.2,
+      "offsetY": 0.0,
+      "headTopYNorm": 0.026,
+      "headCenterXNorm": 0.5134,
+      "eyeLineYNorm": 0.205,
+      "shoulderWidthPx": 518,
+      "bottomWidthPct": 68.0,
+      "depthEnabled": false,
+      "motionMaskKey": "idle"
+    },
+    "cute_cheek": {
+      "scale": 1.0,
+      "offsetX": -0.2,
+      "offsetY": 0.0,
+      "headTopYNorm": 0.026,
+      "headCenterXNorm": 0.5134,
+      "eyeLineYNorm": 0.205,
+      "shoulderWidthPx": 510,
+      "bottomWidthPct": 66.5,
+      "depthEnabled": false,
+      "motionMaskKey": "idle"
+    },
+    "cute_peace": {
+      "scale": 1.0,
+      "offsetX": -0.2,
+      "offsetY": 0.0,
+      "headTopYNorm": 0.026,
+      "headCenterXNorm": 0.5134,
+      "eyeLineYNorm": 0.205,
+      "shoulderWidthPx": 516,
+      "bottomWidthPct": 68.0,
+      "depthEnabled": false,
+      "motionMaskKey": "idle"
+    }
+  },
+  "notes": {
+    "teaseRightEdge": "Padded +40px transparent margin & 10px edge feather applied to prevent WebGL UV smear; source elbow outer curve remains cropped in raw artwork."
+  }
+}

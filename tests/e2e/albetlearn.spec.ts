@@ -130,9 +130,8 @@ test.describe("AlbetLearn.ai v2.0 End-to-End Suite", () => {
       page.getByRole("heading", { name: /Interleaved Quiz/i })
     ).toBeVisible();
 
-    // Pilih cepat 5 soal & klik Mulai Kuis
-    await page.getByRole("button", { name: /^5$/ }).click();
-    await page.getByRole("button", { name: /Mulai Kuis \(5 Soal\)/i }).click();
+    // Pilih preset cepat Pemanasan Cepat (5 soal)
+    await page.getByTestId("quiz-preset-warmup").click();
 
     const diagnosisHeading = page.getByRole("heading", {
       name: /Grafik Kelemahan per Node Konsep/i,
@@ -184,7 +183,7 @@ test.describe("AlbetLearn.ai v2.0 End-to-End Suite", () => {
       page.getByRole("heading", { name: /Dashboard Analitik Belajar/i })
     ).toBeVisible();
     await expect(
-      page.getByRole("heading", { name: /Heatmap Aktivitas 30 Hari/i })
+      page.getByRole("heading", { name: /Jalur Ekspedisi 30 Hari/i })
     ).toBeVisible();
     await expect(
       page.getByRole("heading", { name: /Topik Rawan Lupa/i })
@@ -256,9 +255,12 @@ test.describe("AlbetLearn.ai v2.0 End-to-End Suite", () => {
     await page.goto("/");
     await dismissOnboardingIfVisible(page);
 
-    // Cek AuthModal (Google OAuth + Email/Password + Lanjut sebagai Tamu)
+    // Cek AuthModal lewat dropdown Profil/Status (Google OAuth + Email/Password + Lanjut sebagai Tamu)
     await page
-      .getByRole("button", { name: /Masuk atau status Mode Tamu/i })
+      .getByRole("button", { name: /Profil, status AI, dan Mode Tamu/i })
+      .click();
+    await page
+      .getByRole("button", { name: /Masuk \/ Daftar Akun/i })
       .click();
     const authDialog = page.getByRole("dialog", {
       name: /Masuk ke AlbetLearn\.ai/i,
@@ -276,6 +278,7 @@ test.describe("AlbetLearn.ai v2.0 End-to-End Suite", () => {
     const nav = page.getByRole("navigation", { name: "Navigasi Utama" });
     await nav.getByRole("button", { name: /Upload Hub/i }).click();
 
+    await page.getByTestId("upload-advanced-toggle").click();
     await page.getByRole("button", { name: /^STEM$/i }).click();
     await page.getByRole("tab", { name: /Paste Teks/i }).click();
     await page
@@ -335,8 +338,9 @@ test.describe("AlbetLearn.ai v2.0 End-to-End Suite", () => {
       page.getByRole("button", { name: /^Buka Modul$/i })
     ).toBeVisible({ timeout: 10_000 });
 
-    // Buka Mode Interleaved Quiz
+    // Buka Mode Interleaved Quiz & buka panel Atur Manual
     await nav.getByRole("button", { name: /Interleaved Quiz/i }).click();
+    await page.getByTestId("quiz-manual-toggle").click();
     await expect(
       page.getByText(/Pengaturan Kuis Cepat/i)
     ).toBeVisible();
@@ -607,6 +611,7 @@ test.describe("AlbetLearn.ai v2.0 End-to-End Suite", () => {
     await expect(
       page.getByRole("button", { name: /Ekspor PDF/i })
     ).toBeVisible();
+    await page.getByRole("tab", { name: /^Split$/i }).click();
     await expect(
       page.getByRole("toolbar", { name: /Toolbar Format Catatan/i })
     ).toBeVisible();
@@ -623,7 +628,7 @@ test.describe("AlbetLearn.ai v2.0 End-to-End Suite", () => {
 
     // Klaim +20 XP menyelesaikan catatan
     await page
-      .getByRole("button", { name: /Selesai Catatan \(\+20 XP\)/i })
+      .getByRole("button", { name: /Selesai(?: Catatan)? \(\+20 XP\)/i })
       .click();
     await expect(page.getByTestId("xp-toast")).toBeVisible();
     await expect(page.getByTestId("gamification-badges")).toContainText(
@@ -767,8 +772,9 @@ test.describe("AlbetLearn.ai v2.0 End-to-End Suite", () => {
       page.getByText(/Isi disembunyikan untuk uji mandiri/i).first()
     ).toBeVisible();
 
-    // 4. Mode Esai & Studi Kasus (Rubrik AI) di Interleaved Quiz
+    // 4. Mode Esai & Studi Kasus (Rubrik AI) di Interleaved Quiz (buka Atur Manual dulu)
     await nav.getByRole("button", { name: /Interleaved Quiz/i }).click();
+    await page.getByTestId("quiz-manual-toggle").click();
     await page
       .getByRole("tab", { name: /Esai & Studi Kasus/i })
       .click();
@@ -1023,8 +1029,7 @@ test.describe("AlbetLearn.ai v2.0 End-to-End Suite", () => {
 
     // 3. Uji Coretan Hitung (Scratchpad) di Kuis
     await nav.getByRole("button", { name: /Interleaved Quiz/i }).click();
-    await page.getByRole("button", { name: /^5$/ }).click();
-    await page.getByRole("button", { name: /Mulai Kuis \(5 Soal\)/i }).click();
+    await page.getByTestId("quiz-preset-warmup").click();
     await page.getByTestId("scratchpad-toggle").click();
     await expect(page.getByTestId("quiz-scratchpad")).toBeVisible();
 
@@ -1090,7 +1095,8 @@ test.describe("AlbetLearn.ai v2.0 End-to-End Suite", () => {
       page.getByRole("button", { name: /^Buka Modul$/i })
     ).toBeVisible({ timeout: 10_000 });
 
-    // Verifikasi Multi-Source selector muncul saat sudah ada modul
+    // Verifikasi Multi-Source selector muncul di dalam Opsi Lanjutan saat sudah ada modul
+    await page.getByTestId("upload-advanced-toggle").click();
     const multiSourceSelect = page.getByLabel("Tujuan Ekstraksi Modul");
     await expect(multiSourceSelect).toBeVisible();
 
@@ -1200,12 +1206,80 @@ test.describe("AlbetLearn.ai v2.0 End-to-End Suite", () => {
     ).toBeVisible();
     await page.keyboard.press("Escape");
 
-    // 3. Buka Tab Catatan -> Uji Paham Kilat di bawah catatan
+    // 3. Buka Tab Catatan -> Uji Paham Kilat di bawah catatan & Anime Tutor AI (Sora/Ren/Hana + Voice Controls)
     await nav.getByRole("button", { name: /^Catatan$/i }).click();
     const quickCheck = page.getByTestId("notes-inline-quick-check");
     await expect(quickCheck).toBeVisible({ timeout: 10_000 });
     await quickCheck.locator("button").first().click();
     await expect(quickCheck).toContainText(/Tepat!|Belum tepat/i);
+
+    // Single-Presence Rule: saat Tutor Sidebar terbuka di 1440px, floating Makima disembunyikan & Tutor Mic aktif
+    await expect(page.getByTestId("floating-makima-companion")).toHaveCount(0);
+    await expect(page.getByTestId("anime-tutor-stage")).toHaveCount(0);
+    await expect(page.getByTestId("makima-custom-vrm-viewport")).toHaveCount(0);
+    await expect(page.getByTestId("tutor-mic-btn")).toBeVisible();
+    await expect(page.getByTestId("makima-2d-companion")).toHaveCount(0);
+
+    // Tutup Tutor AI -> floating Makima muncul kembali (1 instance utuh)
+    await page.getByRole("button", { name: /Tutup Tutor AI/i }).click();
+    const makima2d = page.getByTestId("makima-2d-companion");
+    await expect(makima2d).toBeVisible();
+    await expect(makima2d).toHaveCount(1);
+
+    // Hover untuk memunculkan Mini Control Pill (Ngobrol / Pose / Blink / Talk / Mute / Mini)
+    await makima2d.hover();
+    await expect(page.getByTestId("makima-mini-controls")).toBeVisible();
+    const liveCanvas = page.getByTestId("makima-live-canvas-root");
+    await expect(liveCanvas).toBeVisible();
+
+    // Uji Pose Picker 21 Pose (termasuk 8 ekspresi baru Makima: smug, angry, annoyed, heart_hands) + Test Talk + Motion Mask
+    await page.getByTestId("makima-pose-picker-btn").click();
+    await expect(page.getByTestId("makima-pose-picker")).toBeVisible();
+    await page.getByTestId("makima-pose-opt-smug").click();
+    await expect(liveCanvas).toHaveAttribute("data-visual-pose", "smug");
+    await expect(liveCanvas).toHaveAttribute("data-frame-url", /smug\.webp/);
+
+    await page.getByTestId("makima-pose-opt-angry").click();
+    await expect(liveCanvas).toHaveAttribute("data-visual-pose", "angry");
+    await expect(liveCanvas).toHaveAttribute("data-frame-url", /angry\.webp/);
+
+    await page.getByTestId("makima-pose-opt-tease").click();
+    await expect(liveCanvas).toHaveAttribute("data-visual-pose", "tease");
+    await expect(liveCanvas).toHaveAttribute("data-depth-active", "false");
+
+    await page.getByTestId("makima-test-talk-btn").click();
+    await expect(liveCanvas).toHaveAttribute(
+      "data-frame-url",
+      /tease_talk_(mid|open|o)\.webp/,
+      { timeout: 4_000 }
+    );
+    await page.getByTestId("makima-test-talk-btn").click();
+
+    await page.getByTestId("makima-pose-opt-side").click();
+    await expect(liveCanvas).toHaveAttribute("data-visual-pose", "side");
+    await expect(liveCanvas).toHaveAttribute("data-motion-mask-mode", "damped");
+
+    await page.getByTestId("makima-pose-opt-idle").click();
+    await page.getByTestId("makima-pose-picker-btn").click();
+
+    // Buka & tutup drawer chat Makima (terpisah, ada Push-to-Talk Mic)
+    await page.getByTestId("makima-chat-toggle-btn").click();
+    const makimaDrawer = page.getByTestId("makima-chat-drawer");
+    await expect(makimaDrawer).toBeVisible();
+    await expect(makimaDrawer).toContainText(/Makima/i);
+    await expect(page.getByTestId("makima-ptt-mic-btn")).toBeVisible();
+    await makimaDrawer.getByRole("button", { name: /Tutup obrolan Makima/i }).click();
+    await expect(makimaDrawer).toBeHidden();
+
+    // Cek pengaturan Suara Natural, Tampilan, & Panel Terlipat Upload .vrm di Settings Studio
+    await page.getByRole("button", { name: /Buka Settings Studio/i }).click();
+    await page.getByRole("tab", { name: /Tampilan/i }).click();
+    await expect(page.getByTestId("settings-makima-section")).toBeVisible();
+    await expect(page.getByTestId("settings-test-voice-btn")).toBeVisible();
+    await expect(page.getByTestId("settings-reset-makima-pos-btn")).toBeVisible();
+    await page.getByTestId("settings-vrm-collapsible").click();
+    await expect(page.getByTestId("upload-custom-vrm-btn")).toBeVisible();
+    await page.getByRole("button", { name: /Tutup Settings Studio/i }).click();
 
     expect(pageErrors, `Page errors: ${pageErrors.join("; ")}`).toEqual([]);
     expect(

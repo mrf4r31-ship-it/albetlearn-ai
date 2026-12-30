@@ -42,11 +42,89 @@ const STOPWORDS = new Set([
   "bahwa", "agar", "secara", "yaitu", "merupakan", "tersebut", "antara", "seperti",
   "this", "that", "with", "from", "have", "were", "their", "about", "which", "into",
   "when", "where", "there", "these", "those", "been", "being", "than", "then",
+  "halaman", "page", "slide", "tahap", "persiapan", "bersama", "institut",
+  "teknologi", "universitas", "fakultas", "dosen", "semester", "tahun", "ajaran",
+  "minggu", "pertemuan", "materi", "modul", "bab", "dasar",
 ]);
+
+const PAGE_MARKER_REGEX = /^\s*\[(?:halaman|page|slide|hal\.?)\s*\d+(?:\s*[-–]\s*\d+)?\]\s*$/i;
+const INLINE_PAGE_MARKER_REGEX = /\[(?:halaman|page|slide|hal\.?)\s*\d+(?:\s*[-–]\s*\d+)?\]\s*/gi;
+
+function stripRepeatedInlineHeaders(text: string): string {
+  // Detect any 5-to-12-word phrase repeated 3+ times (classic PDF slide header/footer inline)
+  const words = text.split(/\s+/).filter(Boolean);
+  if (words.length < 40) return text;
+
+  const winSizes = [10, 8, 6, 5];
+  let result = text;
+
+  for (const size of winSizes) {
+    const tokens = result.split(/\s+/).filter(Boolean);
+    if (tokens.length < size * 3) continue;
+    const freq = new Map<string, number>();
+    for (let i = 0; i <= tokens.length - size; i++) {
+      const phrase = tokens.slice(i, i + size).join(" ");
+      if (phrase.length < 24) continue;
+      const key = phrase.toLowerCase();
+      freq.set(key, (freq.get(key) ?? 0) + 1);
+    }
+
+    const repeated = Array.from(freq.entries())
+      .filter(([, count]) => count >= 3)
+      .sort((a, b) => b[1] - a[1] || b[0].length - a[0].length)
+      .slice(0, 6);
+
+    for (const [phraseLower] of repeated) {
+      const escaped = phraseLower
+        .replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+        .replace(/\s+/g, "\\s+");
+      result = result.replace(new RegExp(escaped, "gi"), " ");
+    }
+  }
+
+  return result.replace(/[ \t]{2,}/g, " ").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+function cleanSourceBoilerplate(raw: string): string {
+  const normalized = raw.replace(/\r\n/g, "\n");
+  const lines = normalized.split("\n");
+
+  // Detect lines that repeat 3+ times across slides/pages (institutional headers/footers)
+  const lineFreq = new Map<string, number>();
+  for (const line of lines) {
+    const trimmed = line.replace(INLINE_PAGE_MARKER_REGEX, "").replace(/\s+/g, " ").trim();
+    if (trimmed.length >= 12 && trimmed.length <= 140) {
+      const key = trimmed.toLowerCase();
+      lineFreq.set(key, (lineFreq.get(key) ?? 0) + 1);
+    }
+  }
+
+  const repeatedLines = new Set<string>();
+  for (const [key, count] of lineFreq.entries()) {
+    if (count >= 3) repeatedLines.add(key);
+  }
+
+  const cleanedLines: string[] = [];
+  for (const line of lines) {
+    const stripped = line.replace(INLINE_PAGE_MARKER_REGEX, "").trim();
+    if (!stripped || PAGE_MARKER_REGEX.test(line)) continue;
+    const normKey = stripped.replace(/\s+/g, " ").toLowerCase();
+    if (repeatedLines.has(normKey)) continue;
+    cleanedLines.push(stripped);
+  }
+
+  const joined = stripRepeatedInlineHeaders(
+    cleanedLines.join("\n").replace(/\n{3,}/g, "\n\n").trim()
+  );
+  return joined.length >= 20
+    ? joined
+    : normalized.replace(INLINE_PAGE_MARKER_REGEX, " ").replace(/\s+/g, " ").trim();
+}
 
 function splitSentences(text: string): string[] {
   return text
     .replace(/\r\n/g, "\n")
+    .replace(INLINE_PAGE_MARKER_REGEX, " ")
     .split(/(?<=[.!?])\s+|\n+/)
     .map((s) => s.replace(/\s+/g, " ").trim())
     .filter((s) => s.length >= 18);
@@ -55,10 +133,11 @@ function splitSentences(text: string): string[] {
 function extractKeyTerms(text: string, limit = 6): string[] {
   const counts = new Map<string, number>();
   const words = text
+    .replace(INLINE_PAGE_MARKER_REGEX, " ")
     .replace(/[^\p{L}\p{N}\s-]/gu, " ")
     .split(/\s+/)
     .map((w) => w.trim())
-    .filter((w) => w.length >= 4 && !STOPWORDS.has(w.toLowerCase()));
+    .filter((w) => w.length >= 4 && !/^\d+$/.test(w) && !STOPWORDS.has(w.toLowerCase()));
 
   for (const word of words) {
     const key = word.toLowerCase();
@@ -71,17 +150,58 @@ function extractKeyTerms(text: string, limit = 6): string[] {
     .map(([w]) => w.charAt(0).toUpperCase() + w.slice(1));
 }
 
-function makeTitleFromText(text: string, sourceName?: string): string {
-  const firstLine = text
-    .split(/\n/)
-    .map((l) => l.replace(/^#+\s*/, "").trim())
-    .find((l) => l.length >= 4 && l.length <= 90);
-  if (firstLine) return firstLine;
-  if (sourceName) {
-    return sourceName.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim();
+function cleanFileNameToTitle(sourceName: string): string {
+  return sourceName
+    .replace(/\.[^.]+$/, "")
+    .replace(/[_]+/g, " ")
+    .replace(/\s*-\s*/g, " — ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function isLowSignalTitleLine(line: string): boolean {
+  if (!line || line.length < 4 || line.length > 90) return true;
+  if (PAGE_MARKER_REGEX.test(line)) return true;
+  if (/^\[.*\]$/.test(line)) return true;
+  if (/^\d+(\s*\/\s*\d+)?$/.test(line)) return true;
+  if (
+    /(tahap persiapan bersama|institut teknologi|universitas|fakultas|tim dosen|capaian pembelajaran|cpmk|\b20\d{2}\s*\/\s*20\d{2}\b)/i.test(
+      line
+    )
+  ) {
+    return true;
   }
+  return false;
+}
+
+function makeTitleFromText(text: string, sourceName?: string): string {
+  const cleanedSource = sourceName ? cleanFileNameToTitle(sourceName) : "";
+  if (
+    cleanedSource.length >= 4 &&
+    !/^(document|file|untitled|scan|image|img|foto|catatan|paste|notes?)\b/i.test(
+      cleanedSource
+    )
+  ) {
+    return cleanedSource.slice(0, 88);
+  }
+
+  const firstGoodLine = text
+    .split(/\n/)
+    .map((l) =>
+      l
+        .replace(INLINE_PAGE_MARKER_REGEX, "")
+        .replace(/^#+\s*/, "")
+        .trim()
+    )
+    .find((l) => !isLowSignalTitleLine(l));
+
+  if (firstGoodLine) return firstGoodLine.slice(0, 88);
+  if (cleanedSource.length >= 3) return cleanedSource.slice(0, 88);
+
   const terms = extractKeyTerms(text, 3);
-  return terms.length > 0 ? `Ringkasan Materi: ${terms.join(" & ")}` : "Modul Belajar Adaptif";
+  return terms.length > 0
+    ? `Ringkasan Materi: ${terms.join(" & ")}`
+    : "Modul Belajar Adaptif";
 }
 
 function buildClozeText(sentence: string, keyword: string): string {
@@ -125,10 +245,11 @@ export function generateOfflineModuleOutput(params: {
 }): ModuleOutput {
   const { settings, sourceName, subjectDomain = "conceptual" } = params;
   const rawText = (params.textContent || "").trim();
+  const cleanedRawText = rawText.length >= 20 ? cleanSourceBoilerplate(rawText) : rawText;
 
   const effectiveText =
-    rawText.length >= 20
-      ? rawText
+    cleanedRawText.length >= 20
+      ? cleanedRawText
       : `Catatan visual dari ${sourceName || "gambar catatan"}. Materi ini mencakup konsep inti, definisi utama, hubungan sebab-akibat antar bagian, penerapan praktis pada soal ujian, dan poin evaluasi pemahaman mandiri.`;
 
   const isEnglish = settings.extraction.language === "en";
@@ -137,7 +258,7 @@ export function generateOfflineModuleOutput(params: {
   // Split into sections by paragraphs/headings first, falling back to sentence groups
   const rawBlocks = effectiveText
     .split(/\n{2,}|(?=^#{1,3}\s)/m)
-    .map((b) => b.replace(/\s+/g, " ").trim())
+    .map((b) => b.replace(INLINE_PAGE_MARKER_REGEX, " ").replace(/\s+/g, " ").trim())
     .filter((b) => b.length >= 25);
 
   const sentences = splitSentences(effectiveText);
@@ -168,20 +289,43 @@ export function generateOfflineModuleOutput(params: {
 
   // Ensure at least 4 nodes for a meaningful DAG
   while (chunks.length < 4) {
-    const baseTerm = extractKeyTerms(effectiveText, 4)[chunks.length] || `Topik ${chunks.length + 1}`;
+    const baseTerm = extractKeyTerms(effectiveText, 6)[chunks.length] || `Topik ${chunks.length + 1}`;
     chunks.push(
       `Pendalaman konsep ${baseTerm} dalam konteks ${title} beserta penerapannya pada situasi ujian.`
     );
   }
 
+  const usedNodeTitles = new Set<string>();
   const nodes = chunks.map((chunk, idx) => {
-    const terms = extractKeyTerms(chunk, 3);
+    const terms = extractKeyTerms(chunk, 6);
     const headingMatch = chunk.match(/^#+\s*([^.\n]{4,60})/);
-    const nodeTitle =
-      headingMatch?.[1]?.trim() ||
-      (terms.length >= 2
-        ? `${terms[0]} & ${terms[1]}`
-        : terms[0] || `${isEnglish ? "Concept" : "Konsep"} ${idx + 1}`);
+    const rawHeading = headingMatch?.[1]?.replace(INLINE_PAGE_MARKER_REGEX, "").trim();
+
+    let candidateTitle =
+      rawHeading && !isLowSignalTitleLine(rawHeading)
+        ? rawHeading
+        : terms.length >= 2
+          ? `${terms[0]} & ${terms[1]}`
+          : terms[0] || `${isEnglish ? "Concept" : "Konsep"} ${idx + 1}`;
+
+    // Guarantee unique, descriptive island titles (never duplicate "Persiapan & Teknologi" x3!)
+    if (usedNodeTitles.has(candidateTitle.toLowerCase())) {
+      const altPair =
+        terms.length >= 3
+          ? `${terms[0]} & ${terms[2]}`
+          : terms.length >= 4
+            ? `${terms[1]} & ${terms[3]}`
+            : null;
+      if (altPair && !usedNodeTitles.has(altPair.toLowerCase())) {
+        candidateTitle = altPair;
+      } else {
+        const altSingle = terms.find((t) => !usedNodeTitles.has(t.toLowerCase()));
+        candidateTitle = altSingle
+          ? `${altSingle} (${isEnglish ? "Part" : "Bagian"} ${idx + 1})`
+          : `${candidateTitle} (${idx + 1})`;
+      }
+    }
+    usedNodeTitles.add(candidateTitle.toLowerCase());
 
     const blockSentences = splitSentences(chunk);
     const microLesson =
@@ -194,10 +338,10 @@ export function generateOfflineModuleOutput(params: {
 
     return {
       id: `node-${idx + 1}`,
-      title: nodeTitle.slice(0, 72),
+      title: candidateTitle.slice(0, 72),
       microLesson,
       workedExample: formatWorkedExampleByDomain(
-        nodeTitle,
+        candidateTitle,
         exampleSnippet,
         subjectDomain
       ),
@@ -206,24 +350,64 @@ export function generateOfflineModuleOutput(params: {
     };
   });
 
-  // Build acyclic prerequisite DAG (foundation -> branching -> synthesis)
+  // Build branching Adventure Archipelago DAG (root -> parallel tiers of 2-3 -> capstone Boss Gate)
   const edges: ModuleOutput["edges"] = [];
   const defaultFire = settings.cognitive
     ? Number((settings.cognitive.fireCreditWeight / 100).toFixed(2))
     : 0.35;
+  const fireWeight = Math.min(1, Math.max(0.2, defaultFire));
 
-  for (let i = 1; i < nodes.length; i++) {
-    const prereqIndex = i <= 2 ? 0 : Math.max(0, i - 2);
-    edges.push({
-      source: nodes[prereqIndex].id,
-      target: nodes[i].id,
-      fireWeight: Math.min(1, Math.max(0.2, defaultFire)),
-    });
-    if (i >= 3 && i - 1 !== prereqIndex) {
+  if (nodes.length <= 4) {
+    for (let i = 1; i < nodes.length; i++) {
       edges.push({
-        source: nodes[i - 1].id,
+        source: nodes[i === nodes.length - 1 && nodes.length === 4 ? 1 : 0].id,
         target: nodes[i].id,
+        fireWeight,
+      });
+    }
+    if (nodes.length === 4) {
+      edges.push({
+        source: nodes[2].id,
+        target: nodes[3].id,
         fireWeight: 0.3,
+      });
+    }
+  } else {
+    // Tier 0: root (index 0)
+    // Middle tiers: rows of 3 islands; Final node: capstone Boss Gate converging from last tier
+    const middleEnd = nodes.length - 1;
+    const tierWidth = nodes.length >= 7 ? 3 : 2;
+    const tiers: number[][] = [[0]];
+    for (let idx = 1; idx < middleEnd; idx += tierWidth) {
+      const tier: number[] = [];
+      for (let k = idx; k < Math.min(middleEnd, idx + tierWidth); k++) {
+        tier.push(k);
+      }
+      tiers.push(tier);
+    }
+    tiers.push([middleEnd]);
+
+    for (let t = 1; t < tiers.length; t++) {
+      const prevTier = tiers[t - 1];
+      const currTier = tiers[t];
+      currTier.forEach((targetIdx, pos) => {
+        if (t === tiers.length - 1) {
+          // Capstone Boss Gate converges from previous tier branches
+          prevTier.forEach((srcIdx) => {
+            edges.push({
+              source: nodes[srcIdx].id,
+              target: nodes[targetIdx].id,
+              fireWeight,
+            });
+          });
+        } else {
+          const parentIdx = prevTier[pos % prevTier.length];
+          edges.push({
+            source: nodes[parentIdx].id,
+            target: nodes[targetIdx].id,
+            fireWeight,
+          });
+        }
       });
     }
   }
@@ -394,6 +578,10 @@ export function generateOfflineQuizBatch(params: {
     existingQuestions.map((q) => q.trim().toLowerCase())
   );
 
+  if (!Array.isArray(weakNodes) || weakNodes.length === 0) {
+    return [];
+  }
+
   const results: OfflineQuizItem[] = [];
   for (let i = 0; i < count; i++) {
     const node = weakNodes[i % weakNodes.length];
@@ -432,19 +620,38 @@ export function generateOfflineQuizBatch(params: {
 
     if (type === "pilihan_ganda") {
       const correct = variant % 2 === 1 && node.workedExample ? exampleSnippet : coreSnippet;
-      const distractors = [
-        otherNodes[variant % Math.max(1, otherNodes.length)]?.microLesson
-          .slice(0, 140)
-          .trim() ||
-          `Kebalikan dari prinsip ${node.title} tanpa mempertimbangkan prasyarat utamanya.`,
-        otherNodes[(variant + 1) % Math.max(1, otherNodes.length)]?.microLesson
-          .slice(0, 140)
-          .trim() ||
-          `Pendekatan pasif yang mengabaikan mekanisme inti pada ${node.title}.`,
+      const fallbackDistractors = [
+        isEn
+          ? `The opposite of "${node.title}" ignoring its core prerequisite.`
+          : `Kebalikan dari prinsip ${node.title} tanpa mempertimbangkan prasyarat utamanya.`,
+        isEn
+          ? `A passive approach that bypasses the core mechanism of "${node.title}".`
+          : `Pendekatan pasif yang mengabaikan mekanisme inti pada ${node.title}.`,
         isEn
           ? `A surface assumption that separates "${node.title}" from its core mechanism (case #${variant + 1}).`
           : `Asumsi permukaan yang memisahkan "${node.title}" dari syarat dan mekanisme utamanya.`,
       ];
+
+      const candidateDistractors = [
+        ...otherNodes.map((n) => n.microLesson.slice(0, 140).trim()),
+        ...fallbackDistractors,
+      ];
+      const seenOpts = new Set<string>([correct.toLowerCase()]);
+      const distractors: string[] = [];
+      for (const cand of candidateDistractors) {
+        if (distractors.length >= 3) break;
+        const norm = cand.toLowerCase();
+        if (!cand || seenOpts.has(norm)) continue;
+        seenOpts.add(norm);
+        distractors.push(cand);
+      }
+      while (distractors.length < 3) {
+        distractors.push(
+          isEn
+            ? `Unrelated interpretation #${distractors.length + 1} for "${node.title}".`
+            : `Interpretasi alternatif #${distractors.length + 1} yang tidak sesuai mekanisme "${node.title}".`
+        );
+      }
 
       const allOpts = [correct, ...distractors];
       const shift = i % 4;
@@ -853,6 +1060,24 @@ export function generateOfflineChatReply(params: {
 
   const isEn = language === "en";
   const qLower = message.toLowerCase();
+
+  // 0. App creator, developer & social media inquiry
+  if (
+    /(siapa.*(buat|bikin|cipta|develop|pengembang|pembuat|pencipta|founder|owner|punya)|yang (nyiptain|menciptakan|bikin|buat|mengembangkan)|creator|developer|instagram|\big\b|tiktok|sosmed|sosial media)/i.test(
+      qLower
+    )
+  ) {
+    return {
+      reply: isEn
+        ? `> **Developer:** **Albertus Farel Raditia Lukito**\n> **Instagram:** [@albert_disini](https://www.instagram.com/albert_disini?utm_source=qr)\n> **TikTok:** [@ghost_hanma1](https://www.tiktok.com/@ghost_hanma1)\n\n**AlbetLearn.ai** was created and developed by **Albertus Farel Raditia Lukito** as an adaptive offline-first AI learning platform.`
+        : `> **Developer:** **Albertus Farel Raditia Lukito**\n> **Instagram:** [@albert_disini](https://www.instagram.com/albert_disini?utm_source=qr)\n> **TikTok:** [@ghost_hanma1](https://www.tiktok.com/@ghost_hanma1)\n\nAplikasi **AlbetLearn.ai** diciptakan dan dikembangkan oleh **Albertus Farel Raditia Lukito** sebagai platform belajar AI adaptif offline-first.`,
+      suggestedFollowUps: [
+        "Jelaskan konsep utama modul ini",
+        "Buat ringkasan 5 baris",
+        "Beri contoh soal latihan",
+      ],
+    };
+  }
 
   // 1. 5-line summary request
   if (/(ringkas|5 baris|rangkum|summary|summarize)/i.test(qLower)) {

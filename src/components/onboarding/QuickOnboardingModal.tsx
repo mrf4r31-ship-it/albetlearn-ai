@@ -94,6 +94,22 @@ export function QuickOnboardingModal() {
     setOpen(false);
   };
 
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        try {
+          window.localStorage.setItem(ONBOARDING_STORAGE_KEY, "1");
+        } catch {
+          // Ignore storage errors
+        }
+        setOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open]);
+
   const handleChooseGoal = (goal: OnboardingGoalId) => {
     if (goal === "exam") {
       applyPreset("kebut_ujian");
@@ -126,7 +142,7 @@ export function QuickOnboardingModal() {
         onClick={markDone}
         className="fixed inset-0 bg-black/70 backdrop-blur-[2px]"
       />
-      <div className="relative z-10 w-full max-w-xl rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-panel)] p-5 sm:p-6 shadow-2xl space-y-5">
+      <div className="relative z-10 max-h-[90dvh] w-full max-w-xl overflow-y-auto rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-panel)] p-5 sm:p-6 shadow-2xl space-y-5">
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-start gap-3">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--border-strong)] bg-[var(--accent-bg)] text-[var(--accent-fg)]">

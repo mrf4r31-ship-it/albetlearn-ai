@@ -3,21 +3,23 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
+  Archive,
+  ArchiveRestore,
   BookOpen,
   Camera,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   ClipboardPaste,
   Cloud,
   Cpu,
   FileImage,
   FileText,
-  FileUp,
-  Layers,
+  GitMerge,
   Link2,
-  ListChecks,
   Loader2,
   LogIn,
-  Network,
+  MoreHorizontal,
   Pencil,
   Share2,
   SlidersHorizontal,
@@ -36,9 +38,17 @@ import {
 import {
   appendSourceToModuleInDb,
   deleteModuleCascade,
+  mergeModulesInDb,
   saveModuleOutputToDb,
   updateModuleMetadata,
+  type SaveModuleOptions,
 } from "@/lib/db/modulePersistence";
+import {
+  findDuplicateModulePairs,
+  findSimilarModule,
+  type SimilarModuleMatch,
+} from "@/lib/db/moduleSimilarity";
+import { NextStepBar } from "@/components/common/NextStepBar";
 import {
   exportSingleModulePack,
   importSingleModulePack,
@@ -75,9 +85,30 @@ import {
 } from "@/lib/parsers/document";
 import type { SettingsTabId } from "@/lib/modes";
 import { useSettingsStore } from "@/store/useSettingsStore";
+import { useCompanionStore } from "@/store/useCompanionStore";
 
-type InputTab = "file" | "paste" | "image" | "url";
+type InputTab = "file" | "url" | "paste" | "image" | "topic";
+type TopicLevel = "pemula" | "menengah" | "lanjutan";
 type ExtractionStage = "idle" | "parsing" | "ai" | "saving" | "done" | "error";
+
+const TOPIC_QUICK_IDEAS = [
+  {
+    label: "Termodinamika & Entropi",
+    focus: "Hukum 0–2 Termodinamika, mesin kalor, dan contoh hitungan UTS.",
+  },
+  {
+    label: "React Hooks & Lifecycle",
+    focus: "useState, useEffect, useMemo, jebakan re-render, dan best practice.",
+  },
+  {
+    label: "Sistem Saraf Manusia",
+    focus: "Neuron, potensial aksi, sinapsis, neurotransmiter, dan sistem saraf pusat.",
+  },
+  {
+    label: "Dasar Laporan Keuangan",
+    focus: "Neraca, laba rugi, arus kas, dan cara membaca rasio keuangan inti.",
+  },
+] as const;
 
 const MAX_CLOUD_FILE_BYTES = 10 * 1024 * 1024; // 10MB
 
@@ -242,6 +273,8 @@ export function UploadHub({
   );
   const [pdfStartPage, setPdfStartPage] = useState(1);
   const [pdfEndPage, setPdfEndPage] = useState(15);
+  const [pdfStartInput, setPdfStartInput] = useState("1");
+  const [pdfEndInput, setPdfEndInput] = useState("15");
   const [ocrInfoNote, setOcrInfoNote] = useState<string | null>(null);
 
   // Paste Text state
@@ -251,13 +284,32 @@ export function UploadHub({
   // Link URL (YouTube / Web Article) state
   const [urlInput, setUrlInput] = useState("");
 
+  // Topic-to-Module Generator state (Belajar dari Nol tanpa upload file)
+  const [topicTitle, setTopicTitle] = useState("");
+  const [topicLevel, setTopicLevel] = useState<TopicLevel>("menengah");
+  const [topicFocus, setTopicFocus] = useState("");
+
   // Step-by-Step Solver & Module Share Import state
   const [solverOpen, setSolverOpen] = useState(false);
   const [shareFeedback, setShareFeedback] = useState<string | null>(null);
   const shareImportInputRef = useRef<HTMLInputElement>(null);
 
-  // Multi-Source Target: "" creates a new module; otherwise merges into existing module
+  // Multi-Source Target & Collapsible Opsi Lanjutan (default folded, domain = Auto)
   const [appendTargetModuleId, setAppendTargetModuleId] = useState<string>("");
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+
+  // Duplicate module detection modal & Saved module organize mode
+  const [pendingDuplicate, setPendingDuplicate] = useState<{
+    match: SimilarModuleMatch;
+    moduleOutput: ModuleOutput;
+    saveOpts: SaveModuleOptions;
+    originalFile?: File | null;
+    meta?: IngestApiResponsePayload["meta"];
+  } | null>(null);
+  const [resolvingDuplicate, setResolvingDuplicate] = useState(false);
+  const [manageMode, setManageMode] = useState(false);
+  const [showArchived, setShowArchived] = useState(false);
+  const [mergingDuplicates, setMergingDuplicates] = useState(false);
 
   // Image / Camera state (supports up to 5 multi-page photos)
   const [selectedImageFile, setSelectedImageFile] = useState<File | null>(null);
@@ -272,12 +324,15 @@ export function UploadHub({
   const [progressPercent, setProgressPercent] = useState(0);
   const [statusMessage, setStatusMessage] = useState("");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [truncatedNotice, setTruncatedNotice] = useState<string | null>(null);
   const [lastCreatedModule, setLastCreatedModule] =
     useState<StudyModule | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<StudyModule | null>(null);
   const [deletingModule, setDeletingModule] = useState(false);
   const [editTarget, setEditTarget] = useState<StudyModule | null>(null);
+  const [openMenuModId, setOpenMenuModId] = useState<string | null>(null);
 
+  const ingestAbortRef = useRef<AbortController | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
@@ -398,12 +453,13 @@ export function UploadHub({
       try {
         const info = await inspectPdfFile(file);
         setPdfInspection(info);
+        const initialEnd = info.requiresPageSelection
+          ? Math.min(info.numPages, PDF_PAGE_PICKER_THRESHOLD)
+          : info.numPages;
         setPdfStartPage(1);
-        setPdfEndPage(
-          info.requiresPageSelection
-            ? Math.min(info.numPages, PDF_PAGE_PICKER_THRESHOLD)
-            : info.numPages
-        );
+        setPdfEndPage(initialEnd);
+        setPdfStartInput("1");
+        setPdfEndInput(String(initialEnd));
         setStage("idle");
         setProgressPercent(0);
         setStatusMessage("");
@@ -447,6 +503,7 @@ export function UploadHub({
     imageDataUrls?: string[];
     imageMimeType?: string;
     pageRangeLabel?: string;
+    isTopicGenerator?: boolean;
     ocrPageCount?: number;
     originalFile?: File | null;
   }) => {
@@ -455,7 +512,9 @@ export function UploadHub({
     setStatusMessage(
       payload.ocrPageCount
         ? `Memproses OCR Gemini Vision pada ${payload.ocrPageCount} halaman PDF scan...`
-        : "Mengekstrak DAG konsep, flashcard FSRS, kuis diagnosis & cram H-1..."
+        : payload.isTopicGenerator
+          ? `Merancang kurikulum, alur bertahap, flashcard & kuis untuk "${payload.sourceName || "topik Anda"}"...`
+          : "Mengekstrak DAG konsep, flashcard FSRS, kuis diagnosis & cram H-1..."
     );
 
     const effectiveDomain = resolveEffectiveSubjectDomain(
@@ -467,9 +526,15 @@ export function UploadHub({
       "ingest"
     );
 
+    ingestAbortRef.current?.abort();
+    const controller = new AbortController();
+    ingestAbortRef.current = controller;
+    setTruncatedNotice(null);
+
     const response = await fetch("/api/ai/ingest", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      signal: controller.signal,
       body: JSON.stringify({
         sourceType: payload.sourceType,
         sourceName: payload.sourceName,
@@ -478,6 +543,7 @@ export function UploadHub({
         imageDataUrls: payload.imageDataUrls,
         imageMimeType: payload.imageMimeType,
         pageRangeLabel: payload.pageRangeLabel,
+        isTopicGenerator: payload.isTopicGenerator,
         subjectDomain: effectiveDomain,
         subjectInstruction,
         settings: {
@@ -515,7 +581,7 @@ export function UploadHub({
         : "Menyimpan modul ke AlbetLearnDB..."
     );
 
-    const saveOpts = {
+    const saveOpts: SaveModuleOptions = {
       sourceType: payload.sourceType,
       sourceName: payload.sourceName,
       sourceText: payload.textContent,
@@ -531,42 +597,88 @@ export function UploadHub({
       masteryGating: cognitive.masteryGating,
     };
 
-    const saved = appendTargetModuleId
+    // Detect similar existing module (>= 65% Jaccard similarity) when creating a new module
+    if (!appendTargetModuleId) {
+      const similar = findSimilarModule(
+        [json.module.title, payload.sourceName ?? ""].filter(Boolean),
+        modules,
+        0.65
+      );
+      if (similar) {
+        setPendingDuplicate({
+          match: similar,
+          moduleOutput: json.module,
+          saveOpts,
+          originalFile: payload.originalFile,
+          meta: json.meta,
+        });
+        setStage("idle");
+        setProgressPercent(0);
+        setStatusMessage("");
+        return;
+      }
+    }
+
+    await finalizeModuleSave({
+      targetMergeModuleId: appendTargetModuleId || null,
+      moduleOutput: json.module,
+      saveOpts,
+      originalFile: payload.originalFile,
+      meta: json.meta,
+    });
+  };
+
+  const finalizeModuleSave = async (params: {
+    targetMergeModuleId: string | null;
+    moduleOutput: ModuleOutput;
+    saveOpts: SaveModuleOptions;
+    originalFile?: File | null;
+    meta?: IngestApiResponsePayload["meta"];
+  }) => {
+    setStage("saving");
+    setProgressPercent(88);
+    setStatusMessage(
+      params.targetMergeModuleId
+        ? "Menggabungkan sumber baru ke modul terpilih..."
+        : "Menyimpan modul ke AlbetLearnDB..."
+    );
+
+    const saved = params.targetMergeModuleId
       ? await appendSourceToModuleInDb(
-          appendTargetModuleId,
-          json.module,
-          saveOpts
+          params.targetMergeModuleId,
+          params.moduleOutput,
+          params.saveOpts
         )
-      : await saveModuleOutputToDb(json.module, saveOpts);
+      : await saveModuleOutputToDb(params.moduleOutput, params.saveOpts);
 
     // Archive original file in Supabase Storage (`module-files`) for logged-in users (<=10MB)
     if (
       user &&
-      payload.originalFile &&
-      (payload.sourceType === "pdf" ||
-        payload.sourceType === "docx" ||
-        payload.sourceType === "pptx" ||
-        payload.sourceType === "image")
+      params.originalFile &&
+      (params.saveOpts.sourceType === "pdf" ||
+        params.saveOpts.sourceType === "docx" ||
+        params.saveOpts.sourceType === "pptx" ||
+        params.saveOpts.sourceType === "image")
     ) {
       void uploadOriginalFileInBackground({
         userId: user.id,
         moduleId: saved.id,
-        file: payload.originalFile,
+        file: params.originalFile,
       });
     }
 
     await onModulesChanged(saved.id);
-    if (json.meta) {
+    if (params.meta) {
       setAiStatus((prev) => ({
         connected: prev?.connected ?? true,
         ready: true,
         modeLabel: prev?.modeLabel ?? "AI Siap Digunakan",
-        activeProvider: json.meta!.engineUsed,
+        activeProvider: params.meta!.engineUsed,
         engineLabel: prev?.engineLabel ?? "AI Siap Digunakan",
-        provider: json.meta!.engineUsed,
-        isGuest: json.meta!.isGuest,
-        quotaRemaining: json.meta!.quotaRemaining,
-        quotaLimit: json.meta!.quotaLimit,
+        provider: params.meta!.engineUsed,
+        isGuest: params.meta!.isGuest,
+        quotaRemaining: params.meta!.quotaRemaining,
+        quotaLimit: params.meta!.quotaLimit,
       }));
     } else {
       void fetchAiStatus();
@@ -575,11 +687,73 @@ export function UploadHub({
     setLastCreatedModule(saved);
     setStage("done");
     setProgressPercent(100);
-    setStatusMessage(
-      json.meta?.cached
-        ? `Modul "${saved.title}" dimuat instan dari cache & disimpan ke AlbetLearnDB.`
-        : `Modul "${saved.title}" berhasil diproses & disimpan ke AlbetLearnDB.`
+    if ((params.meta as { truncated?: boolean } | undefined)?.truncated) {
+      setTruncatedNotice(
+        "Dokumen melebihi 36.000 karakter sehingga dipadatkan otomatis. Gunakan pemilih rentang halaman atau gabungkan bab berikutnya ke modul ini agar semua detail ikut terproses."
+      );
+    }
+    void useCompanionStore.getState().triggerReaction(
+      "upload_done",
+      { moduleTitle: saved.title },
+      { force: true }
     );
+    setStatusMessage(
+      params.targetMergeModuleId
+        ? `Sumber baru berhasil digabungkan ke modul "${saved.title}".`
+        : params.meta?.cached
+          ? `Modul "${saved.title}" dimuat instan dari cache & disimpan ke AlbetLearnDB.`
+          : `Modul "${saved.title}" berhasil diproses & disimpan ke AlbetLearnDB.`
+    );
+  };
+
+  const handleResolveDuplicate = async (choice: "merge" | "new" | "cancel") => {
+    if (!pendingDuplicate || resolvingDuplicate) return;
+    if (choice === "cancel") {
+      setPendingDuplicate(null);
+      return;
+    }
+    setResolvingDuplicate(true);
+    const snapshot = pendingDuplicate;
+    setPendingDuplicate(null);
+    try {
+      await finalizeModuleSave({
+        targetMergeModuleId: choice === "merge" ? snapshot.match.module.id : null,
+        moduleOutput: snapshot.moduleOutput,
+        saveOpts: snapshot.saveOpts,
+        originalFile: snapshot.originalFile,
+        meta: snapshot.meta,
+      });
+    } catch (err) {
+      setStage("error");
+      setErrorMessage(
+        err instanceof Error ? err.message : "Gagal menyimpan modul."
+      );
+    } finally {
+      setResolvingDuplicate(false);
+    }
+  };
+
+  const handleMergeDuplicatePairs = async () => {
+    const pairs = findDuplicateModulePairs(modules, 0.65);
+    if (pairs.length === 0 || mergingDuplicates) return;
+    setMergingDuplicates(true);
+    try {
+      for (const pair of pairs) {
+        await mergeModulesInDb(pair.primary.id, pair.duplicate.id);
+      }
+      await onModulesChanged();
+      setShareFeedback(
+        `${pairs.length} pasangan modul duplikat berhasil digabungkan dengan rapi.`
+      );
+      window.setTimeout(() => setShareFeedback(null), 4000);
+    } finally {
+      setMergingDuplicates(false);
+    }
+  };
+
+  const handleToggleArchiveModule = async (mod: StudyModule) => {
+    await updateModuleMetadata(mod.id, { archived: !mod.archived });
+    await onModulesChanged();
   };
 
   const handleExtractFile = async () => {
@@ -682,6 +856,53 @@ export function UploadHub({
       setStage("error");
       setErrorMessage(
         err instanceof Error ? err.message : "Gagal memproses teks materi."
+      );
+    }
+  };
+
+  const handleGenerateFromTopic = async () => {
+    if (isBusy) return;
+    resetFeedback();
+
+    const cleanTopic = topicTitle.trim();
+    if (cleanTopic.length < 3) {
+      setStage("error");
+      setErrorMessage(
+        "Masukkan nama topik yang ingin dipelajari (minimal 3 karakter)."
+      );
+      return;
+    }
+
+    const levelDescription =
+      topicLevel === "pemula"
+        ? "Pemula dari nol — mulai dari intuisi paling dasar, definisi sederhana, analogi sehari-hari, dan contoh bertahap."
+        : topicLevel === "lanjutan"
+          ? "Lanjutan / HOTS — bahas mekanisme mendalam, analisis kasus kompleks, edge-case, dan soal penalaran tingkat tinggi."
+          : "Menengah / Siap Ujian — seimbangkan fondasi konsep, rumus/penerapan inti, dan jebakan soal yang paling sering muncul di ujian.";
+
+    const structuredBrief = [
+      `TOPIK PEMBELAJARAN: ${cleanTopic}`,
+      `LEVEL TARGET: ${levelDescription}`,
+      topicFocus.trim()
+        ? `FOKUS / SILABUS / TUJUAN PENGGUNA: ${topicFocus.trim()}`
+        : "FOKUS: Susun kurikulum inti paling esensial, urut dari prasyarat fondasi sampai konsep terapan dan soal latihan ujian.",
+      "",
+      "Susun modul belajar lengkap berisi peta prasyarat konsep (DAG), penjelasan inti + contoh nyata tiap konsep, kartu Flashcard FSRS atomik, soal Kuis diagnosis beserta pembahasan, lembar cram H-1, dan jembatan keledai (mnemonik).",
+    ].join("\n");
+
+    try {
+      await runAiIngest({
+        sourceType: "text",
+        sourceName: cleanTopic,
+        textContent: structuredBrief,
+        isTopicGenerator: true,
+      });
+    } catch (err) {
+      setStage("error");
+      setErrorMessage(
+        err instanceof Error
+          ? err.message
+          : "Gagal membuat modul dari topik ini."
       );
     }
   };
@@ -865,122 +1086,72 @@ export function UploadHub({
   ).sort((a, b) => a.localeCompare(b));
 
   const activeModesCount = Object.values(learningModes).filter(Boolean).length;
+  const activeModulesList = modules.filter((m) => !m.archived);
+  const archivedModulesList = modules.filter((m) => Boolean(m.archived));
+  const displayedModules = showArchived ? archivedModulesList : activeModulesList;
+  const duplicatePairs = findDuplicateModulePairs(activeModulesList, 0.65);
 
   return (
-    <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-6 px-4 py-6 sm:px-8 sm:py-8">
-      {/* Header + Calm Zero-Config AI Status + Instant Demo CTA */}
-      <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-5 sm:p-6">
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-          <div className="flex items-start gap-3.5">
-            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[var(--border-strong)] bg-[var(--accent-bg)] text-[var(--accent-fg)]">
-              <FileUp className="h-5 w-5" />
-            </div>
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <h1 className="text-xl font-bold tracking-tight text-[var(--text-primary)] sm:text-2xl">
-                  Upload Hub & Ingesti AI
-                </h1>
-                {aiStatus && (
-                  <span className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-2.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--text-secondary)]">
-                    <span
-                      className="h-1.5 w-1.5 rounded-full"
-                      style={{ backgroundColor: "var(--status-ok)" }}
-                    />
-                    {aiStatus.modeLabel ??
-                      (aiStatus.isGuest ? "Mode Tamu" : "AI Siap Digunakan")}{" "}
-                    · Sisa {aiStatus.quotaRemaining}/{aiStatus.quotaLimit}
-                  </span>
-                )}
-              </div>
-              <p className="mt-1 text-sm text-[var(--text-secondary)]">
-                Unggah PDF (teks maupun scan OCR), DOCX, slide PPTX, TXT/MD,
-                tempel teks, atau foto catatan untuk dipecah otomatis menjadi DAG
-                konsep, flashcard FSRS, kuis, dan ringkasan Cram H-1.
-              </p>
-
-              {!user && (
-                <button
-                  type="button"
-                  onClick={() => openAuthModal("login")}
-                  className="mt-2 inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)] hover:underline"
-                >
-                  <LogIn className="h-3.5 w-3.5" />
-                  <span>
-                    Login Google untuk kuota AI lebih besar (40/hari) &
-                    sinkronisasi cloud
-                  </span>
-                </button>
-              )}
-            </div>
+    <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-5 px-4 py-5 sm:px-8 sm:py-6">
+      {/* Clean Header + 2 Secondary Buttons (Muat Demo, Bedah Soal) */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-xl font-bold tracking-tight text-[var(--text-primary)] sm:text-2xl">
+              Unggah Materi
+            </h1>
+            {aiStatus && (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2.5 py-0.5 font-mono text-[10px] font-medium text-[var(--text-secondary)]">
+                <span
+                  className="h-1.5 w-1.5 rounded-full"
+                  style={{ backgroundColor: "var(--status-ok)" }}
+                />
+                <span>
+                  {aiStatus.quotaRemaining}/{aiStatus.quotaLimit} kuota
+                </span>
+              </span>
+            )}
           </div>
-
-          <div className="flex flex-wrap shrink-0 items-center gap-2">
-            <button
-              type="button"
-              data-testid="open-step-solver-btn"
-              onClick={() => setSolverOpen(true)}
-              className="game-btn-cyan inline-flex items-center justify-center gap-1.5 rounded-xl px-3.5 py-2.5 text-xs font-extrabold"
-            >
-              <Wrench className="h-3.5 w-3.5" />
-              <span>Bedah Soal Step-by-Step</span>
-            </button>
-            <button
-              type="button"
-              disabled={isBusy}
-              onClick={() => void handleLoadDemoModule()}
-              className="game-btn-primary inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-black disabled:opacity-50"
-            >
-              <Sparkles className="h-4 w-4" />
-              <span>Muat Modul Demo Instan</span>
-            </button>
-          </div>
+          <p className="mt-1 text-sm text-[var(--text-secondary)] line-clamp-1">
+            Ubah PDF, slide PPTX, link YouTube, teks, foto catatan — atau cukup ketik topik untuk dibuatkan modul belajar otomatis.
+          </p>
         </div>
 
-        {/* Active Settings Strip */}
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-3.5 py-2.5 text-xs">
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[var(--text-secondary)]">
-            <span className="inline-flex items-center gap-1.5 font-mono text-[11px]">
-              <Cpu className="h-3.5 w-3.5 text-[var(--text-muted)]" />
-              <strong className="text-[var(--text-primary)] uppercase">
-                {extraction.depth}
-              </strong>
-              · {extraction.language.toUpperCase()}
-            </span>
-            <span>
-              Target:{" "}
-              <strong className="font-mono text-[var(--text-primary)]">
-                {extraction.targetNodeCount}
-              </strong>{" "}
-              node ·{" "}
-              <strong className="font-mono text-[var(--text-primary)]">
-                {learningModes.recall || learningModes.cram
-                  ? extraction.targetCardCount
-                  : 0}
-              </strong>{" "}
-              kartu ·{" "}
-              <strong className="font-mono text-[var(--text-primary)]">
-                {learningModes.quiz ? session.quizQuestionCount : 0}
-              </strong>{" "}
-              soal
-            </span>
-            <span>
-              Mode aktif:{" "}
-              <strong className="font-mono text-[var(--text-primary)]">
-                {activeModesCount}/5
-              </strong>
-            </span>
-          </div>
-
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => onOpenSettings("extraction")}
-            className="inline-flex items-center gap-1.5 font-semibold text-[var(--text-primary)] hover:underline"
+            disabled={isBusy}
+            onClick={() => void handleLoadDemoModule()}
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-panel)] px-3.5 py-2 text-xs font-semibold text-[var(--text-primary)] transition-colors hover:border-[#38BDF8] disabled:opacity-50"
           >
-            <SlidersHorizontal className="h-3.5 w-3.5" />
-            <span>Ubah di Settings</span>
+            <Sparkles className="h-3.5 w-3.5 text-[#38BDF8]" />
+            <span>Muat Demo</span>
+          </button>
+          <button
+            type="button"
+            data-testid="open-step-solver-btn"
+            onClick={() => setSolverOpen(true)}
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-3.5 py-2 text-xs font-semibold text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+          >
+            <Wrench className="h-3.5 w-3.5 text-[#38BDF8]" />
+            <span>Bedah Soal</span>
           </button>
         </div>
-      </section>
+      </div>
+
+      {!user && (
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-4 py-2.5 text-xs text-[var(--text-secondary)]">
+          <span>Login Google untuk kuota AI 40/hari dan sinkronisasi otomatis.</span>
+          <button
+            type="button"
+            onClick={() => openAuthModal("login")}
+            className="inline-flex shrink-0 items-center gap-1 font-semibold text-[#38BDF8] hover:underline"
+          >
+            <LogIn className="h-3.5 w-3.5" />
+            <span>Masuk</span>
+          </button>
+        </div>
+      )}
 
       {/* Inline Diagnostic Test when chosen after module creation */}
       {diagnosticModule && (
@@ -1000,68 +1171,20 @@ export function UploadHub({
         />
       )}
 
-      {/* Input Tabs + Ingestion Form */}
+      {/* Input Tabs (File | Link | Teks | Foto | Topik AI) + Roomy Dropzone + Folded Opsi Lanjutan */}
       <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-5 sm:p-6">
-        {/* Compact Unified Options Row: Subject Profile + Multi-Source Target */}
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-3 py-2">
-          <div className="flex items-center gap-1.5 overflow-x-auto py-0.5">
-            <span className="shrink-0 font-mono text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)] mr-1">
-              Bidang:
-            </span>
-            {SUBJECT_DOMAIN_ORDER.map((domainId) => {
-              const prof = SUBJECT_PROFILES[domainId];
-              const active = selectedDomain === domainId;
-              return (
-                <button
-                  key={domainId}
-                  type="button"
-                  title={prof.description}
-                  onClick={() => setSelectedDomain(domainId)}
-                  className={`shrink-0 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
-                    active
-                      ? "border-[var(--accent-bg)] bg-[var(--accent-bg)] text-[var(--accent-fg)]"
-                      : "border-transparent bg-[var(--surface-panel)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
-                  }`}
-                >
-                  {prof.shortLabel}
-                </button>
-              );
-            })}
-          </div>
-
-          {modules.length > 0 && (
-            <div className="flex items-center gap-1.5">
-              <span className="font-mono text-[10px] font-bold uppercase text-[var(--highlight)]">
-                Simpan:
-              </span>
-              <select
-                aria-label="Tujuan Ekstraksi Modul"
-                value={appendTargetModuleId}
-                onChange={(e) => setAppendTargetModuleId(e.target.value)}
-                className="max-w-[220px] rounded-lg border border-[var(--border-strong)] bg-[var(--surface-panel)] px-2.5 py-1 text-[11px] font-semibold text-[var(--text-primary)] focus:border-[var(--highlight)] focus:outline-none"
-              >
-                <option value="">+ Modul Baru</option>
-                {modules.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    Gabungkan ke: {m.title}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
-        </div>
-
         <div
           role="tablist"
           aria-label="Metode Input Materi"
-          className="grid grid-cols-2 gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] p-1.5 sm:grid-cols-4"
+          className="inline-grid w-full grid-cols-5 gap-1 rounded-xl bg-[var(--surface-bg)] p-1 sm:w-auto"
         >
           {(
             [
-              { id: "file", label: "File Dokumen", icon: Upload },
-              { id: "url", label: "Link YouTube / Web", icon: Link2 },
-              { id: "paste", label: "Paste Teks", icon: ClipboardPaste },
-              { id: "image", label: "Foto / Kamera", icon: Camera },
+              { id: "file", label: "File", icon: Upload },
+              { id: "url", label: "Link", icon: Link2 },
+              { id: "paste", label: "Teks", icon: ClipboardPaste },
+              { id: "image", label: "Foto", icon: Camera },
+              { id: "topic", label: "Topik AI", icon: Sparkles },
             ] as const
           ).map((tab) => {
             const Icon = tab.icon;
@@ -1072,22 +1195,153 @@ export function UploadHub({
                 type="button"
                 role="tab"
                 aria-selected={active}
+                data-testid={`upload-tab-${tab.id}`}
                 onClick={() => {
                   setInputTab(tab.id);
                   resetFeedback();
                 }}
-                className={`flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-xs font-semibold transition-colors ${
+                className={`flex items-center justify-center gap-1 rounded-lg px-2.5 sm:px-3.5 py-1.5 text-[11px] sm:text-xs font-semibold transition-colors ${
                   active
-                    ? "bg-[var(--accent-bg)] text-[var(--accent-fg)]"
+                    ? "bg-[#2563EB] text-white"
                     : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                 }`}
               >
-                <Icon className="h-4 w-4 shrink-0" />
+                <Icon className="h-3.5 w-3.5 shrink-0" />
                 <span className="truncate">{tab.label}</span>
               </button>
             );
           })}
         </div>
+
+        {/* TAB 5: TOPIK AI (BELAJAR DARI NOL TANPA UPLOAD FILE) */}
+        {inputTab === "topic" && (
+          <div data-testid="topic-generator-panel" className="mt-5 space-y-4">
+            <div className="rounded-xl border border-[#38BDF8]/35 bg-[#2563EB]/10 p-3.5 text-xs text-[var(--text-secondary)]">
+              <strong className="text-[#38BDF8]">
+                Belajar dari Nol Tanpa File:
+              </strong>{" "}
+              Cukup ketik topik atau bab yang ingin kamu kuasai — AI langsung
+              menyusun Alur Belajar Bertahap, Peta Konsep, Catatan, Flashcard
+              FSRS, Kuis, &amp; Mode H-1.
+            </div>
+
+            <div className="space-y-3">
+              <div>
+                <label
+                  htmlFor="topic-title-input"
+                  className="text-xs font-bold text-[var(--text-primary)]"
+                >
+                  Topik / Bab yang Ingin Dipelajari *
+                </label>
+                <input
+                  id="topic-title-input"
+                  data-testid="topic-title-input"
+                  type="text"
+                  value={topicTitle}
+                  onChange={(e) => setTopicTitle(e.target.value)}
+                  placeholder="Contoh: Integral Parsial & Substitusi, SQL Joins & Indexing, Perang Diponegoro..."
+                  className="mt-1.5 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-3.5 py-2.5 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[#38BDF8] focus:outline-none"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <span className="text-xs font-bold text-[var(--text-primary)]">
+                  Target Level Pemahaman
+                </span>
+                <div className="grid grid-cols-3 gap-2">
+                  {(
+                    [
+                      {
+                        id: "pemula" as const,
+                        label: "Pemula",
+                        hint: "Dari nol & analogi",
+                      },
+                      {
+                        id: "menengah" as const,
+                        label: "Siap Ujian",
+                        hint: "Inti & contoh soal",
+                      },
+                      {
+                        id: "lanjutan" as const,
+                        label: "Lanjutan",
+                        hint: "HOTS & studi kasus",
+                      },
+                    ] as const
+                  ).map((lvl) => {
+                    const active = topicLevel === lvl.id;
+                    return (
+                      <button
+                        key={lvl.id}
+                        type="button"
+                        onClick={() => setTopicLevel(lvl.id)}
+                        className={`rounded-xl border px-3 py-2 text-left transition-colors ${
+                          active
+                            ? "border-[#38BDF8] bg-[#2563EB]/20 text-[var(--text-primary)]"
+                            : "border-[var(--border-subtle)] bg-[var(--surface-bg)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]"
+                        }`}
+                      >
+                        <div className="text-xs font-bold">{lvl.label}</div>
+                        <div className="text-[10px] opacity-80">{lvl.hint}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="topic-focus-input"
+                  className="text-xs font-bold text-[var(--text-primary)]"
+                >
+                  Fokus / Silabus / Tujuan (Opsional)
+                </label>
+                <textarea
+                  id="topic-focus-input"
+                  rows={2}
+                  value={topicFocus}
+                  onChange={(e) => setTopicFocus(e.target.value)}
+                  placeholder="Contoh: Fokus untuk UTS besok, sertakan rumus utama, contoh hitungan, dan jebakan soal."
+                  className="mt-1.5 w-full resize-none rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] p-3 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[#38BDF8] focus:outline-none"
+                />
+              </div>
+
+              {/* Quick Topic Inspiration Chips */}
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] font-semibold text-[var(--text-muted)]">
+                  Ide cepat:
+                </span>
+                {TOPIC_QUICK_IDEAS.map((idea) => (
+                  <button
+                    key={idea.label}
+                    type="button"
+                    onClick={() => {
+                      setTopicTitle(idea.label);
+                      setTopicFocus(idea.focus);
+                    }}
+                    className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-2.5 py-1 text-[11px] font-semibold text-[var(--text-secondary)] transition-colors hover:border-[#38BDF8]/60 hover:text-[var(--text-primary)]"
+                  >
+                    {idea.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <button
+              type="button"
+              data-testid="topic-generate-submit-btn"
+              disabled={isBusy || topicTitle.trim().length < 3}
+              onClick={() => void handleGenerateFromTopic()}
+              className="game-btn-primary inline-flex w-full items-center justify-center gap-2 rounded-xl px-4 py-3 text-xs font-black disabled:opacity-40"
+            >
+              {isBusy ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Sparkles className="h-4 w-4" />
+              )}
+              <span>Buat Modul Belajar Lengkap dengan AI</span>
+            </button>
+          </div>
+        )}
 
         {/* TAB 2: LINK YOUTUBE / ARTIKEL WEB */}
         {inputTab === "url" && (
@@ -1228,6 +1482,26 @@ export function UploadHub({
                     </div>
 
                     <div className="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto pr-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPdfStartPage(1);
+                          setPdfEndPage(pdfInspection.numPages);
+                          setPdfStartInput("1");
+                          setPdfEndInput(String(pdfInspection.numPages));
+                        }}
+                        className={`rounded-lg border px-2.5 py-1.5 text-left text-xs font-medium transition-colors ${
+                          pdfStartPage === 1 &&
+                          pdfEndPage === pdfInspection.numPages
+                            ? "border-[var(--accent-bg)] bg-[var(--accent-bg)] text-[var(--accent-fg)]"
+                            : "border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                        }`}
+                      >
+                        <span className="font-semibold">Semua Halaman</span>{" "}
+                        <span className="font-mono text-[10px] opacity-80">
+                          (p.1–{pdfInspection.numPages})
+                        </span>
+                      </button>
                       {pdfInspection.chapters.map((ch) => {
                         const isSelected =
                           pdfStartPage === ch.startPage &&
@@ -1239,6 +1513,8 @@ export function UploadHub({
                             onClick={() => {
                               setPdfStartPage(ch.startPage);
                               setPdfEndPage(ch.endPage);
+                              setPdfStartInput(String(ch.startPage));
+                              setPdfEndInput(String(ch.endPage));
                             }}
                             className={`rounded-lg border px-2.5 py-1.5 text-left text-xs font-medium transition-colors ${
                               isSelected
@@ -1262,19 +1538,41 @@ export function UploadHub({
                         </span>
                         <input
                           type="number"
+                          inputMode="numeric"
                           min={1}
                           max={pdfInspection.numPages}
-                          value={pdfStartPage}
+                          value={pdfStartInput}
                           onChange={(e) => {
-                            const val = Math.max(
+                            const raw = e.target.value;
+                            setPdfStartInput(raw);
+                            const parsed = Number.parseInt(raw, 10);
+                            if (Number.isFinite(parsed) && parsed >= 1) {
+                              const clamped = Math.min(
+                                pdfInspection.numPages,
+                                parsed
+                              );
+                              setPdfStartPage(clamped);
+                              if (clamped > pdfEndPage) {
+                                setPdfEndPage(clamped);
+                                setPdfEndInput(String(clamped));
+                              }
+                            }
+                          }}
+                          onBlur={() => {
+                            const parsed = Number.parseInt(pdfStartInput, 10);
+                            const safeStart = Math.max(
                               1,
                               Math.min(
                                 pdfInspection.numPages,
-                                Number(e.target.value) || 1
+                                Number.isFinite(parsed) ? parsed : 1
                               )
                             );
-                            setPdfStartPage(val);
-                            if (val > pdfEndPage) setPdfEndPage(val);
+                            setPdfStartPage(safeStart);
+                            setPdfStartInput(String(safeStart));
+                            if (safeStart > pdfEndPage) {
+                              setPdfEndPage(safeStart);
+                              setPdfEndInput(String(safeStart));
+                            }
                           }}
                           className="mt-1 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-3 py-1.5 font-mono text-xs text-[var(--text-primary)] focus:border-[var(--accent-bg)] focus:outline-none"
                         />
@@ -1285,18 +1583,36 @@ export function UploadHub({
                         </span>
                         <input
                           type="number"
+                          inputMode="numeric"
                           min={pdfStartPage}
                           max={pdfInspection.numPages}
-                          value={pdfEndPage}
+                          value={pdfEndInput}
                           onChange={(e) => {
-                            const val = Math.max(
+                            const raw = e.target.value;
+                            setPdfEndInput(raw);
+                            const parsed = Number.parseInt(raw, 10);
+                            if (
+                              Number.isFinite(parsed) &&
+                              parsed >= pdfStartPage
+                            ) {
+                              setPdfEndPage(
+                                Math.min(pdfInspection.numPages, parsed)
+                              );
+                            }
+                          }}
+                          onBlur={() => {
+                            const parsed = Number.parseInt(pdfEndInput, 10);
+                            const safeEnd = Math.max(
                               pdfStartPage,
                               Math.min(
                                 pdfInspection.numPages,
-                                Number(e.target.value) || pdfStartPage
+                                Number.isFinite(parsed)
+                                  ? parsed
+                                  : pdfInspection.numPages
                               )
                             );
-                            setPdfEndPage(val);
+                            setPdfEndPage(safeEnd);
+                            setPdfEndInput(String(safeEnd));
                           }}
                           className="mt-1 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-3 py-1.5 font-mono text-xs text-[var(--text-primary)] focus:border-[var(--accent-bg)] focus:outline-none"
                         />
@@ -1528,17 +1844,33 @@ export function UploadHub({
           </div>
         )}
 
-        {/* Extraction Progress Bar */}
+        {/* Extraction Progress Bar + Abort Button */}
         {isBusy && (
           <div className="mt-5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-bg)] p-4">
-            <div className="flex items-center justify-between gap-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
               <span className="inline-flex items-center gap-2 font-semibold text-[var(--text-primary)]">
                 <Loader2 className="h-4 w-4 animate-spin" />
                 <span>{statusMessage}</span>
               </span>
-              <span className="font-mono font-bold text-[var(--text-primary)]">
-                {progressPercent}%
-              </span>
+              <div className="flex items-center gap-2">
+                <span className="font-mono font-bold text-[var(--text-primary)]">
+                  {progressPercent}%
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    ingestAbortRef.current?.abort();
+                    ingestAbortRef.current = null;
+                    setStage("idle");
+                    setProgressPercent(0);
+                    setStatusMessage("");
+                    setErrorMessage("Proses ekstraksi dibatalkan oleh pengguna.");
+                  }}
+                  className="rounded-lg border border-rose-500/50 bg-rose-500/12 px-2.5 py-1 text-[11px] font-bold text-rose-300 hover:bg-rose-500/20"
+                >
+                  Batalkan
+                </button>
+              </div>
             </div>
             <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-[var(--border-subtle)]">
               <div
@@ -1549,45 +1881,173 @@ export function UploadHub({
           </div>
         )}
 
-        {/* Success Feedback */}
-        {stage === "done" && lastCreatedModule && (
-          <div className="mt-5 flex flex-col gap-3 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-bg)] p-4 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex items-start gap-2.5">
-              <CheckCircle2
-                className="mt-0.5 h-5 w-5 shrink-0"
-                style={{ color: "var(--status-ok)" }}
-              />
-              <div>
-                <div className="text-sm font-bold text-[var(--text-primary)]">
-                  {statusMessage}
-                </div>
-                <p className="mt-0.5 font-mono text-xs text-[var(--text-secondary)]">
-                  {lastCreatedModule.nodeCount} node ·{" "}
-                  {lastCreatedModule.flashcardCount} kartu FSRS ·{" "}
-                  {lastCreatedModule.quizCount} soal kuis
-                </p>
+        {/* Document Truncation Warning */}
+        {truncatedNotice && stage === "done" && (
+          <div className="mt-4 flex items-start justify-between gap-2 rounded-xl border border-amber-400/50 bg-amber-500/12 px-3.5 py-2.5 text-xs text-amber-100">
+            <span>
+              <strong className="text-amber-300">Catatan Panjang Dokumen:</strong>{" "}
+              {truncatedNotice}
+            </span>
+            <button
+              type="button"
+              onClick={() => setTruncatedNotice(null)}
+              aria-label="Tutup peringatan pemotongan dokumen"
+              className="shrink-0 rounded p-0.5 text-amber-300 hover:text-white"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+
+        {/* Collapsible Opsi Lanjutan (Bidang Spesifik, Gabung ke Modul, & Kedalaman Ekstraksi) */}
+        <div className="mt-4 border-t border-[var(--border-subtle)]/70 pt-3">
+          <button
+            type="button"
+            data-testid="upload-advanced-toggle"
+            aria-expanded={advancedOpen}
+            onClick={() => setAdvancedOpen((v) => !v)}
+            className="flex w-full items-center justify-between gap-2 text-left text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+          >
+            <span className="inline-flex items-center gap-1.5">
+              {advancedOpen ? (
+                <ChevronDown className="h-3.5 w-3.5 text-[var(--highlight)]" />
+              ) : (
+                <ChevronRight className="h-3.5 w-3.5 text-[var(--highlight)]" />
+              )}
+              <span>Opsi Lanjutan</span>
+              <span className="rounded-md bg-[var(--surface-bg)] px-2 py-0.5 font-mono text-[10px] font-semibold text-[var(--text-secondary)]">
+                Bidang: {SUBJECT_PROFILES[selectedDomain].shortLabel}
+                {appendTargetModuleId ? " · Gabung Modul" : " · Modul Baru"}
+              </span>
+            </span>
+            <span className="font-mono text-[10px] text-[var(--text-muted)]">
+              {advancedOpen ? "Lipat" : "Ubah bidang / gabung"}
+            </span>
+          </button>
+
+          {advancedOpen && (
+            <div
+              data-testid="upload-advanced-panel"
+              className="mt-3 space-y-3 rounded-xl bg-[var(--surface-bg)]/70 p-3.5"
+            >
+              <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
+                <span className="shrink-0 font-mono text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)] mr-1">
+                  Bidang:
+                </span>
+                {SUBJECT_DOMAIN_ORDER.map((domainId) => {
+                  const prof = SUBJECT_PROFILES[domainId];
+                  const active = selectedDomain === domainId;
+                  return (
+                    <button
+                      key={domainId}
+                      type="button"
+                      title={prof.description}
+                      onClick={() => setSelectedDomain(domainId)}
+                      className={`shrink-0 rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors ${
+                        active
+                          ? "bg-[var(--accent-bg)] text-[var(--accent-fg)]"
+                          : "bg-[var(--surface-panel)] text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      {prof.shortLabel}
+                    </button>
+                  );
+                })}
               </div>
-            </div>
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              {lastCreatedModule.quizCount > 0 && (
+
+              {activeModulesList.length > 0 && (
+                <div className="flex w-full flex-wrap items-center gap-2 border-t border-[var(--border-subtle)]/60 pt-2.5">
+                  <span className="shrink-0 font-mono text-[10px] font-bold uppercase text-[var(--text-muted)]">
+                    Tujuan Simpan:
+                  </span>
+                  <select
+                    aria-label="Tujuan Ekstraksi Modul"
+                    value={appendTargetModuleId}
+                    onChange={(e) => setAppendTargetModuleId(e.target.value)}
+                    className="min-w-0 flex-1 sm:flex-none sm:max-w-[260px] rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2.5 py-1 text-xs font-semibold text-[var(--text-primary)] focus:border-[var(--highlight)] focus:outline-none"
+                  >
+                    <option value="">+ Modul Baru (otomatis cek duplikat)</option>
+                    {activeModulesList.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        Gabungkan ke: {m.title}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)]/60 pt-2.5 text-xs text-[var(--text-secondary)]">
+                <span className="inline-flex items-center gap-1.5 font-mono text-[11px]">
+                  <Cpu className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                  <strong className="uppercase text-[var(--text-primary)]">
+                    {extraction.depth}
+                  </strong>
+                  · {extraction.language.toUpperCase()} · {extraction.targetNodeCount} node ·{" "}
+                  {learningModes.recall || learningModes.cram ? extraction.targetCardCount : 0} kartu ·{" "}
+                  {learningModes.quiz ? session.quizQuestionCount : 0} soal ({activeModesCount}/5 mode)
+                </span>
                 <button
                   type="button"
-                  onClick={() => setDiagnosticModule(lastCreatedModule)}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3.5 py-2 text-xs font-bold text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+                  onClick={() => onOpenSettings("advanced")}
+                  className="inline-flex items-center gap-1 font-semibold text-[var(--highlight)] hover:underline"
                 >
-                  <Sparkles className="h-3.5 w-3.5" />
-                  <span>Tes Diagnostik Cepat (5 Soal)</span>
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                  <span>Ubah di Pengaturan</span>
                 </button>
-              )}
-              <button
-                type="button"
-                onClick={() => onSelectModule(lastCreatedModule.id, true)}
-                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--accent-bg)] bg-[var(--accent-bg)] px-3.5 py-2 text-xs font-bold text-[var(--accent-fg)]"
-              >
-                <BookOpen className="h-3.5 w-3.5" />
-                <span>Buka Modul</span>
-              </button>
+              </div>
             </div>
+          )}
+        </div>
+
+        {/* Success Feedback + Guided Next Step */}
+        {stage === "done" && lastCreatedModule && (
+          <div className="mt-5 space-y-3">
+            <div className="flex flex-col gap-3 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-bg)] p-4 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-start gap-2.5">
+                <CheckCircle2
+                  className="mt-0.5 h-5 w-5 shrink-0"
+                  style={{ color: "var(--status-ok)" }}
+                />
+                <div>
+                  <div className="text-sm font-bold text-[var(--text-primary)]">
+                    {statusMessage}
+                  </div>
+                  <p className="mt-0.5 font-mono text-xs text-[var(--text-secondary)]">
+                    {lastCreatedModule.nodeCount} node ·{" "}
+                    {lastCreatedModule.flashcardCount} kartu FSRS ·{" "}
+                    {lastCreatedModule.quizCount} soal kuis
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {lastCreatedModule.quizCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setDiagnosticModule(lastCreatedModule)}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-3 py-2 text-xs font-bold text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    <span>Tes Diagnostik Cepat (5 Soal)</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => onSelectModule(lastCreatedModule.id, true)}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--accent-bg)] bg-[var(--accent-bg)] px-3.5 py-2 text-xs font-bold text-[var(--accent-fg)]"
+                >
+                  <BookOpen className="h-3.5 w-3.5" />
+                  <span>Buka Modul</span>
+                </button>
+              </div>
+            </div>
+
+            <NextStepBar
+              testId="upload-next-step-bar"
+              description={`Peta konsep "${lastCreatedModule.title}" sudah siap dijelajahi agar kamu melihat gambaran besarnya dulu.`}
+              actionLabel="Mulai Jelajahi Peta Konsep"
+              estimate="~2 mnt"
+              onAction={() => onSelectModule(lastCreatedModule.id, true)}
+            />
           </div>
         )}
 
@@ -1615,7 +2075,7 @@ export function UploadHub({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-base font-bold tracking-tight text-[var(--text-primary)]">
-              Modul Tersimpan di AlbetLearnDB ({modules.length})
+              Modul Tersimpan di AlbetLearnDB ({activeModulesList.length})
             </h2>
             <p className="text-xs text-[var(--text-secondary)]">
               Seluruh modul tersimpan lokal, siap dipakai offline, atau dibagikan
@@ -1623,7 +2083,53 @@ export function UploadHub({
             </p>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {duplicatePairs.length > 0 && (
+              <button
+                type="button"
+                data-testid="merge-duplicates-btn"
+                disabled={mergingDuplicates}
+                onClick={() => void handleMergeDuplicatePairs()}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/50 bg-amber-500/15 px-3 py-1.5 text-xs font-bold text-amber-200 hover:bg-amber-500/25 disabled:opacity-50"
+              >
+                <GitMerge className="h-3.5 w-3.5" />
+                <span>
+                  {mergingDuplicates
+                    ? "Menggabungkan..."
+                    : `Gabungkan Duplikat (${duplicatePairs.length})`}
+                </span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              data-testid="manage-modules-toggle"
+              onClick={() => setManageMode((v) => !v)}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition-colors ${
+                manageMode
+                  ? "border-[var(--highlight)] bg-[var(--accent-soft)] text-[var(--highlight)]"
+                  : "border-[var(--border-subtle)] bg-[var(--surface-bg)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+              }`}
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              <span>{manageMode ? "Selesai Rapikan" : "Kelola / Rapikan"}</span>
+            </button>
+
+            {archivedModulesList.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowArchived((v) => !v)}
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                  showArchived
+                    ? "border-[var(--highlight)] bg-[var(--accent-bg)] text-[var(--accent-fg)]"
+                    : "border-[var(--border-subtle)] bg-[var(--surface-bg)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                <Archive className="h-3.5 w-3.5" />
+                <span>Arsip ({archivedModulesList.length})</span>
+              </button>
+            )}
+
             <input
               ref={shareImportInputRef}
               type="file"
@@ -1653,122 +2159,144 @@ export function UploadHub({
           </div>
         )}
 
-        {modules.length === 0 ? (
+        {displayedModules.length === 0 ? (
           <div className="mt-4 rounded-xl border border-dashed border-[var(--border-subtle)] bg-[var(--surface-bg)] px-4 py-8 text-center">
             <p className="text-sm font-medium text-[var(--text-secondary)]">
-              Belum ada modul tersimpan.
+              {showArchived
+                ? "Tidak ada modul yang diarsipkan."
+                : "Belum ada modul tersimpan."}
             </p>
             <p className="mt-1 text-xs text-[var(--text-muted)]">
-              Unggah materi di atas atau klik &ldquo;Muat Modul Demo Instan&rdquo;
-              untuk mulai belajar sekarang.
+              {showArchived
+                ? "Klik tombol Arsip lagi untuk kembali ke daftar modul aktif."
+                : "Unggah materi di atas atau klik \"Muat Modul Demo Instan\" untuk mulai belajar sekarang."}
             </p>
           </div>
         ) : (
-          <div className="mt-4 grid gap-3 sm:grid-cols-2">
-            {modules.map((mod) => {
+          <div className="mt-4 divide-y divide-[var(--divider-subtle)]">
+            {displayedModules.map((mod) => {
               const isSelected = mod.id === activeModuleId;
+              const menuOpen = openMenuModId === mod.id;
               return (
                 <div
                   key={mod.id}
-                  className={`flex flex-col justify-between rounded-xl border p-4 transition-colors ${
-                    isSelected
-                      ? "border-[var(--accent-bg)] bg-[var(--surface-elevated)]"
-                      : "border-[var(--border-subtle)] bg-[var(--surface-bg)] hover:border-[var(--border-strong)]"
-                  }`}
+                  className="flex flex-col gap-3 py-4 first:pt-1 last:pb-0 sm:flex-row sm:items-center sm:justify-between"
                 >
-                  <div>
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="rounded-md border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase text-[var(--text-secondary)]">
+                  <div className="flex items-start gap-3 min-w-0 flex-1">
+                    <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--surface-bg)] text-[var(--highlight)]">
+                      <FileText className="h-4 w-4" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="truncate text-sm font-bold text-[var(--text-primary)]">
+                          {mod.title}
+                        </h3>
+                        <span className="rounded bg-[var(--surface-bg)] px-1.5 py-0.5 font-mono text-[10px] uppercase text-[var(--text-muted)]">
                           {mod.sourceType}
                         </span>
-                        {mod.storagePath && (
-                          <span
-                            title="File asli tersimpan di cloud"
-                            className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-secondary)]"
-                          >
-                            <Cloud className="h-2.5 w-2.5" />
-                            <span>Cloud</span>
-                          </span>
-                        )}
                         {isSelected && (
-                          <span className="rounded-md bg-[var(--accent-bg)] px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase text-[var(--accent-fg)]">
+                          <span className="rounded bg-[#2563EB]/20 px-1.5 py-0.5 text-[10px] font-bold text-[#38BDF8]">
                             Aktif
                           </span>
                         )}
+                        {mod.storagePath && (
+                          <Cloud className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                        )}
                       </div>
-                      <div className="flex shrink-0 items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => void handleShareModulePack(mod)}
-                          title="Bagikan modul ke teman (.albetlearn.json)"
-                          aria-label={`Bagikan modul ${mod.title}`}
-                          className="rounded-lg p-1 text-[var(--text-muted)] transition-colors hover:bg-[var(--accent-soft)] hover:text-[var(--highlight)]"
-                        >
-                          <Share2 className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setEditTarget(mod)}
-                          title="Ganti Nama & Folder"
-                          aria-label={`Edit modul ${mod.title}`}
-                          className="rounded-lg p-1 text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
-                        >
-                          <Pencil className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setDeleteTarget(mod)}
-                          title="Hapus materi dari AlbetLearnDB"
-                          aria-label={`Hapus modul ${mod.title}`}
-                          className="rounded-lg p-1 text-[var(--text-muted)] transition-colors hover:bg-[#ef4444]/15 hover:text-[#ef4444]"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
+                      <div className="mt-1 flex flex-wrap items-center gap-3 font-mono text-[11px] text-[var(--text-secondary)]">
+                        <span>{mod.nodeCount} konsep</span>
+                        <span>·</span>
+                        <span>{mod.flashcardCount} kartu</span>
+                        <span>·</span>
+                        <span>{mod.quizCount} soal</span>
+                        <span className="hidden sm:inline text-[var(--text-muted)]">
+                          · {formatDateShort(mod.createdAt)}
+                        </span>
                       </div>
                     </div>
-
-                    <h3 className="mt-2.5 text-sm font-bold text-[var(--text-primary)] line-clamp-2">
-                      {mod.title}
-                    </h3>
-                    <p className="mt-1 text-xs leading-relaxed text-[var(--text-secondary)] line-clamp-2">
-                      {mod.summary}
-                    </p>
                   </div>
 
-                  <div className="mt-4 space-y-3">
-                    <div className="flex flex-wrap items-center gap-3 font-mono text-[11px] text-[var(--text-secondary)]">
-                      <span className="inline-flex items-center gap-1">
-                        <Network className="h-3 w-3 text-[var(--text-muted)]" />
-                        {mod.nodeCount} node
-                      </span>
-                      <span className="inline-flex items-center gap-1">
-                        <Layers className="h-3 w-3 text-[var(--text-muted)]" />
-                        {mod.flashcardCount} kartu
-                      </span>
-                      <span className="inline-flex items-center gap-1">
-                        <ListChecks className="h-3 w-3 text-[var(--text-muted)]" />
-                        {mod.quizCount} soal
-                      </span>
-                    </div>
+                  <div className="relative flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => onSelectModule(mod.id, true)}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-bg)] px-3.5 py-1.5 text-xs font-semibold text-[var(--text-primary)] transition-colors hover:border-[#38BDF8]"
+                    >
+                      <BookOpen className="h-3.5 w-3.5 text-[#38BDF8]" />
+                      <span>Buka</span>
+                    </button>
 
-                    <div className="flex items-center justify-between border-t border-[var(--border-subtle)] pt-3">
-                      <span className="font-mono text-[10px] text-[var(--text-muted)]">
-                        {formatDateShort(mod.createdAt)}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => onSelectModule(mod.id, true)}
-                        className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
-                          isSelected
-                            ? "border-[var(--accent-bg)] bg-[var(--accent-bg)] text-[var(--accent-fg)]"
-                            : "border-[var(--border-strong)] bg-[var(--surface-panel)] text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
-                        }`}
-                      >
-                        <BookOpen className="h-3.5 w-3.5" />
-                        <span>Buka di Ruang Belajar</span>
-                      </button>
-                    </div>
+                    <button
+                      type="button"
+                      aria-label={`Opsi modul ${mod.title}`}
+                      aria-expanded={menuOpen}
+                      onClick={() =>
+                        setOpenMenuModId((cur) => (cur === mod.id ? null : mod.id))
+                      }
+                      className="flex h-8 w-8 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    >
+                      <MoreHorizontal className="h-4 w-4" />
+                    </button>
+
+                    {menuOpen && (
+                      <>
+                        <div
+                          className="fixed inset-0 z-30"
+                          onClick={() => setOpenMenuModId(null)}
+                          aria-hidden="true"
+                        />
+                        <div className="absolute right-0 top-9 z-40 w-44 space-y-0.5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-panel)] p-1.5 shadow-2xl">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenMenuModId(null);
+                              setEditTarget(mod);
+                            }}
+                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-[var(--text-primary)] hover:bg-white/[0.06]"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                            <span>Ganti Nama &amp; Folder</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenMenuModId(null);
+                              void handleShareModulePack(mod);
+                            }}
+                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-[var(--text-primary)] hover:bg-white/[0.06]"
+                          >
+                            <Share2 className="h-3.5 w-3.5" />
+                            <span>Bagikan ke Teman</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenMenuModId(null);
+                              void handleToggleArchiveModule(mod);
+                            }}
+                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-[var(--text-primary)] hover:bg-white/[0.06]"
+                          >
+                            {mod.archived ? (
+                              <ArchiveRestore className="h-3.5 w-3.5" />
+                            ) : (
+                              <Archive className="h-3.5 w-3.5" />
+                            )}
+                            <span>{mod.archived ? "Pulihkan" : "Arsipkan"}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenMenuModId(null);
+                              setDeleteTarget(mod);
+                            }}
+                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-rose-400 hover:bg-rose-500/12"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            <span>Hapus Modul</span>
+                          </button>
+                        </div>
+                      </>
+                    )}
                   </div>
                 </div>
               );
@@ -1776,6 +2304,105 @@ export function UploadHub({
           </div>
         )}
       </section>
+
+      {/* Duplicate Module Detection Dialog (>= 65% similarity) */}
+      {pendingDuplicate && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Modul Serupa Terdeteksi"
+          data-testid="duplicate-module-modal"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+        >
+          <div
+            onClick={() => void handleResolveDuplicate("cancel")}
+            className="fixed inset-0 bg-black/70 backdrop-blur-[2px]"
+          />
+          <div className="relative z-10 w-full max-w-md space-y-4 rounded-2xl border border-amber-400/50 bg-[var(--surface-panel)] p-5 shadow-2xl">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-amber-400/40 bg-amber-500/15 text-amber-300">
+                  <GitMerge className="h-5 w-5" />
+                </div>
+                <div>
+                  <h2 className="text-sm font-extrabold text-[var(--text-primary)]">
+                    Modul Serupa Terdeteksi ({Math.round(pendingDuplicate.match.similarity * 100)}% mirip)
+                  </h2>
+                  <p className="mt-1 text-xs leading-relaxed text-[var(--text-secondary)]">
+                    Materi baru tampak mirip dengan modul yang sudah tersimpan di
+                    AlbetLearnDB. Pilih cara menyimpannya agar daftar modul tetap rapi.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleResolveDuplicate("cancel")}
+                aria-label="Tutup dialog duplikat"
+                className="rounded-lg p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] p-3.5 text-xs">
+              <div>
+                <span className="font-mono text-[10px] uppercase text-[var(--text-muted)]">
+                  Materi Baru:
+                </span>
+                <div className="font-bold text-[var(--text-primary)]">
+                  {pendingDuplicate.moduleOutput.title}
+                </div>
+              </div>
+              <div className="border-t border-[var(--border-subtle)]/70 pt-2">
+                <span className="font-mono text-[10px] uppercase text-amber-300">
+                  Modul Lama Tersimpan:
+                </span>
+                <div className="font-bold text-[var(--text-primary)]">
+                  {pendingDuplicate.match.module.title}
+                </div>
+                <div className="mt-0.5 font-mono text-[10px] text-[var(--text-secondary)]">
+                  {pendingDuplicate.match.module.nodeCount} konsep ·{" "}
+                  {pendingDuplicate.match.module.flashcardCount} kartu ·{" "}
+                  {pendingDuplicate.match.module.quizCount} soal
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-2">
+              <button
+                type="button"
+                data-testid="duplicate-merge-btn"
+                disabled={resolvingDuplicate}
+                onClick={() => void handleResolveDuplicate("merge")}
+                className="game-btn-primary inline-flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-extrabold disabled:opacity-50"
+              >
+                <GitMerge className="h-4 w-4" />
+                <span>Gabung ke Modul Lama (Disarankan)</span>
+              </button>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  data-testid="duplicate-save-new-btn"
+                  disabled={resolvingDuplicate}
+                  onClick={() => void handleResolveDuplicate("new")}
+                  className="rounded-xl border border-[var(--border-strong)] bg-[var(--surface-bg)] px-3 py-2 text-xs font-bold text-[var(--text-primary)] hover:border-[var(--highlight)] disabled:opacity-50"
+                >
+                  Simpan Sebagai Modul Baru
+                </button>
+                <button
+                  type="button"
+                  data-testid="duplicate-cancel-btn"
+                  disabled={resolvingDuplicate}
+                  onClick={() => void handleResolveDuplicate("cancel")}
+                  className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-3 py-2 text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-50"
+                >
+                  Batal
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       <DeleteModuleConfirmModal
         targetModule={deleteTarget}

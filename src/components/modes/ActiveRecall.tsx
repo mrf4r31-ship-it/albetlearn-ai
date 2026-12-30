@@ -8,19 +8,31 @@ import {
   AlertTriangle,
   Check,
   CheckCircle2,
+  Download,
   Eye,
   Flame,
   HelpCircle,
   Layers,
   Lightbulb,
+  List,
+  MessageSquare,
+  MoreHorizontal,
   Network,
   Pencil,
   Plus,
   RotateCcw,
   Save,
+  Search,
+  Shield,
+  ShieldAlert,
   ShieldCheck,
+  Skull,
+  Sparkles,
+  Swords,
   Trash2,
+  Undo2,
   X,
+  Zap,
 } from "lucide-react";
 import {
   db,
@@ -57,12 +69,16 @@ import {
   type XpFloatItem,
 } from "@/components/common/MotionPrimitives";
 import { SessionRecapCard } from "@/components/common/SessionRecapCard";
+import { NextStepBar } from "@/components/common/NextStepBar";
 import {
   playCorrect,
+  playCriticalHit,
   playFlip,
+  playShieldRecoil,
   playTick,
   playWrong,
 } from "@/lib/audio/soundEngine";
+import { useCompanionStore } from "@/store/useCompanionStore";
 import {
   getComboMultiplier,
   useSettingsStore,
@@ -74,6 +90,15 @@ interface QueueItem {
   isMisconceptionRetry: boolean;
 }
 
+interface ReviewUndoSnapshot {
+  prevCard: Flashcard;
+  prevNode: ConceptNode | null;
+  prevQueue: QueueItem[];
+  wasCorrect: boolean;
+  wasMisconception: boolean;
+  logId?: string;
+}
+
 interface ActiveRecallProps {
   activeModule: StudyModule | null;
   allModulesMode?: boolean;
@@ -82,6 +107,10 @@ interface ActiveRecallProps {
   onClearFocusNode: () => void;
   onExitAllModulesMode?: () => void;
   onOpenGraph: () => void;
+  onStartQuickQuiz?: () => void;
+  onStartBossFight?: () => void;
+  onAskTutor?: (prompt: string) => void;
+  onActiveNodeChange?: (nodeTitle: string | null) => void;
   onVerifyInSource?: (keyword: string) => void;
   onDataUpdated: () => Promise<void>;
 }
@@ -90,6 +119,7 @@ const CONFIDENCE_OPTIONS: {
   id: ConfidenceLevel;
   label: string;
   hint: string;
+  combatHint: string;
   shortcut: string;
   icon: typeof HelpCircle;
 }[] = [
@@ -97,6 +127,7 @@ const CONFIDENCE_OPTIONS: {
     id: "tebak",
     label: "Tebak",
     hint: "Ragu berat / menebak",
+    combatHint: "Aman · 1 DMG",
     shortcut: "1",
     icon: HelpCircle,
   },
@@ -104,6 +135,7 @@ const CONFIDENCE_OPTIONS: {
     id: "ragu",
     label: "Ragu",
     hint: "Ingat sebagian",
+    combatHint: "Standar · 1 DMG",
     shortcut: "2",
     icon: AlertCircle,
   },
@@ -111,6 +143,7 @@ const CONFIDENCE_OPTIONS: {
     id: "yakin",
     label: "Yakin",
     hint: "Mantap & pasti",
+    combatHint: "2× CRIT / Recoil",
     shortcut: "3",
     icon: ShieldCheck,
   },
@@ -175,20 +208,38 @@ export function ActiveRecall({
   onClearFocusNode,
   onExitAllModulesMode,
   onOpenGraph,
+  onStartQuickQuiz,
+  onStartBossFight,
+  onAskTutor,
+  onActiveNodeChange,
   onVerifyInSource,
   onDataUpdated,
 }: ActiveRecallProps) {
   const { cognitive, appearance } = useSettingsStore();
 
   const [nodes, setNodes] = useState<ConceptNode[]>([]);
+  const [allEligibleCards, setAllEligibleCards] = useState<Flashcard[]>([]);
+  const [dueCountToday, setDueCountToday] = useState(0);
+  const [queueFilter, setQueueFilter] = useState<"due" | "all">("due");
+  const [recallMenuOpen, setRecallMenuOpen] = useState(false);
   const [queue, setQueue] = useState<QueueItem[]>([]);
   const [lockedCardCount, setLockedCardCount] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [undoSnapshot, setUndoSnapshot] = useState<ReviewUndoSnapshot | null>(
+    null
+  );
+  const [deckBrowserOpen, setDeckBrowserOpen] = useState(false);
+  const [deckBrowserSnapshotMs, setDeckBrowserSnapshotMs] = useState(0);
+  const [deckSearch, setDeckSearch] = useState("");
+  const [deckFilterTag, setDeckFilterTag] = useState<"all" | "due" | "leech">(
+    "all"
+  );
 
   const [isFlipped, setIsFlipped] = useState(false);
   const [showHint, setShowHint] = useState(false);
   const [honestMode, setHonestMode] = useState(false);
   const [honestInput, setHonestInput] = useState("");
+  const [freePracticeOverride, setFreePracticeOverride] = useState(false);
   const [selectedConfidence, setSelectedConfidence] =
     useState<ConfidenceLevel | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -212,6 +263,20 @@ export function ActiveRecall({
   const floaterSeqRef = useRef(0);
   const [sessionId, setSessionId] = useState(0);
 
+  // Duel Melawan Monster Lupa (RPG Layer)
+  const MAX_PLAYER_SHIELDS = 3;
+  const [playerShields, setPlayerShields] = useState<number>(MAX_PLAYER_SHIELDS);
+  const [monsterMaxHp, setMonsterMaxHp] = useState<number>(1);
+  const [monsterHp, setMonsterHp] = useState<number>(1);
+  const [combatCallout, setCombatCallout] = useState<{
+    id: number;
+    text: string;
+    tone: "crit" | "hit" | "recoil" | "safe";
+  } | null>(null);
+  const [recoilFlash, setRecoilFlash] = useState(false);
+  const [critFlash, setCritFlash] = useState(false);
+  const combatTimerRef = useRef<number | null>(null);
+
   // CRUD Modal & Inline Edit state
   const [addModalOpen, setAddModalOpen] = useState(false);
   const [newNodeId, setNewNodeId] = useState("");
@@ -232,21 +297,35 @@ export function ActiveRecall({
   const cardShownAtRef = useRef<number>(0);
 
   const activeModuleId = activeModule?.id ?? null;
+  const activeModuleExamDate = activeModule?.examDate;
+  const [moduleExamDateMap, setModuleExamDateMap] = useState<
+    Record<string, string | undefined>
+  >({});
 
   const buildQueue = useCallback(async () => {
-    const [modCards, modNodes, modEdges] = allModulesMode
+    const [modCards, modNodes, modEdges, allMods] = allModulesMode
       ? await Promise.all([
           db.flashcards.toArray(),
           db.nodes.toArray(),
           db.edges.toArray(),
+          db.modules.toArray(),
         ])
       : activeModuleId
         ? await Promise.all([
             db.flashcards.where("moduleId").equals(activeModuleId).toArray(),
             db.nodes.where("moduleId").equals(activeModuleId).toArray(),
             db.edges.where("moduleId").equals(activeModuleId).toArray(),
+            Promise.resolve([]),
           ])
-        : [[], [], []];
+        : [[], [], [], []];
+
+    const examDates: Record<string, string | undefined> = {};
+    for (const m of allMods) {
+      examDates[m.id] = m.examDate;
+    }
+    if (activeModuleId) {
+      examDates[activeModuleId] = activeModuleExamDate;
+    }
 
     const gatingConfig = {
       masteryGating: cognitive.masteryGating,
@@ -267,13 +346,19 @@ export function ActiveRecall({
 
     let locked = 0;
     const eligible = filteredByFocus.filter((card) => {
-      if (!cognitive.masteryGating || focusNodeId || allModulesMode) return true;
+      if (
+        !cognitive.masteryGating ||
+        freePracticeOverride ||
+        focusNodeId ||
+        allModulesMode
+      ) {
+        return true;
+      }
       const ok = unlockedNodeIds.has(card.nodeId);
       if (!ok) locked += 1;
       return ok;
     });
 
-    // Prioritize misconception nodes & overdue/due cards first
     const nowMs = new Date().getTime();
     eligible.sort((a, b) => {
       const aMisc = nodeLookup.get(a.nodeId)?.hasMisconception ? 0 : 1;
@@ -288,10 +373,17 @@ export function ActiveRecall({
       return aDue - bDue;
     });
 
+    const dueOnly = eligible.filter(
+      (c) => new Date(c.due).getTime() <= nowMs || c.reps === 0
+    );
+
+    const activePool =
+      queueFilter === "due" && !focusNodeId ? dueOnly : eligible;
+
     const limited =
       backlogBatchLimit && backlogBatchLimit > 0
-        ? eligible.slice(0, backlogBatchLimit)
-        : eligible;
+        ? activePool.slice(0, backlogBatchLimit)
+        : activePool;
 
     const items: QueueItem[] = limited.map((card, i) => ({
       queueKey: `${card.id}__init_${i}`,
@@ -301,12 +393,23 @@ export function ActiveRecall({
       ),
     }));
 
-    return { modNodes, modEdges, items, locked };
+    return {
+      modNodes,
+      modEdges,
+      eligible,
+      dueTodayCount: dueOnly.length,
+      items,
+      locked,
+      examDates,
+    };
   }, [
     activeModuleId,
+    activeModuleExamDate,
     allModulesMode,
     backlogBatchLimit,
     focusNodeId,
+    freePracticeOverride,
+    queueFilter,
     cognitive.masteryGating,
     cognitive.bktThreshold,
   ]);
@@ -314,28 +417,41 @@ export function ActiveRecall({
   useEffect(() => {
     let active = true;
     buildQueue()
-      .then(({ modNodes, items, locked }) => {
-        if (!active) return;
-        setNodes(modNodes);
-        setQueue(items);
-        setLockedCardCount(locked);
-        setIsFlipped(false);
-        setShowHint(false);
-        setHonestInput("");
-        setSelectedConfidence(null);
-        setMisconceptionAlert(null);
-        setFireNotice(null);
-        setLastOutcomeBadge(null);
-        setReviewedCount(0);
-        setCorrectCount(0);
-        setMisconceptionsCaught(0);
-        setCombo(0);
-        setMaxCombo(0);
-        setSessionXpEarned(0);
-        setConfirmDeleteCardId(null);
-        setLoading(false);
-        cardShownAtRef.current = new Date().getTime();
-      })
+      .then(
+        ({ modNodes, eligible, dueTodayCount, items, locked, examDates }) => {
+          if (!active) return;
+          setNodes(modNodes);
+          setAllEligibleCards(eligible);
+          setDueCountToday(dueTodayCount);
+          setModuleExamDateMap(examDates);
+          setQueue(items);
+          setLockedCardCount(locked);
+          setUndoSnapshot(null);
+          setIsFlipped(false);
+          setShowHint(false);
+          setHonestInput("");
+          setSelectedConfidence(null);
+          setMisconceptionAlert(null);
+          setFireNotice(null);
+          setLastOutcomeBadge(null);
+          setReviewedCount(0);
+          setCorrectCount(0);
+          setMisconceptionsCaught(0);
+          setCombo(0);
+          setMaxCombo(0);
+          setSessionXpEarned(0);
+          setPlayerShields(MAX_PLAYER_SHIELDS);
+          const initialMonsterHp = Math.max(1, items.length);
+          setMonsterMaxHp(initialMonsterHp);
+          setMonsterHp(initialMonsterHp);
+          setCombatCallout(null);
+          setRecoilFlash(false);
+          setCritFlash(false);
+          setConfirmDeleteCardId(null);
+          setLoading(false);
+          cardShownAtRef.current = new Date().getTime();
+        }
+      )
       .catch(() => {
         if (active) setLoading(false);
       });
@@ -357,15 +473,34 @@ export function ActiveRecall({
 
   const focusedNode = focusNodeId ? nodeMap.get(focusNodeId) ?? null : null;
 
+  const currentCardExamDate = currentItem
+    ? moduleExamDateMap[currentItem.card.moduleId] ??
+      (currentItem.card.moduleId === activeModule?.id
+        ? activeModule?.examDate
+        : undefined)
+    : activeModule?.examDate;
+
+  // Report active flashcard concept node up to ModeWorkspace for Tutor Context Chip
+  useEffect(() => {
+    onActiveNodeChange?.(currentNode?.title ?? null);
+    return () => onActiveNodeChange?.(null);
+  }, [currentNode?.title, onActiveNodeChange]);
+
+  const moduleAvgMasteryPct = useMemo(() => {
+    if (nodes.length === 0) return 0;
+    const sum = nodes.reduce((acc, n) => acc + n.masteryScore, 0);
+    return Math.round((sum / nodes.length) * 100);
+  }, [nodes]);
+
   const intervalPreview = useMemo(() => {
     if (!currentItem) return null;
     return previewFlashcardIntervals(
       currentItem.card,
       cognitive.fsrsTargetRetention,
       new Date(),
-      activeModule?.examDate
+      currentCardExamDate
     );
-  }, [currentItem, cognitive.fsrsTargetRetention, activeModule?.examDate]);
+  }, [currentItem, cognitive.fsrsTargetRetention, currentCardExamDate]);
 
   const spawnXpFloater = useCallback((amount: number, label?: string) => {
     const id = ++floaterSeqRef.current;
@@ -373,6 +508,32 @@ export function ActiveRecall({
     window.setTimeout(() => {
       setXpFloaters((prev) => prev.filter((item) => item.id !== id));
     }, 1050);
+  }, []);
+
+  const triggerCombatBanner = useCallback(
+    (text: string, tone: "crit" | "hit" | "recoil" | "safe") => {
+      if (combatTimerRef.current) {
+        window.clearTimeout(combatTimerRef.current);
+      }
+      setCombatCallout({ id: Date.now(), text, tone });
+      if (tone === "crit") {
+        setCritFlash(true);
+        window.setTimeout(() => setCritFlash(false), 520);
+      } else if (tone === "recoil") {
+        setRecoilFlash(true);
+        window.setTimeout(() => setRecoilFlash(false), 480);
+      }
+      combatTimerRef.current = window.setTimeout(() => {
+        setCombatCallout(null);
+      }, 2200);
+    },
+    []
+  );
+
+  useEffect(() => {
+    return () => {
+      if (combatTimerRef.current) window.clearTimeout(combatTimerRef.current);
+    };
   }, []);
 
   const calibrationRequired = cognitive.confidenceCalibration;
@@ -395,25 +556,47 @@ export function ActiveRecall({
         const now = new Date();
         const nowMs = now.getTime();
         const durationMs = Math.max(0, nowMs - (cardShownAtRef.current || nowMs));
-        const confidence = calibrationRequired ? selectedConfidence : null;
+        const inferredConfidence: ConfidenceLevel | null =
+          selectedConfidence ??
+          (explicitGrade === Rating.Easy
+            ? "yakin"
+            : explicitGrade === Rating.Good
+              ? "ragu"
+              : explicitGrade === Rating.Hard || explicitGrade === Rating.Again
+                ? "tebak"
+                : null);
+        const confidence = calibrationRequired
+          ? selectedConfidence
+          : inferredConfidence;
 
         const mapping = mapOutcomeToFsrsGrade(isCorrect, confidence);
         const grade: Grade = explicitGrade ?? mapping.grade;
         const isActiveMisconception = !isCorrect && confidence === "yakin";
+        const logId = `log_${nowMs}_${Math.random().toString(36).slice(2, 7)}`;
 
-        // 1. Update FSRS card schedule in AlbetLearnDB (auto-capped before examDate if set)
+        // 1. Capture Undo snapshot before mutating DB
+        const latestNode = await db.nodes.get(currentItem.card.nodeId);
+        const snapshotBeforeReview: ReviewUndoSnapshot = {
+          prevCard: { ...currentItem.card },
+          prevNode: latestNode ? { ...latestNode } : null,
+          prevQueue: [...queue],
+          wasCorrect: isCorrect,
+          wasMisconception: isActiveMisconception,
+          logId,
+        };
+
+        // 2. Update FSRS card schedule in AlbetLearnDB (auto-capped before card's own module examDate)
         const scheduled = scheduleFlashcardReview(
           currentItem.card,
           grade,
           cognitive.fsrsTargetRetention,
           now,
-          activeModule?.examDate
+          currentCardExamDate
         );
 
         await db.flashcards.update(currentItem.card.id, scheduled.updatedFields);
 
-        // 2. Update BKT Mastery & Misconception flag on ConceptNode
-        const latestNode = await db.nodes.get(currentItem.card.nodeId);
+        // 3. Update BKT Mastery & Misconception flag on ConceptNode
         let bktBefore = latestNode?.masteryScore ?? 0;
         let bktAfter = bktBefore;
         let fireCreditApplied = 0;
@@ -473,9 +656,9 @@ export function ActiveRecall({
           }
         }
 
-        // 4. Write StudyLog to AlbetLearnDB
+        // 4. Write StudyLog (including confidence calibration) to AlbetLearnDB
         await db.studyLogs.put({
-          id: `log_${nowMs}_${Math.random().toString(36).slice(2, 7)}`,
+          id: logId,
           moduleId: cardModuleId,
           nodeId: currentItem.card.nodeId,
           itemId: currentItem.card.id,
@@ -524,31 +707,95 @@ export function ActiveRecall({
           setMisconceptionAlert(null);
         }
 
+        setUndoSnapshot(snapshotBeforeReview);
         setLastOutcomeBadge(
           `${mapping.diagnosisLabel} → ${mapping.ratingLabel} (${scheduled.intervalLabel})`
         );
-        setReviewedCount((c) => c + 1);
+        const nextReviewed = reviewedCount + 1;
+        setReviewedCount(nextReviewed);
         const settingsState = useSettingsStore.getState();
         settingsState.recordQuestProgress("card");
 
+        // Duel Melawan Monster Lupa: map confidence risk-reward directly to battle
+        const effectiveConf: ConfidenceLevel = confidence ?? "ragu";
         if (isCorrect) {
           setCorrectCount((c) => c + 1);
           const nextCombo = combo + 1;
           setCombo(nextCombo);
           setMaxCombo((m) => Math.max(m, nextCombo));
           const mult = getComboMultiplier(nextCombo);
-          playCorrect(nextCombo);
-          const xpRes = settingsState.awardXp(5, "Recall Benar", mult);
+          const isCritical = effectiveConf === "yakin";
+          const damage = isCritical ? 2 : 1;
+          setMonsterHp((hp) => Math.max(0, hp - damage));
+
+          if (isCritical) {
+            playCriticalHit();
+            triggerCombatBanner("-2 CRITICAL! Serangan Yakin tepat sasaran!", "crit");
+          } else if (effectiveConf === "tebak") {
+            playCorrect(nextCombo);
+            triggerCombatBanner("-1 Serangan Aman (Tebak berhasil)", "safe");
+          } else {
+            playCorrect(nextCombo);
+            triggerCombatBanner("-1 Serangan Standar mengenai Monster Lupa", "hit");
+          }
+
+          void useCompanionStore
+            .getState()
+            .triggerReaction(
+              nextCombo >= 3 ? "quiz_combo" : "flashcard_review",
+              { combo: nextCombo, moduleTitle: activeModule?.title }
+            );
+          const xpRes = settingsState.awardXp(
+            isCritical ? 7 : 5,
+            isCritical ? "Critical Recall (Yakin)" : "Recall Benar",
+            mult
+          );
           setSessionXpEarned((x) => x + xpRes.awardedAmount);
           spawnXpFloater(
             xpRes.awardedAmount,
-            mult > 1 ? `×${mult}` : undefined
+            isCritical
+              ? "-2 CRITICAL!"
+              : mult > 1
+                ? `×${mult}`
+                : undefined
           );
         } else {
           setCombo(0);
-          playWrong();
+          if (effectiveConf === "yakin") {
+            setPlayerShields((s) => Math.max(0, s - 1));
+            playShieldRecoil();
+            triggerCombatBanner(
+              "RECOIL! -1 Perisai Fokus · Evaluasi lembut agar tak terjebak yakin palsu.",
+              "recoil"
+            );
+          } else if (effectiveConf === "ragu") {
+            playWrong();
+            triggerCombatBanner(
+              "Serangan meleset · Perisai aman, kartu dijadwalkan ulang.",
+              "safe"
+            );
+          } else {
+            playWrong();
+            triggerCombatBanner(
+              "Tebakan aman · Tanpa recoil, konsep siap dipelajari ulang.",
+              "safe"
+            );
+          }
+          void useCompanionStore
+            .getState()
+            .triggerReaction("quiz_wrong", {
+              moduleTitle: activeModule?.title,
+            });
           const xpRes = settingsState.awardXp(5, "Latihan Recall");
           setSessionXpEarned((x) => x + xpRes.awardedAmount);
+        }
+
+        // Award real study Bond XP every 3 reviews or on completing the queue
+        const isLastInSession = queue.length <= 1 && !isActiveMisconception;
+        if (nextReviewed % 3 === 0 || isLastInSession) {
+          useCompanionStore
+            .getState()
+            .awardBondXp(isLastInSession ? 8 : 4, "flashcard");
         }
 
         const refreshedNodes = allModulesMode
@@ -571,7 +818,8 @@ export function ActiveRecall({
       }
     },
     [
-      activeModule?.examDate,
+      currentCardExamDate,
+      activeModule?.title,
       activeModuleId,
       allModulesMode,
       calibrationRequired,
@@ -584,11 +832,79 @@ export function ActiveRecall({
       combo,
       currentItem,
       onDataUpdated,
+      queue,
+      reviewedCount,
       selectedConfidence,
       spawnXpFloater,
       submitting,
+      triggerCombatBanner,
     ]
   );
+
+  const handleUndoLastReview = useCallback(async () => {
+    if (!undoSnapshot || submitting) return;
+    setSubmitting(true);
+    try {
+      await db.flashcards.put(undoSnapshot.prevCard);
+      if (undoSnapshot.prevNode) {
+        await db.nodes.put(undoSnapshot.prevNode);
+      }
+      if (undoSnapshot.logId) {
+        await db.studyLogs.delete(undoSnapshot.logId);
+      }
+      setQueue(undoSnapshot.prevQueue);
+      setReviewedCount((c) => Math.max(0, c - 1));
+      if (undoSnapshot.wasCorrect) {
+        setCorrectCount((c) => Math.max(0, c - 1));
+      }
+      if (undoSnapshot.wasMisconception) {
+        setMisconceptionsCaught((c) => Math.max(0, c - 1));
+      }
+      setUndoSnapshot(null);
+      setIsFlipped(false);
+      setShowHint(false);
+      setSelectedConfidence(null);
+      setMisconceptionAlert(null);
+      setFireNotice(null);
+      setLastOutcomeBadge("Penilaian terakhir dibatalkan (Undo)");
+      playTick();
+      await onDataUpdated();
+    } finally {
+      setSubmitting(false);
+    }
+  }, [onDataUpdated, submitting, undoSnapshot]);
+
+  const handleExportAnkiCsv = useCallback(() => {
+    playTick();
+    const escapeCsv = (val: string) =>
+      `"${val.replace(/\r?\n/g, " ").replace(/"/g, '""')}"`;
+    const rows = [
+      ["Front", "Back", "Hint", "Tags"].join(","),
+      ...allEligibleCards.map((c) =>
+        [
+          escapeCsv(c.front),
+          escapeCsv(c.back),
+          escapeCsv(c.hint ?? ""),
+          escapeCsv((c.tags ?? []).join(" ")),
+        ].join(",")
+      ),
+    ];
+    const blob = new Blob([rows.join("\n")], {
+      type: "text/csv;charset=utf-8",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    const safeTitle = (activeModule?.title || "flashcards")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/gi, "-")
+      .slice(0, 48);
+    a.href = url;
+    a.download = `${safeTitle}-anki.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }, [activeModule?.title, allEligibleCards]);
 
   const handleCardDrag = useCallback(
     (_: MouseEvent | TouchEvent | PointerEvent, info: PanInfo) => {
@@ -629,14 +945,29 @@ export function ActiveRecall({
     [calibrationRequired, commitReview, isFlipped, submitting]
   );
 
-  // Keyboard shortcuts: Space (flip), 1/2/3 (confidence), ArrowLeft/ArrowRight (Salah/Benar)
+  // Keyboard shortcuts: Space (flip), H (hint), 1/2/3/4 (confidence or FSRS ratings), ArrowLeft/ArrowRight, Ctrl+Z (Undo)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (addModalOpen || editModalOpen || !currentItem) return;
+      if (addModalOpen || editModalOpen || deckBrowserOpen) return;
       if (isEditableElement(e.target)) return;
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+        if (undoSnapshot && !submitting) {
+          e.preventDefault();
+          void handleUndoLastReview();
+        }
+        return;
+      }
+
+      if (!currentItem) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
 
       if (!isFlipped) {
+        if (e.key.toLowerCase() === "h" && currentItem.card.hint) {
+          e.preventDefault();
+          setShowHint((v) => !v);
+          return;
+        }
         if (calibrationRequired) {
           if (e.key === "1") {
             e.preventDefault();
@@ -665,6 +996,20 @@ export function ActiveRecall({
         } else if (e.key === "ArrowRight") {
           e.preventDefault();
           void commitReview(true, calibrationRequired ? undefined : Rating.Good);
+        } else if (!calibrationRequired) {
+          if (e.key === "1") {
+            e.preventDefault();
+            void commitReview(false, Rating.Again);
+          } else if (e.key === "2") {
+            e.preventDefault();
+            void commitReview(true, Rating.Hard);
+          } else if (e.key === "3") {
+            e.preventDefault();
+            void commitReview(true, Rating.Good);
+          } else if (e.key === "4") {
+            e.preventDefault();
+            void commitReview(true, Rating.Easy);
+          }
         }
       }
     };
@@ -674,6 +1019,9 @@ export function ActiveRecall({
   }, [
     addModalOpen,
     editModalOpen,
+    deckBrowserOpen,
+    undoSnapshot,
+    handleUndoLastReview,
     currentItem,
     isFlipped,
     calibrationRequired,
@@ -821,9 +1169,51 @@ export function ActiveRecall({
 
   return (
     <div className="space-y-4">
-      {/* Top Queue Telemetry & Node Filter Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-4 py-2.5 text-xs">
-        <div className="flex flex-wrap items-center gap-3">
+      {/* Top Queue Telemetry & Clean Controls Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[var(--border-subtle)]/80 bg-[var(--surface-panel)] px-4 py-2.5 text-xs">
+        <div className="flex flex-wrap items-center gap-2.5">
+          {/* Due Today vs All Cards Clean Mode Switch */}
+          {!focusNodeId && (
+            <div
+              role="tablist"
+              aria-label="Mode Antrean Flashcard"
+              className="inline-flex items-center rounded-lg bg-[var(--surface-bg)]/90 p-0.5"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={queueFilter === "due"}
+                onClick={() => {
+                  playTick();
+                  setQueueFilter("due");
+                }}
+                className={`rounded-md px-2 py-1 text-[11px] font-bold transition-colors ${
+                  queueFilter === "due"
+                    ? "bg-[var(--accent-bg)] text-[var(--accent-fg)]"
+                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                Due ({dueCountToday})
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={queueFilter === "all"}
+                onClick={() => {
+                  playTick();
+                  setQueueFilter("all");
+                }}
+                className={`rounded-md px-2 py-1 text-[11px] font-bold transition-colors ${
+                  queueFilter === "all"
+                    ? "bg-[var(--accent-bg)] text-[var(--accent-fg)]"
+                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                Semua ({allEligibleCards.length})
+              </button>
+            </div>
+          )}
+
           <span className="inline-flex items-center gap-1.5 font-mono">
             <Layers className="h-3.5 w-3.5 text-[var(--text-muted)]" />
             <strong className="text-[var(--text-primary)]">{queue.length}</strong>{" "}
@@ -840,56 +1230,71 @@ export function ActiveRecall({
               {misconceptionsCaught} miskonsepsi
             </span>
           )}
-          {lockedCardCount > 0 && (
-            <span className="text-[11px] text-[var(--text-muted)]">
-              ({lockedCardCount} kartu terbuka setelah materi dasar dikuasai)
-            </span>
+          {lockedCardCount > 0 && !freePracticeOverride && (
+            <button
+              type="button"
+              data-testid="recall-unlock-all-btn"
+              onClick={() => {
+                playTick();
+                setFreePracticeOverride(true);
+              }}
+              title="Buka semua kartu tanpa menunggu prasyarat peta konsep"
+              className="inline-flex items-center gap-1 rounded-lg border border-amber-400/35 bg-amber-500/10 px-2 py-0.5 text-[11px] font-semibold text-amber-200 transition-colors hover:border-amber-400/70 hover:bg-amber-500/20"
+            >
+              <span>Buka {lockedCardCount} Terkunci</span>
+            </button>
+          )}
+          {freePracticeOverride && cognitive.masteryGating && !focusNodeId && !allModulesMode && (
+            <button
+              type="button"
+              onClick={() => {
+                playTick();
+                setFreePracticeOverride(false);
+              }}
+              className="inline-flex items-center gap-1 rounded-lg border border-[#38BDF8]/40 bg-[#2563EB]/15 px-2 py-0.5 text-[11px] font-semibold text-[#38BDF8] hover:bg-[#2563EB]/25"
+            >
+              <span>Mode Bebas Aktif · Kunci Prasyarat</span>
+            </button>
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="relative flex flex-wrap items-center gap-1.5">
           {allModulesMode && (
-            <span className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--accent-bg)] bg-[var(--surface-bg)] px-2.5 py-1 text-[11px] font-bold text-[var(--text-primary)]">
+            <span className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-2.5 py-1 text-[11px] font-semibold text-[var(--text-primary)]">
               <span>
                 {backlogBatchLimit
-                  ? `Mode Cicil Ringan (${backlogBatchLimit} Kartu)`
-                  : "Sesi Hari Ini (Semua Modul)"}
+                  ? `Cicil ${backlogBatchLimit} Kartu`
+                  : "Semua Modul"}
               </span>
               {onExitAllModulesMode && (
                 <button
                   type="button"
                   onClick={onExitAllModulesMode}
                   aria-label="Kembali ke satu modul"
-                  className="rounded p-0.5 hover:bg-[var(--surface-hover)]"
+                  className="rounded p-0.5 hover:bg-white/[0.06]"
                 >
                   <X className="h-3 w-3" />
                 </button>
               )}
             </span>
           )}
-          {!allModulesMode && activeModule?.examDate && (
-            <span
-              title="Jadwal FSRS otomatis dipadatkan agar review tidak melewati tanggal ujian"
-              className="inline-flex items-center rounded-lg border border-[var(--highlight)]/45 bg-[var(--accent-soft)] px-2 py-1 font-mono text-[10px] font-bold text-[var(--highlight)]"
-            >
-              Pra-Ujian · {activeModule.examDate}
-            </span>
-          )}
           {focusedNode && (
-            <span className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--accent-bg)] bg-[var(--surface-bg)] px-2.5 py-1 text-[11px] font-semibold text-[var(--text-primary)]">
-              <span className="max-w-[160px] truncate">
-                Fokus: {focusedNode.title}
+            <span className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-2.5 py-1 text-[11px] font-semibold text-[var(--text-primary)]">
+              <span className="max-w-[140px] truncate">
+                {focusedNode.title}
               </span>
               <button
                 type="button"
                 onClick={onClearFocusNode}
                 aria-label="Hapus filter node"
-                className="rounded p-0.5 hover:bg-[var(--surface-hover)]"
+                className="rounded p-0.5 hover:bg-white/[0.06]"
               >
                 <X className="h-3 w-3" />
               </button>
             </span>
           )}
+
+          {/* Visible Primary/Key Controls (max 2 buttons + ⋯) */}
           <button
             type="button"
             data-testid="honest-mode-toggle"
@@ -899,28 +1304,80 @@ export function ActiveRecall({
               setHonestMode((prev) => !prev);
               setHonestInput("");
             }}
-            title="Wajib ketik jawaban dari ingatan sebelum membuka kunci"
-            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition-colors ${
+            title="Ketik jawaban dari ingatan sebelum membuka kartu"
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
               honestMode
-                ? "border-[var(--highlight)] bg-[var(--accent-soft)] text-[var(--highlight)]"
+                ? "border-[#38BDF8]/50 bg-[#2563EB]/15 text-[#38BDF8]"
                 : "border-[var(--border-subtle)] bg-[var(--surface-bg)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
             }`}
           >
-            <Pencil className="h-3 w-3" />
-            <span>Uji Jujur {honestMode ? "ON" : "OFF"}</span>
+            <Pencil className="h-3.5 w-3.5" />
+            <span>Uji Jujur</span>
           </button>
-          <span className="font-mono text-[11px] text-[var(--text-muted)]">
-            Retensi {Math.round(cognitive.fsrsTargetRetention * 100)}%
-          </span>
+
           {nodes.length > 0 && (
             <button
               type="button"
               onClick={openAddCardModal}
-              className="inline-flex items-center gap-1 rounded-lg border border-[var(--accent-bg)] bg-[var(--accent-bg)] px-2.5 py-1 text-[11px] font-bold text-[var(--accent-fg)] transition-opacity hover:opacity-90"
+              className="inline-flex items-center gap-1 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-bg)] px-2.5 py-1.5 text-xs font-semibold text-[var(--text-primary)] hover:border-[#38BDF8]"
             >
-              <Plus className="h-3.5 w-3.5" />
-              <span>Tambah Flashcard Manual</span>
+              <Plus className="h-3.5 w-3.5 text-[#38BDF8]" />
+              <span>Tambah</span>
             </button>
+          )}
+
+          <button
+            type="button"
+            aria-label="Opsi Flashcard lainnya"
+            aria-expanded={recallMenuOpen}
+            onClick={() => setRecallMenuOpen((o) => !o)}
+            className="flex h-8 w-8 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+          >
+            <MoreHorizontal className="h-4 w-4" />
+          </button>
+
+          {recallMenuOpen && (
+            <>
+              <div
+                className="fixed inset-0 z-30"
+                onClick={() => setRecallMenuOpen(false)}
+                aria-hidden="true"
+              />
+              <div className="absolute right-0 top-10 z-40 w-48 space-y-0.5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-panel)] p-1.5 shadow-2xl">
+                {undoSnapshot && (
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => {
+                      setRecallMenuOpen(false);
+                      void handleUndoLastReview();
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-amber-300 hover:bg-white/[0.06]"
+                  >
+                    <Undo2 className="h-3.5 w-3.5" />
+                    <span>Batalkan Penilaian (Undo)</span>
+                  </button>
+                )}
+                {allEligibleCards.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playTick();
+                      setRecallMenuOpen(false);
+                      setDeckBrowserSnapshotMs(new Date().getTime());
+                      setDeckBrowserOpen(true);
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-[var(--text-primary)] hover:bg-white/[0.06]"
+                  >
+                    <List className="h-3.5 w-3.5 text-[#38BDF8]" />
+                    <span>Daftar Kartu ({allEligibleCards.length})</span>
+                  </button>
+                )}
+                <div className="px-2.5 py-1.5 font-mono text-[10px] text-[var(--text-muted)]">
+                  Target retensi: {Math.round(cognitive.fsrsTargetRetention * 100)}%
+                </div>
+              </div>
+            </>
           )}
         </div>
       </div>
@@ -971,7 +1428,7 @@ export function ActiveRecall({
       {/* Main Flashcard Stage or Session Complete */}
       {!currentItem ? (
         reviewedCount > 0 ? (
-          <div className="mx-auto w-full max-w-2xl">
+          <div className="mx-auto w-full max-w-2xl space-y-4">
             <SessionRecapCard
               badgeLabel="Active Recall Selesai"
               headline={`${reviewedCount} Kartu Berhasil Disegarkan!`}
@@ -998,6 +1455,23 @@ export function ActiveRecall({
                     }
               }
             />
+            {moduleAvgMasteryPct >= 60 && onStartBossFight ? (
+              <NextStepBar
+                eyebrow="Siap Tantangan Bab"
+                description={`Penguasaan modul sudah mencapai ${moduleAvgMasteryPct}%! Uji ketahananmu di Arena Boss Bab.`}
+                actionLabel="Tantang Boss Bab"
+                estimate="~4 mnt"
+                accent="amber"
+                onAction={onStartBossFight}
+              />
+            ) : onStartQuickQuiz ? (
+              <NextStepBar
+                description="Kunci ingatan barusan dengan 5 soal pemanasan cepat lintas konsep."
+                actionLabel="Uji Cepat 5 Soal"
+                estimate="~3 mnt"
+                onAction={onStartQuickQuiz}
+              />
+            ) : null}
           </div>
         ) : (
         <div className="rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-panel)] p-8 text-center">
@@ -1005,15 +1479,45 @@ export function ActiveRecall({
             <CheckCircle2 className="h-6 w-6" />
           </div>
           <h2 className="mt-4 text-lg font-bold text-[var(--text-primary)]">
-            Tidak Ada Kartu Tersedia
+            {queueFilter === "due" && allEligibleCards.length > 0
+              ? "Semua Kartu Jatuh Tempo Hari Ini Beres!"
+              : "Tidak Ada Kartu Tersedia"}
           </h2>
           <p className="mt-1.5 text-sm text-[var(--text-secondary)]">
-            {lockedCardCount > 0
-              ? "Semua kartu tersisa masih terkunci oleh Mastery Gating. Kuasai node prasyarat di Knowledge Graph terlebih dahulu."
-              : "Modul ini belum memiliki kartu flashcard."}
+            {queueFilter === "due" && allEligibleCards.length > 0
+              ? `Tidak ada kartu yang due saat ini (${allEligibleCards.length} kartu terjadwal aman). Anda tetap bisa latihan bebas kapan saja.`
+              : lockedCardCount > 0
+                ? "Semua kartu tersisa masih terkunci oleh Mastery Gating. Kuasai node prasyarat di Knowledge Graph terlebih dahulu."
+                : "Modul ini belum memiliki kartu flashcard."}
           </p>
 
           <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
+            {queueFilter === "due" && allEligibleCards.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  playTick();
+                  setQueueFilter("all");
+                }}
+                className="inline-flex items-center gap-2 rounded-xl border border-[var(--accent-bg)] bg-[var(--accent-bg)] px-4 py-2 text-xs font-bold text-[var(--accent-fg)]"
+              >
+                <Layers className="h-3.5 w-3.5" />
+                <span>Latihan Bebas Semua Kartu ({allEligibleCards.length})</span>
+              </button>
+            )}
+            {lockedCardCount > 0 && !freePracticeOverride && (
+              <button
+                type="button"
+                onClick={() => {
+                  playTick();
+                  setFreePracticeOverride(true);
+                }}
+                className="inline-flex items-center gap-2 rounded-xl border border-amber-400/50 bg-amber-500/15 px-4 py-2 text-xs font-bold text-amber-200 hover:bg-amber-500/25"
+              >
+                <Layers className="h-3.5 w-3.5" />
+                <span>Latihan Bebas ({lockedCardCount} Kartu Terkunci)</span>
+              </button>
+            )}
             {focusNodeId && (
               <button
                 type="button"
@@ -1043,7 +1547,137 @@ export function ActiveRecall({
         </div>
         )
       ) : (
-        <div className="mx-auto w-full max-w-3xl space-y-4">
+        <div className="mx-auto w-full max-w-3xl space-y-3.5">
+          {/* Compact Monster Lupa Duel HUD */}
+          <div
+            data-testid="monster-lupa-hud"
+            className={`rounded-2xl border bg-[var(--surface-panel)] px-4 py-3 transition-colors ${
+              critFlash
+                ? "border-amber-400 bg-amber-500/10"
+                : recoilFlash
+                  ? "border-[#ef4444] bg-[#ef4444]/10"
+                  : "border-[var(--border-strong)]/80"
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              {/* Player Focus Shields */}
+              <div className="flex items-center gap-2">
+                <div
+                  className={`flex h-8 w-8 items-center justify-center rounded-xl border ${
+                    playerShields <= 1
+                      ? "border-[#ef4444]/60 bg-[#ef4444]/15 text-[#f87171]"
+                      : "border-[#38BDF8]/45 bg-[#2563EB]/15 text-[#38BDF8]"
+                  }`}
+                >
+                  {playerShields <= 1 ? (
+                    <ShieldAlert className="h-4 w-4" />
+                  ) : (
+                    <Shield className="h-4 w-4" />
+                  )}
+                </div>
+                <div>
+                  <div className="font-mono text-[9px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
+                    Perisai Fokus
+                  </div>
+                  <div
+                    data-testid="player-shields"
+                    className="mt-0.5 flex items-center gap-1"
+                  >
+                    {Array.from({ length: MAX_PLAYER_SHIELDS }).map((_, idx) => {
+                      const active = idx < playerShields;
+                      return (
+                        <span
+                          key={idx}
+                          className={`inline-flex h-4 w-5 items-center justify-center rounded border text-[9px] font-black transition-all ${
+                            active
+                              ? "border-[#38BDF8]/65 bg-[#38BDF8]/20 text-[#38BDF8]"
+                              : "border-[var(--border-subtle)] bg-[var(--surface-bg)] text-[var(--text-muted)] opacity-45"
+                          }`}
+                        >
+                          <Shield className="h-2.5 w-2.5" />
+                        </span>
+                      );
+                    })}
+                    <span className="ml-1 font-mono text-[10px] font-bold text-[var(--text-secondary)]">
+                      {playerShields}/{MAX_PLAYER_SHIELDS}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <span className="hidden sm:inline-flex items-center gap-1 font-mono text-[10px] font-extrabold uppercase tracking-widest text-[var(--text-muted)]">
+                <Swords className="h-3.5 w-3.5 text-[#38BDF8]" />
+                <span>Duel</span>
+              </span>
+
+              {/* Monster Lupa HP */}
+              <div className="min-w-[180px] flex-1 max-w-[270px]">
+                <div className="flex items-center justify-between gap-2 text-[10px]">
+                  <span className="inline-flex items-center gap-1 font-mono font-extrabold uppercase tracking-wider text-rose-300">
+                    <Skull className="h-3.5 w-3.5 text-rose-400" />
+                    <span>Monster Lupa</span>
+                  </span>
+                  <span
+                    data-testid="monster-lupa-hp"
+                    className="font-mono font-bold text-[var(--text-primary)]"
+                  >
+                    {monsterHp}/{monsterMaxHp} HP
+                  </span>
+                </div>
+                <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-[var(--surface-bg)]">
+                  <div
+                    className="h-full rounded-full transition-all duration-300"
+                    style={{
+                      width: `${Math.max(
+                        monsterHp > 0 ? 6 : 0,
+                        Math.round((monsterHp / Math.max(1, monsterMaxHp)) * 100)
+                      )}%`,
+                      background:
+                        monsterHp / Math.max(1, monsterMaxHp) <= 0.35
+                          ? "linear-gradient(90deg, #f59e0b, #ef4444)"
+                          : "linear-gradient(90deg, #f43f5e, #fb7185)",
+                    }}
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Live Critical / Recoil Callout Strip */}
+            <AnimatePresence mode="wait">
+              {combatCallout && (
+                <motion.div
+                  key={combatCallout.id}
+                  data-testid="combat-callout"
+                  initial={
+                    appearance.reducedMotion
+                      ? { opacity: 1 }
+                      : { opacity: 0, y: -4 }
+                  }
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0 }}
+                  className={`mt-2.5 flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 font-mono text-[11px] font-bold ${
+                    combatCallout.tone === "crit"
+                      ? "border-amber-400/55 bg-amber-500/15 text-amber-200"
+                      : combatCallout.tone === "recoil"
+                        ? "border-[#ef4444]/60 bg-[#ef4444]/15 text-rose-200"
+                        : combatCallout.tone === "hit"
+                          ? "border-[#38BDF8]/45 bg-[#38BDF8]/12 text-[#7dd3fc]"
+                          : "border-[var(--border-subtle)] bg-[var(--surface-bg)] text-[var(--text-secondary)]"
+                  }`}
+                >
+                  {combatCallout.tone === "crit" ? (
+                    <Zap className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                  ) : combatCallout.tone === "recoil" ? (
+                    <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-[#f87171]" />
+                  ) : (
+                    <Swords className="h-3.5 w-3.5 shrink-0 text-[#38BDF8]" />
+                  )}
+                  <span>{combatCallout.text}</span>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
+
           {/* Flip Card Container — 3D Spring Flip + Tactile Drag/Swipe */}
           <div className="relative" style={{ perspective: 1400 }}>
             <XpFloater items={xpFloaters} className="right-5 top-3" />
@@ -1057,7 +1691,9 @@ export function ActiveRecall({
               animate={
                 appearance.reducedMotion
                   ? { opacity: 1 }
-                  : { opacity: 1, rotateY: 0, scale: 1 }
+                  : recoilFlash
+                    ? { opacity: 1, rotateY: 0, scale: 1, x: [0, -7, 7, -4, 4, 0] }
+                    : { opacity: 1, rotateY: 0, scale: 1, x: 0 }
               }
               transition={
                 appearance.reducedMotion
@@ -1076,18 +1712,18 @@ export function ActiveRecall({
               onDragEnd={handleCardDragEnd}
               whileDrag={{ scale: 1.015, cursor: "grabbing" }}
               style={{ transformStyle: "preserve-3d" }}
-              className={`game-card-foil relative min-h-[290px] flex flex-col justify-between overflow-hidden rounded-2xl border-2 bg-[var(--surface-panel)] p-6 sm:p-8 transition-colors ${
+              className={`game-card-foil relative min-h-[290px] flex flex-col justify-between overflow-hidden rounded-2xl border bg-[var(--surface-panel)] p-6 sm:p-8 transition-colors ${
                 isFlipped ? "cursor-grab active:cursor-grabbing" : ""
               } ${
                 swipeDir === "left"
-                  ? "border-[#ef4444] bg-[rgba(239,68,68,0.08)]"
+                  ? "border-2 border-[#ef4444] bg-[rgba(239,68,68,0.08)]"
                   : swipeDir === "up"
-                    ? "border-[#f59e0b] bg-[rgba(245,158,11,0.08)]"
+                    ? "border-2 border-[#f59e0b] bg-[rgba(245,158,11,0.08)]"
                     : swipeDir === "right"
-                      ? "border-[#22c55e] bg-[rgba(34,197,94,0.08)]"
+                      ? "border-2 border-[#22c55e] bg-[rgba(34,197,94,0.08)]"
                       : currentItem.isMisconceptionRetry
-                        ? "border-[#ef4444]"
-                        : "border-[var(--border-strong)]"
+                        ? "border-2 border-[#ef4444]"
+                        : "border-[var(--border-strong)]/80"
               }`}
             >
               {/* Collectible Card Rarity Top Trim */}
@@ -1137,6 +1773,15 @@ export function ActiveRecall({
                       ? "Kartu Baru"
                       : `${stateLabel(currentItem.card.state)} · Ulang ${currentItem.card.reps}×`}
                   </span>
+                  {currentItem.card.lapses >= 4 && (
+                    <span
+                      title="Kartu ini sering terlupa — pertimbangkan untuk menambah petunjuk atau memecahnya menjadi kartu lebih kecil"
+                      className="inline-flex items-center gap-1 rounded-md border border-amber-400/50 bg-amber-500/15 px-2 py-0.5 font-mono text-[10px] font-bold text-amber-300"
+                    >
+                      <AlertCircle className="h-3 w-3" />
+                      Sering Lupa ({currentItem.card.lapses}×)
+                    </span>
+                  )}
                   {currentItem.isMisconceptionRetry && (
                     <span className="inline-flex items-center gap-1 rounded-md bg-[rgba(239,68,68,0.18)] px-2 py-0.5 font-mono text-[10px] font-bold uppercase text-[#ef4444]">
                       <AlertTriangle className="h-3 w-3" />
@@ -1145,7 +1790,7 @@ export function ActiveRecall({
                   )}
                 </div>
 
-                <div className="flex items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
                   <SpeakButton
                     text={isFlipped ? currentItem.card.back : currentItem.card.front}
                     defaultLang={
@@ -1374,6 +2019,40 @@ export function ActiveRecall({
                       language={activeModule?.language}
                       compact
                     />
+
+                    {/* Direct Tutor & Mnemonic Helpers */}
+                    {onAskTutor && (
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        <button
+                          type="button"
+                          data-testid="flashcard-ask-tutor-btn"
+                          onClick={() => {
+                            playTick();
+                            onAskTutor(
+                              `Bantu saya benar-benar paham kartu ini (${currentNode?.title ?? "Flashcard"}):\nPertanyaan: ${currentItem.card.front}\nJawaban: ${currentItem.card.back}\n\nJelaskan alasan di balik jawabannya dengan contoh singkat!`
+                            );
+                          }}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-[#38BDF8]/40 bg-[#2563EB]/12 px-2.5 py-1.5 text-[11px] font-bold text-[#38BDF8] transition-colors hover:bg-[#2563EB]/22"
+                        >
+                          <MessageSquare className="h-3 w-3" />
+                          <span>Tanya Tutor</span>
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="flashcard-mnemonic-btn"
+                          onClick={() => {
+                            playTick();
+                            onAskTutor(
+                              `Buatkan jembatan keledai (mnemonik) yang unik & super mudah diingat untuk kartu Flashcard ini:\nPertanyaan: ${currentItem.card.front}\nJawaban: ${currentItem.card.back}`
+                            );
+                          }}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/40 bg-amber-500/12 px-2.5 py-1.5 text-[11px] font-bold text-amber-200 transition-colors hover:bg-amber-500/20"
+                        >
+                          <Sparkles className="h-3 w-3" />
+                          <span>Minta Mnemonik</span>
+                        </button>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -1442,6 +2121,19 @@ export function ActiveRecall({
                           <span className="text-xs font-bold">{opt.label}</span>
                           <span className="hidden sm:block text-[10px] opacity-80">
                             {opt.hint}
+                          </span>
+                          <span
+                            className={`mt-0.5 rounded px-1.5 py-0.5 font-mono text-[9px] font-extrabold ${
+                              active
+                                ? "bg-black/20 text-current"
+                                : opt.id === "yakin"
+                                  ? "bg-amber-500/15 text-amber-300"
+                                  : opt.id === "ragu"
+                                    ? "bg-[#38BDF8]/15 text-[#7dd3fc]"
+                                    : "bg-emerald-500/12 text-emerald-300"
+                            }`}
+                          >
+                            {opt.combatHint}
                           </span>
                         </button>
                       );
@@ -1635,7 +2327,7 @@ export function ActiveRecall({
           />
           <form
             onSubmit={(e) => void handleCreateManualCard(e)}
-            className="relative z-10 w-full max-w-lg rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-panel)] p-5 shadow-2xl space-y-4"
+            className="relative z-10 max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-panel)] p-5 shadow-2xl space-y-4"
           >
             <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-3">
               <h2 className="text-sm font-bold text-[var(--text-primary)]">
@@ -1749,7 +2441,7 @@ export function ActiveRecall({
           />
           <form
             onSubmit={(e) => void handleSaveCardEdit(e)}
-            className="relative z-10 w-full max-w-lg rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-panel)] p-5 shadow-2xl space-y-4"
+            className="relative z-10 max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-panel)] p-5 shadow-2xl space-y-4"
           >
             <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-3">
               <h2 className="text-sm font-bold text-[var(--text-primary)]">
@@ -1826,6 +2518,156 @@ export function ActiveRecall({
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Deck Browser & Anki CSV Export Modal */}
+      {deckBrowserOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Daftar Kartu Flashcard"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+        >
+          <div
+            onClick={() => setDeckBrowserOpen(false)}
+            className="fixed inset-0 bg-black/65 backdrop-blur-[2px]"
+          />
+          <div className="relative z-10 flex max-h-[85dvh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-panel)] shadow-2xl">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-5 py-3.5">
+              <div>
+                <h2 className="text-sm font-extrabold text-[var(--text-primary)]">
+                  Daftar Kartu ({allEligibleCards.length} Kartu)
+                </h2>
+                <p className="text-[11px] text-[var(--text-muted)]">
+                  Cari kartu, pantau kartu sering lupa, atau ekspor CSV untuk Anki
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleExportAnkiCsv}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--accent-bg)] bg-[var(--accent-bg)] px-3 py-1.5 text-xs font-bold text-[var(--accent-fg)] hover:opacity-90"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>Ekspor Anki (.csv)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDeckBrowserOpen(false)}
+                  aria-label="Tutup daftar kartu"
+                  className="rounded-lg p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 border-b border-[var(--border-subtle)] bg-[var(--surface-bg)] px-5 py-3">
+              <div className="relative flex-1 min-w-[160px]">
+                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
+                <input
+                  type="text"
+                  value={deckSearch}
+                  onChange={(e) => setDeckSearch(e.target.value)}
+                  placeholder="Cari pertanyaan atau jawaban kartu..."
+                  aria-label="Cari kartu di deck browser"
+                  className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] py-1.5 pl-8 pr-3 text-xs text-[var(--text-primary)] focus:border-[var(--highlight)] focus:outline-none"
+                />
+              </div>
+              <div className="inline-flex items-center gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-0.5 text-[11px]">
+                {(
+                  [
+                    { id: "all", label: "Semua" },
+                    { id: "due", label: "Due" },
+                    { id: "leech", label: "Sering Lupa" },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setDeckFilterTag(tab.id)}
+                    className={`rounded-lg px-2.5 py-1 font-bold transition-colors ${
+                      deckFilterTag === tab.id
+                        ? "bg-[var(--accent-bg)] text-[var(--accent-fg)]"
+                        : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4 space-y-2">
+              {(() => {
+                const nowMs = deckBrowserSnapshotMs;
+                const filteredCards = allEligibleCards.filter((c) => {
+                  if (
+                    deckFilterTag === "due" &&
+                    new Date(c.due).getTime() > nowMs &&
+                    c.reps > 0
+                  ) {
+                    return false;
+                  }
+                  if (deckFilterTag === "leech" && c.lapses < 4) return false;
+                  if (deckSearch.trim()) {
+                    const q = deckSearch.trim().toLowerCase();
+                    if (
+                      !`${c.front} ${c.back} ${c.hint ?? ""}`
+                        .toLowerCase()
+                        .includes(q)
+                    ) {
+                      return false;
+                    }
+                  }
+                  return true;
+                });
+
+                if (filteredCards.length === 0) {
+                  return (
+                    <div className="py-10 text-center text-xs text-[var(--text-muted)]">
+                      Tidak ada kartu yang cocok dengan filter ini.
+                    </div>
+                  );
+                }
+
+                return filteredCards.map((c, idx) => (
+                  <div
+                    key={c.id}
+                    className="flex items-start justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] p-3"
+                  >
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px] text-[var(--text-muted)]">
+                        <span>#{idx + 1}</span>
+                        <span>· {stateLabel(c.state)}</span>
+                        <span>· Ulang {c.reps}×</span>
+                        {c.lapses >= 4 && (
+                          <span className="rounded bg-amber-500/15 px-1.5 py-0.5 font-bold text-amber-300">
+                            Sering Lupa {c.lapses}×
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-xs font-bold text-[var(--text-primary)] line-clamp-2">
+                        <RichContent content={c.front} clozeMode="reveal" />
+                      </div>
+                      <div className="text-[11px] text-[var(--text-secondary)] line-clamp-2">
+                        <RichContent content={c.back} />
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleDeleteCurrentCard(c)}
+                      aria-label={`Hapus kartu ${idx + 1}`}
+                      className="shrink-0 rounded-lg border border-[var(--border-subtle)] p-1.5 text-[var(--text-muted)] hover:border-[#ef4444] hover:text-[#ef4444]"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ));
+              })()}
+            </div>
+          </div>
         </div>
       )}
     </div>

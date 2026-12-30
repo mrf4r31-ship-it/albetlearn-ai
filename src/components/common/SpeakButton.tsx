@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Volume2, VolumeX } from "lucide-react";
 
 export const TTS_LANGUAGES = [
@@ -29,6 +29,46 @@ function stripMarkdownForSpeech(raw: string): string {
     .trim();
 }
 
+function splitSpeechClauses(text: string, maxLen = 145): string[] {
+  const sentences = text
+    .split(/(?<=[.!?…])\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const out: string[] = [];
+  for (const sentence of sentences) {
+    if (sentence.length <= maxLen) {
+      out.push(sentence);
+      continue;
+    }
+    const parts = sentence.split(/(?<=[,;:])\s+/);
+    let buf = "";
+    for (const part of parts) {
+      if ((buf ? `${buf} ${part}` : part).length <= maxLen) {
+        buf = buf ? `${buf} ${part}` : part;
+      } else {
+        if (buf) out.push(buf);
+        if (part.length <= maxLen) {
+          buf = part;
+        } else {
+          const words = part.split(/\s+/);
+          let wbuf = "";
+          for (const w of words) {
+            if ((wbuf ? `${wbuf} ${w}` : w).length <= maxLen) {
+              wbuf = wbuf ? `${wbuf} ${w}` : w;
+            } else {
+              if (wbuf) out.push(wbuf);
+              wbuf = w;
+            }
+          }
+          buf = wbuf;
+        }
+      }
+    }
+    if (buf) out.push(buf);
+  }
+  return out.length > 0 ? out : [text];
+}
+
 export function SpeakButton({
   text,
   defaultLang = "id-ID",
@@ -43,37 +83,111 @@ export function SpeakButton({
 
   const [speaking, setSpeaking] = useState(false);
   const [lang, setLang] = useState(defaultLang);
+  const speakingRef = useRef(false);
+  const tokenRef = useRef(0);
+  const watchdogRef = useRef<number | null>(null);
 
   useEffect(() => {
     return () => {
-      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      tokenRef.current += 1;
+      if (watchdogRef.current) {
+        window.clearTimeout(watchdogRef.current);
+        watchdogRef.current = null;
+      }
+      // Only cancel speechSynthesis if THIS button was actively speaking,
+      // so unmounting idle buttons never kills Makima or Podcast audio.
+      if (
+        speakingRef.current &&
+        typeof window !== "undefined" &&
+        "speechSynthesis" in window
+      ) {
         window.speechSynthesis.cancel();
       }
+      speakingRef.current = false;
     };
   }, []);
 
   if (!supported) return null;
 
+  const stopLocalSpeak = () => {
+    tokenRef.current += 1;
+    if (watchdogRef.current) {
+      window.clearTimeout(watchdogRef.current);
+      watchdogRef.current = null;
+    }
+    if (
+      speakingRef.current &&
+      typeof window !== "undefined" &&
+      "speechSynthesis" in window
+    ) {
+      window.speechSynthesis.cancel();
+    }
+    speakingRef.current = false;
+    setSpeaking(false);
+  };
+
   const handleToggleSpeak = () => {
     if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
     if (speaking) {
-      window.speechSynthesis.cancel();
-      setSpeaking(false);
+      stopLocalSpeak();
       return;
     }
 
     const clean = stripMarkdownForSpeech(text);
     if (!clean) return;
 
+    const myToken = ++tokenRef.current;
+    const chunks = splitSpeechClauses(clean, 145);
     window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(clean);
-    utterance.lang = lang;
-    utterance.rate = 0.96;
-    utterance.onend = () => setSpeaking(false);
-    utterance.onerror = () => setSpeaking(false);
-
+    speakingRef.current = true;
     setSpeaking(true);
-    window.speechSynthesis.speak(utterance);
+
+    const speakChunk = (idx: number) => {
+      if (tokenRef.current !== myToken) return;
+      if (idx >= chunks.length) {
+        if (watchdogRef.current) {
+          window.clearTimeout(watchdogRef.current);
+          watchdogRef.current = null;
+        }
+        speakingRef.current = false;
+        setSpeaking(false);
+        return;
+      }
+      const chunkText = chunks[idx];
+      const utterance = new SpeechSynthesisUtterance(chunkText);
+      utterance.lang = lang;
+      utterance.rate = 0.96;
+
+      let settled = false;
+      const advance = () => {
+        if (settled) return;
+        settled = true;
+        if (watchdogRef.current) {
+          window.clearTimeout(watchdogRef.current);
+          watchdogRef.current = null;
+        }
+        if (tokenRef.current !== myToken) return;
+        speakChunk(idx + 1);
+      };
+
+      utterance.onend = advance;
+      utterance.onerror = () => {
+        if (settled) return;
+        settled = true;
+        if (watchdogRef.current) {
+          window.clearTimeout(watchdogRef.current);
+          watchdogRef.current = null;
+        }
+        speakingRef.current = false;
+        setSpeaking(false);
+      };
+
+      const estMs = Math.max(4200, Math.round(chunkText.length * 95) + 3200);
+      watchdogRef.current = window.setTimeout(advance, estMs);
+      window.speechSynthesis.speak(utterance);
+    };
+
+    speakChunk(0);
   };
 
   return (

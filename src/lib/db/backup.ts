@@ -515,4 +515,16 @@ export async function resetAllAlbetLearnData(): Promise<void> {
       ]);
     }
   );
+
+  // Stamp local timestamp so cloud sync does not immediately resurrect cleared data
+  if (typeof window !== "undefined") {
+    try {
+      window.localStorage.setItem(
+        "albetlearn-local-updated-at-v1",
+        String(Date.now())
+      );
+    } catch {
+      // Ignore storage quota restrictions
+    }
+  }
 }

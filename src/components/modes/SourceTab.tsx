@@ -75,6 +75,14 @@ export function SourceTab({
   >(null);
 
   useEffect(() => {
+    const t = window.setTimeout(() => {
+      setQuery(initialQuery);
+      setActiveMatchIdx(0);
+    }, 0);
+    return () => window.clearTimeout(t);
+  }, [initialQuery, activeModule.id]);
+
+  useEffect(() => {
     let active = true;
     db.nodes
       .where("moduleId")
@@ -195,7 +203,7 @@ export function SourceTab({
 
         {/* Search Input + Match Navigator */}
         <div className="flex flex-wrap items-center gap-2">
-          <div className="relative min-w-[220px] flex-1">
+          <div className="relative min-w-0 w-full flex-1 sm:min-w-[220px] sm:w-auto">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-muted)]" />
             <input
               type="text"

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Coffee, Pause, Play, RotateCcw, Timer } from "lucide-react";
 import { playQuestComplete, playTick } from "@/lib/audio/soundEngine";
 import { useSettingsStore } from "@/store/useSettingsStore";
@@ -26,31 +26,79 @@ export function PomodoroPill() {
   const [focusMinutes, setFocusMinutes] = useState<15 | 25 | 50>(25);
   const [secondsLeft, setSecondsLeft] = useState(25 * 60);
   const [running, setRunning] = useState(false);
+  const completedTickRef = useRef(false);
+
+  // Allow AI Agent to start / pause / reset Pomodoro timer programmatically
+  useEffect(() => {
+    const onAgentPomodoro = (ev: Event) => {
+      const detail = (
+        ev as CustomEvent<{
+          command?: "start" | "pause" | "reset";
+          minutes?: 15 | 25 | 50;
+        }>
+      ).detail;
+      if (!detail?.command) return;
+      playTick();
+      if (
+        detail.minutes === 15 ||
+        detail.minutes === 25 ||
+        detail.minutes === 50
+      ) {
+        setPhase("focus");
+        setFocusMinutes(detail.minutes);
+        setSecondsLeft(detail.minutes * 60);
+      }
+      if (detail.command === "start") {
+        setRunning(true);
+      } else if (detail.command === "pause") {
+        setRunning(false);
+      } else if (detail.command === "reset") {
+        setRunning(false);
+        const mins =
+          detail.minutes === 15 ||
+          detail.minutes === 25 ||
+          detail.minutes === 50
+            ? detail.minutes
+            : focusMinutes;
+        setPhase("focus");
+        setSecondsLeft(mins * 60);
+      }
+    };
+    window.addEventListener("albetlearn:pomodoro", onAgentPomodoro);
+    return () =>
+      window.removeEventListener("albetlearn:pomodoro", onAgentPomodoro);
+  }, [focusMinutes]);
 
   useEffect(() => {
     if (!running) return;
+    completedTickRef.current = false;
     const id = window.setInterval(() => {
-      setSecondsLeft((prev) => {
-        if (prev <= 1) {
-          window.clearInterval(id);
-          setRunning(false);
-          playQuestComplete();
-          if (phase === "focus") {
-            const store = useSettingsStore.getState();
-            store.awardXp(25, `Fokus Pomodoro ${focusMinutes} Menit`);
-            store.recordQuestProgress("session");
-            setPhase("break");
-            return 5 * 60;
-          } else {
-            setPhase("focus");
-            return focusMinutes * 60;
-          }
-        }
-        return prev - 1;
-      });
+      setSecondsLeft((prev) => Math.max(0, prev - 1));
     }, 1000);
     return () => window.clearInterval(id);
-  }, [running, phase, focusMinutes]);
+  }, [running]);
+
+  useEffect(() => {
+    if (!running || secondsLeft > 0 || completedTickRef.current) return;
+    completedTickRef.current = true;
+    playQuestComplete();
+    if (phase === "focus") {
+      const store = useSettingsStore.getState();
+      store.awardXp(25, `Fokus Pomodoro ${focusMinutes} Menit`);
+      store.recordQuestProgress("session");
+    }
+    const timer = window.setTimeout(() => {
+      setRunning(false);
+      if (phase === "focus") {
+        setPhase("break");
+        setSecondsLeft(5 * 60);
+      } else {
+        setPhase("focus");
+        setSecondsLeft(focusMinutes * 60);
+      }
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [running, secondsLeft, phase, focusMinutes]);
 
   const handleSelectMinutes = (mins: 15 | 25 | 50) => {
     playTick();
@@ -75,14 +123,14 @@ export function PomodoroPill() {
           playTick();
           setOpenMenu((prev) => !prev);
         }}
-        title="Timer Fokus Pomodoro (25/5)"
+        title={`Timer Fokus (${formatClock(secondsLeft)})`}
         aria-label="Timer Fokus Pomodoro"
-        className={`relative z-50 hidden md:inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 font-mono text-[11px] font-bold transition-colors ${
+        className={`relative z-50 inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg border text-xs font-semibold transition-colors ${
           running
             ? phase === "focus"
-              ? "border-[#38BDF8]/65 bg-[var(--accent-soft)] text-[var(--highlight)]"
-              : "border-[#22c55e]/60 bg-[#22c55e]/15 text-[#22c55e]"
-            : "border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+              ? "border-[#38BDF8]/60 bg-[var(--accent-soft)] px-2 font-mono text-[11px] font-bold text-[var(--highlight)]"
+              : "border-[#22c55e]/60 bg-[#22c55e]/15 px-2 font-mono text-[11px] font-bold text-[#22c55e]"
+            : "w-8 border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
         }`}
       >
         {phase === "break" ? (
@@ -90,7 +138,7 @@ export function PomodoroPill() {
         ) : (
           <Timer className="h-3.5 w-3.5 shrink-0" />
         )}
-        <span>{formatClock(secondsLeft)}</span>
+        {running && <span>{formatClock(secondsLeft)}</span>}
       </button>
 
       {openMenu && (

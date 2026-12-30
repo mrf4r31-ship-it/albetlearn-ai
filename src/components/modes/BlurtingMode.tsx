@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createEmptyCard } from "ts-fsrs";
 import {
   AlertCircle,
@@ -8,12 +8,15 @@ import {
   Brain,
   CheckCircle2,
   Clock,
+  Gem,
   Layers,
   Loader2,
+  MessageSquare,
   Pause,
   Play,
   RotateCcw,
   Send,
+  Shield,
   Sparkles,
 } from "lucide-react";
 import {
@@ -22,12 +25,75 @@ import {
   type Flashcard,
   type StudyModule,
 } from "@/lib/db/dexie";
+import { updateBktMastery } from "@/lib/cognitive/bkt";
 import type { OfflineBlurtingResult } from "@/lib/ai/offlineFallback";
-import { playCorrect, playTick, playTimerTick } from "@/lib/audio/soundEngine";
+import {
+  playCorrect,
+  playCrystalChime,
+  playTick,
+  playTimerTick,
+} from "@/lib/audio/soundEngine";
 import { useSettingsStore } from "@/store/useSettingsStore";
+import { useCompanionStore } from "@/store/useCompanionStore";
+
+const BLURT_STOPWORDS = new Set([
+  "yang", "dan", "atau", "dari", "pada", "untuk", "dengan", "dalam", "adalah",
+  "sebagai", "oleh", "antara", "serta", "tentang", "sistem", "konsep", "dasar",
+  "materi", "bab", "the", "and", "for", "with", "from", "into", "of", "in",
+]);
+
+function stemIndoWord(raw: string): string {
+  let w = raw.toLowerCase().replace(/[^a-z0-9\u00c0-\u024f]/g, "");
+  if (w.length < 4) return w;
+  w = w.replace(/(kannya|nya|kan|an|lah|kah|ing|ed|es|s)$/i, "");
+  w = w.replace(/^(meng|meny|men|mem|me|peng|peny|pen|pem|ber|ter|per|di|ke|se)/i, "");
+  return w.length >= 3 ? w : raw.toLowerCase().replace(/[^a-z0-9\u00c0-\u024f]/g, "");
+}
+
+function tokenizeStems(text: string): Set<string> {
+  const tokens = text
+    .toLowerCase()
+    .replace(/[^a-z0-9\u00c0-\u024f\s]/g, " ")
+    .split(/\s+/)
+    .filter((w) => w.length >= 3 && !BLURT_STOPWORDS.has(w));
+  const out = new Set<string>();
+  for (const tok of tokens) {
+    out.add(tok);
+    const stemmed = stemIndoWord(tok);
+    if (stemmed.length >= 3) out.add(stemmed);
+  }
+  return out;
+}
+
+function isConceptLitInText(node: ConceptNode, userTextLower: string, userStems: Set<string>): boolean {
+  if (!userTextLower || userTextLower.length < 3) return false;
+  const titleLower = node.title.trim().toLowerCase();
+  if (titleLower.length >= 3 && userTextLower.includes(titleLower)) return true;
+
+  const titleWords = titleLower
+    .replace(/[^a-z0-9\u00c0-\u024f\s]/g, " ")
+    .split(/\s+/)
+    .filter((w) => w.length >= 3 && !BLURT_STOPWORDS.has(w));
+
+  if (titleWords.length === 0) return false;
+  let hits = 0;
+  for (const w of titleWords) {
+    const stem = stemIndoWord(w);
+    if (
+      userStems.has(w) ||
+      (stem.length >= 3 && userStems.has(stem)) ||
+      (w.length >= 5 && userTextLower.includes(w.slice(0, Math.max(4, w.length - 1))))
+    ) {
+      hits += 1;
+    }
+  }
+  const required = titleWords.length === 1 ? 1 : Math.min(2, Math.ceil(titleWords.length * 0.5));
+  return hits >= required;
+}
 
 interface BlurtingModeProps {
   activeModule: StudyModule;
+  onAskTutor?: (prompt: string) => void;
   onDataUpdated: () => Promise<void>;
 }
 
@@ -40,10 +106,12 @@ function formatTimer(seconds: number): string {
 
 export function BlurtingMode({
   activeModule,
+  onAskTutor,
   onDataUpdated,
 }: BlurtingModeProps) {
-  const { extraction } = useSettingsStore();
+  const { extraction, appearance } = useSettingsStore();
   const awardXp = useSettingsStore((s) => s.awardXp);
+  const litCrystalIdsRef = useRef<Set<string>>(new Set());
 
   const [nodes, setNodes] = useState<ConceptNode[]>([]);
   const [selectedScope, setSelectedScope] = useState<string>("all");
@@ -54,12 +122,34 @@ export function BlurtingMode({
   const [userText, setUserText] = useState("");
   const [evaluating, setEvaluating] = useState(false);
   const [result, setResult] = useState<OfflineBlurtingResult | null>(null);
+  const [previousRoundScore, setPreviousRoundScore] = useState<number | null>(
+    null
+  );
+  const [roundNumber, setRoundNumber] = useState<number>(1);
+  const [timeUpNotice, setTimeUpNotice] = useState<boolean>(false);
   const [engineLabel, setEngineLabel] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [addedMissedCount, setAddedMissedCount] = useState<number | null>(null);
+  const [revealedHintText, setRevealedHintText] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
+    // Reset blurting state cleanly ONLY when switching modules (never on timer toggle!)
+    const resetTimer = window.setTimeout(() => {
+      if (!active) return;
+      setSelectedScope("all");
+      setTimerRunning(false);
+      setSecondsLeft(180);
+      setDurationMinutes(3);
+      setUserText("");
+      setResult(null);
+      setPreviousRoundScore(null);
+      setRoundNumber(1);
+      setTimeUpNotice(false);
+      setErrorMsg(null);
+      setAddedMissedCount(null);
+      litCrystalIdsRef.current = new Set();
+    }, 0);
     db.nodes
       .where("moduleId")
       .equals(activeModule.id)
@@ -72,6 +162,7 @@ export function BlurtingMode({
       });
     return () => {
       active = false;
+      window.clearTimeout(resetTimer);
     };
   }, [activeModule.id]);
 
@@ -79,11 +170,7 @@ export function BlurtingMode({
     if (!timerRunning) return;
     const interval = window.setInterval(() => {
       setSecondsLeft((prev) => {
-        if (prev <= 1) {
-          window.clearInterval(interval);
-          setTimerRunning(false);
-          return 0;
-        }
+        if (prev <= 1) return 0;
         if (prev <= 6) {
           playTimerTick();
         }
@@ -92,6 +179,15 @@ export function BlurtingMode({
     }, 1000);
     return () => window.clearInterval(interval);
   }, [timerRunning]);
+
+  useEffect(() => {
+    if (!timerRunning || secondsLeft > 0) return;
+    const t = window.setTimeout(() => {
+      setTimerRunning(false);
+      setTimeUpNotice(true);
+    }, 0);
+    return () => window.clearTimeout(t);
+  }, [timerRunning, secondsLeft]);
 
   const targetNodes = useMemo(() => {
     if (selectedScope === "all") return nodes;
@@ -103,20 +199,77 @@ export function BlurtingMode({
     return targetNodes[0]?.title ?? activeModule.title;
   }, [activeModule.title, selectedScope, targetNodes]);
 
+  // Live Concept Crystal ignition via lightweight client-side stem/keyword matching
+  const crystalStates = useMemo(() => {
+    const trimmed = userText.trim().toLowerCase();
+    const stems = trimmed.length >= 3 ? tokenizeStems(trimmed) : new Set<string>();
+    return targetNodes.map((node) => ({
+      id: node.id,
+      title: node.title,
+      lit: isConceptLitInText(node, trimmed, stems),
+    }));
+  }, [targetNodes, userText]);
+
+  const litCrystalCount = useMemo(
+    () => crystalStates.filter((c) => c.lit).length,
+    [crystalStates]
+  );
+
+  const examShieldPct = useMemo(() => {
+    if (crystalStates.length === 0) return 100;
+    return Math.max(
+      0,
+      Math.round(((crystalStates.length - litCrystalCount) / crystalStates.length) * 100)
+    );
+  }, [crystalStates.length, litCrystalCount]);
+
+  // Play soft chime whenever a new crystal ignites
+  useEffect(() => {
+    let newlyLitIdx = -1;
+    crystalStates.forEach((c, idx) => {
+      if (c.lit && !litCrystalIdsRef.current.has(c.id)) {
+        litCrystalIdsRef.current.add(c.id);
+        newlyLitIdx = idx;
+      } else if (!c.lit && litCrystalIdsRef.current.has(c.id)) {
+        litCrystalIdsRef.current.delete(c.id);
+      }
+    });
+    if (newlyLitIdx >= 0) {
+      playCrystalChime(newlyLitIdx);
+    }
+  }, [crystalStates]);
+
   const handleSelectDuration = (mins: 3 | 5) => {
     playTick();
     setDurationMinutes(mins);
     setTimerRunning(false);
+    setTimeUpNotice(false);
     setSecondsLeft(mins * 60);
   };
 
   const handleResetSession = () => {
     setTimerRunning(false);
+    setTimeUpNotice(false);
     setSecondsLeft(durationMinutes * 60);
     setUserText("");
     setResult(null);
     setErrorMsg(null);
     setAddedMissedCount(null);
+    litCrystalIdsRef.current = new Set();
+  };
+
+  const handleStartNextRound = () => {
+    if (result) setPreviousRoundScore(result.score);
+    setRoundNumber((r) => r + 1);
+    setTimerRunning(false);
+    setTimeUpNotice(false);
+    setSecondsLeft(durationMinutes * 60);
+    setUserText("");
+    setResult(null);
+    setErrorMsg(null);
+    setAddedMissedCount(null);
+    litCrystalIdsRef.current = new Set();
+    playTick();
   };
 
   const handleSubmitBlurting = async () => {
@@ -137,15 +290,15 @@ export function BlurtingMode({
     try {
       const payloadNodes =
         targetNodes.length > 0
-          ? targetNodes.map((n) => ({
-              title: n.title,
-              microLesson: n.microLesson || n.summary,
-              workedExample: n.workedExample,
+          ? targetNodes.slice(0, 24).map((n) => ({
+              title: n.title.slice(0, 160),
+              microLesson: (n.microLesson || n.summary || n.title).slice(0, 950),
+              workedExample: n.workedExample?.slice(0, 950),
             }))
           : [
               {
-                title: activeModule.title,
-                microLesson: activeModule.summary,
+                title: activeModule.title.slice(0, 160),
+                microLesson: (activeModule.summary || activeModule.title).slice(0, 950),
               },
             ];
 
@@ -153,9 +306,9 @@ export function BlurtingMode({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          topicTitle: targetTitle,
+          topicTitle: targetTitle.slice(0, 200),
           targetNodes: payloadNodes,
-          userText: trimmed,
+          userText: trimmed.slice(0, 7800),
           language: extraction.language,
         }),
       });
@@ -170,11 +323,66 @@ export function BlurtingMode({
         throw new Error(data.error || "Evaluasi Blurting belum berhasil.");
       }
 
-      setResult(data.evaluation);
+      const evaluation = data.evaluation;
+      setResult(evaluation);
+      setTimeUpNotice(false);
       setEngineLabel(data.meta?.engineLabel ?? "AI Evaluator");
+
+      // Persist blurting session to studyLogs & update BKT mastery / misconception flags
+      const nowMs = Date.now();
+      const elapsedMs = Math.max(
+        5_000,
+        (durationMinutes * 60 - secondsLeft) * 1000
+      );
+      const passed = evaluation.score >= 70;
+      const missedTitles = new Set(
+        evaluation.missedConcepts.map((m) => m.concept.trim().toLowerCase())
+      );
+
+      try {
+        await db.transaction("rw", [db.nodes, db.studyLogs], async () => {
+          for (const node of targetNodes) {
+            const titleLow = node.title.trim().toLowerCase();
+            const isMissed = Array.from(missedTitles).some(
+              (mt) => mt === titleLow || mt.includes(titleLow) || titleLow.includes(mt)
+            );
+            const nextMastery = updateBktMastery(
+              node.masteryScore,
+              !isMissed && passed
+            );
+            await db.nodes.update(node.id, {
+              masteryScore: nextMastery,
+              hasMisconception: isMissed ? true : node.hasMisconception,
+              lastReviewedAt: nowMs,
+              updatedAt: nowMs,
+            });
+          }
+
+          await db.studyLogs.put({
+            id: `log_blurt_${nowMs}`,
+            moduleId: activeModule.id,
+            nodeId: selectedScope !== "all" ? selectedScope : targetNodes[0]?.id,
+            mode: "recall",
+            isCorrect: passed,
+            durationMs: elapsedMs,
+            notes: `Blurting Ronde ${roundNumber}: skor ${evaluation.score}/100`,
+            createdAt: nowMs,
+          });
+        });
+        await onDataUpdated();
+      } catch {
+        // Non-blocking persistence
+      }
+
       playCorrect(2);
       awardXp(15, "Menyelesaikan Sesi Blurting");
       useSettingsStore.getState().recordQuestProgress("session");
+      useCompanionStore.getState().awardBondXp(12, "blurting");
+      void useCompanionStore.getState().triggerReaction(
+        "blurting_done",
+        { moduleTitle: activeModule.title },
+        { force: true }
+      );
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : "Gagal mengevaluasi Blurting."
@@ -239,21 +447,23 @@ export function BlurtingMode({
 
   return (
     <section className="space-y-4">
-      {/* Control Strip: Scope Picker + 3/5 Min Timer */}
-      <div className="rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-panel)] p-4 sm:p-5 space-y-4">
+      {/* Clean 1-Layer Control Strip: Scope Picker + 3/5 Min Timer */}
+      <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-4 sm:p-5 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex items-start gap-3">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--highlight)]/40 bg-[var(--accent-soft)] text-[var(--highlight)]">
               <Brain className="h-5 w-5" />
             </div>
             <div>
-              <h2 className="text-base font-bold text-[var(--text-primary)]">
+              <div className="font-mono text-[10px] font-bold uppercase tracking-widest text-[var(--highlight)]">
+                Ruang Ujian Ksatria · Uji Ingatan Aktif
+              </div>
+              <h2 className="mt-0.5 text-base font-bold text-[var(--text-primary)]">
                 Blurting — Uji Ingatan dari Kertas Kosong
               </h2>
               <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-                Pilih topik, nyalakan timer 3 atau 5 menit, lalu ketik semua yang
-                Anda ingat tanpa melihat catatan. AI memetakan yang sudah benar,
-                perlu diperdalam, dan terlewat (+15 XP).
+                Nyalakan seluruh Kristal Penguasaan dengan mengetik ulang semua konsep
+                dari ingatanmu, kikis Perisai Ujian, lalu evaluasi dengan AI (+15 XP).
               </p>
             </div>
           </div>
@@ -334,6 +544,71 @@ export function BlurtingMode({
         </div>
       </div>
 
+      {/* Live Concept Crystals + Perisai Ujian Strip */}
+      {crystalStates.length > 0 && (
+        <div
+          data-testid="blurting-crystals"
+          className="rounded-2xl border border-[var(--border-strong)]/80 bg-[var(--surface-panel)] p-4 space-y-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Gem className="h-4 w-4 text-[#38BDF8]" />
+              <span className="text-xs font-extrabold text-[var(--text-primary)]">
+                Kristal Penguasaan ({litCrystalCount}/{crystalStates.length} menyala)
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="inline-flex items-center gap-1 font-mono text-[10px] font-bold uppercase text-amber-300">
+                <Shield className="h-3.5 w-3.5" />
+                <span>Perisai Ujian: {examShieldPct}%</span>
+              </span>
+            </div>
+          </div>
+
+          {/* Perisai Ujian Progress Bar (shrinks as crystals ignite) */}
+          <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--surface-bg)]">
+            <div
+              className="h-full rounded-full transition-all duration-300"
+              style={{
+                width: `${examShieldPct}%`,
+                background:
+                  examShieldPct === 0
+                    ? "#22c55e"
+                    : examShieldPct <= 40
+                      ? "linear-gradient(90deg, #38BDF8, #22c55e)"
+                      : "linear-gradient(90deg, #2563EB, #38BDF8)",
+              }}
+            />
+          </div>
+
+          <div className="flex flex-wrap gap-1.5">
+            {crystalStates.map((crystal, idx) => (
+              <span
+                key={crystal.id}
+                data-testid={crystal.lit ? "blurting-crystal-lit" : "blurting-crystal-dim"}
+                title={crystal.lit ? `Terkonfirmasi: ${crystal.title}` : `Konsep #${idx + 1} belum terdeteksi`}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition-all ${
+                  crystal.lit
+                    ? `border-[#38BDF8]/70 bg-[#38BDF8]/18 text-[#7dd3fc] shadow-[0_0_12px_rgba(56,189,248,0.22)] ${
+                        appearance.reducedMotion ? "" : "scale-[1.02]"
+                      }`
+                    : "border-[var(--border-subtle)] bg-[var(--surface-bg)] text-[var(--text-muted)]"
+                }`}
+              >
+                <Gem
+                  className={`h-3 w-3 shrink-0 ${
+                    crystal.lit ? "text-[#38BDF8]" : "opacity-40"
+                  }`}
+                />
+                <span className="max-w-[160px] truncate">
+                  {crystal.lit ? crystal.title : `Kristal #${idx + 1}`}
+                </span>
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Blank Paper Canvas */}
       <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-4 sm:p-5 space-y-3">
         <div className="flex items-center justify-between text-xs">
@@ -359,6 +634,22 @@ export function BlurtingMode({
           className="w-full resize-y rounded-xl border border-[var(--border-strong)] bg-[var(--surface-bg)] p-4 text-sm leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--highlight)] focus:outline-none"
         />
 
+        {timeUpNotice && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/55 bg-amber-500/12 px-3.5 py-2.5 text-xs">
+            <span className="font-semibold text-amber-200">
+              Waktu habis! Siap mengevaluasi apa yang sudah Anda tulis?
+            </span>
+            <button
+              type="button"
+              disabled={evaluating || userText.trim().length < 10}
+              onClick={() => void handleSubmitBlurting()}
+              className="rounded-lg bg-amber-400 px-3 py-1 font-bold text-[#060D1F] disabled:opacity-40"
+            >
+              Evaluasi Sekarang
+            </button>
+          </div>
+        )}
+
         {errorMsg && (
           <div className="flex items-center gap-2 rounded-xl border border-[#ef4444]/60 bg-[#ef4444]/10 px-3 py-2 text-xs text-[var(--text-primary)]">
             <AlertCircle className="h-4 w-4 shrink-0 text-[#ef4444]" />
@@ -366,15 +657,53 @@ export function BlurtingMode({
           </div>
         )}
 
+        {revealedHintText && (
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-[#38BDF8]/40 bg-[#132347]/65 px-3 py-2 text-xs text-[var(--text-primary)]">
+            <span>
+              <strong className="text-[#38BDF8]">Petunjuk Konsep:</strong>{" "}
+              {revealedHintText}
+            </span>
+            <button
+              type="button"
+              onClick={() => setRevealedHintText(null)}
+              className="text-[10px] font-bold text-[var(--text-muted)] hover:text-white"
+            >
+              Tutup
+            </button>
+          </div>
+        )}
+
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <button
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                const nextUnlit = crystalStates.find((c) => !c.lit);
+                if (!nextUnlit) {
+                  setRevealedHintText("Semua kristal konsep sudah menyala! Siap dievaluasi.");
+                  return;
+                }
+                const matched = targetNodes.find((n) => n.id === nextUnlit.id);
+                const firstWords = matched?.title.split(/\s+/).slice(0, 2).join(" ") ?? nextUnlit.title;
+                setRevealedHintText(
+                  `Coba ingat konsep tentang "${firstWords}..."`
+                );
+                playTick();
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[#38BDF8]/35 bg-[#132347]/70 px-3 py-2 text-xs font-semibold text-[#38BDF8] hover:border-[#38BDF8]"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              <span>Intip 1 Petunjuk</span>
+            </button>
+            <button
             type="button"
             onClick={handleResetSession}
             className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-3 py-2 text-xs font-semibold text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
           >
             <RotateCcw className="h-3.5 w-3.5" />
-            <span>Bersihkan Kertas</span>
-          </button>
+              <span>Bersihkan Kertas</span>
+            </button>
+          </div>
 
           <button
             type="button"
@@ -414,28 +743,83 @@ export function BlurtingMode({
                 </span>
               </div>
               <h3 className="mt-2 text-lg font-extrabold text-[var(--text-primary)]">
-                Skor Cakupan Ingatan: {result.score}/100
+                Skor Cakupan Ingatan (Ronde {roundNumber}): {result.score}/100
+                {previousRoundScore !== null && (
+                  <span
+                    className={`ml-2 rounded-md px-2 py-0.5 font-mono text-xs ${
+                      result.score >= previousRoundScore
+                        ? "bg-emerald-500/15 text-emerald-400"
+                        : "bg-rose-500/15 text-rose-400"
+                    }`}
+                  >
+                    {result.score >= previousRoundScore ? "+" : ""}
+                    {result.score - previousRoundScore} dari Ronde {roundNumber - 1}
+                  </span>
+                )}
               </h3>
               <p className="mt-1 text-xs leading-relaxed text-[var(--text-secondary)]">
                 {result.summaryFeedback}
               </p>
             </div>
 
-            {result.missedConcepts.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                disabled={addedMissedCount !== null}
-                onClick={() => void handleAddMissedToFlashcards()}
-                className="inline-flex items-center gap-2 rounded-xl border border-[var(--accent-bg)] bg-[var(--accent-bg)] px-4 py-2.5 text-xs font-bold text-[var(--accent-fg)] transition-opacity hover:opacity-90 disabled:opacity-60"
+                onClick={handleStartNextRound}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-bg)] px-3.5 py-2.5 text-xs font-bold text-[var(--text-primary)] hover:border-[var(--highlight)]"
               >
-                <Layers className="h-4 w-4" />
-                <span>
-                  {addedMissedCount !== null
-                    ? `${addedMissedCount} Konsep Ditambahkan ke Flashcard!`
-                    : `Tambahkan yang Terlewat ke Flashcard (${result.missedConcepts.length})`}
-                </span>
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span>Ronde {roundNumber + 1} (Ulangi Tanpa Melihat)</span>
               </button>
-            )}
+
+              {result.missedConcepts.length > 0 && (
+                <button
+                  type="button"
+                  disabled={addedMissedCount !== null}
+                  onClick={() => void handleAddMissedToFlashcards()}
+                  className="inline-flex items-center gap-2 rounded-xl border border-[var(--accent-bg)] bg-[var(--accent-bg)] px-4 py-2.5 text-xs font-bold text-[var(--accent-fg)] transition-opacity hover:opacity-90 disabled:opacity-60"
+                >
+                  <Layers className="h-4 w-4" />
+                  <span>
+                    {addedMissedCount !== null
+                      ? `${addedMissedCount} Konsep Ditambahkan ke Flashcard!`
+                      : `Tambahkan yang Terlewat ke Flashcard (${result.missedConcepts.length})`}
+                  </span>
+                </button>
+              )}
+
+              {onAskTutor &&
+                (result.missedConcepts.length > 0 ||
+                  result.needsDeepening.length > 0) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playTick();
+                      const missedList = result.missedConcepts
+                        .map((m) => `- ${m.concept}`)
+                        .join("\n");
+                      const deepenList = result.needsDeepening
+                        .map((d) => `- ${d}`)
+                        .join("\n");
+                      onAskTutor(
+                        `Saya baru selesai latihan Blurting pada "${targetTitle}" (skor ${result.score}/100).\n${
+                          missedList
+                            ? `Konsep yang terlewat:\n${missedList}\n`
+                            : ""
+                        }${
+                          deepenList
+                            ? `Perlu diperdalam:\n${deepenList}\n`
+                            : ""
+                        }\nTolong rangkumkan inti singkat + jembatan keledai agar di ronde berikutnya saya ingat semua!`
+                      );
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#38BDF8]/45 bg-[#2563EB]/15 px-3.5 py-2.5 text-xs font-bold text-[#38BDF8] hover:bg-[#2563EB]/25"
+                  >
+                    <MessageSquare className="h-3.5 w-3.5" />
+                    <span>Bahas dengan Tutor</span>
+                  </button>
+                )}
+            </div>
           </div>
 
           {/* 3 Columns: Sudah Benar | Perlu Diperdalam | Terlewat */}

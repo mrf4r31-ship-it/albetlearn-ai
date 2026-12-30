@@ -3,10 +3,11 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   AlertTriangle,
-  BarChart3,
+  ArrowRight,
+  CheckCircle2,
   Flame,
-  Gauge,
-  Layers,
+  GitMerge,
+  ShieldAlert,
   ShieldCheck,
   Target,
 } from "lucide-react";
@@ -17,10 +18,19 @@ import {
   type StudyLog,
   type StudyModule,
 } from "@/lib/db/dexie";
-import { useSettingsStore } from "@/store/useSettingsStore";
+import {
+  findDuplicateModulePairs,
+  type DuplicateModulePair,
+} from "@/lib/db/moduleSimilarity";
+import { mergeModulesInDb } from "@/lib/db/modulePersistence";
+import { DAILY_QUEST_TARGETS, useSettingsStore } from "@/store/useSettingsStore";
+import { playTick } from "@/lib/audio/soundEngine";
 
 interface StudyAnalyticsProps {
   onPracticeRiskNode: (moduleId: string, nodeId: string) => void;
+  onOpenFlashcards?: () => void;
+  onOpenUploadHub?: () => void;
+  onModulesChanged?: () => Promise<void>;
 }
 
 interface DayActivity {
@@ -45,22 +55,51 @@ interface AtRiskNodeRow {
 }
 
 interface CalibrationBucket {
+  id: "tebak" | "ragu" | "yakin";
   label: string;
   total: number;
   correct: number;
   accuracy: number;
 }
 
-export function StudyAnalytics({ onPracticeRiskNode }: StudyAnalyticsProps) {
+export function StudyAnalytics({
+  onPracticeRiskNode,
+  onOpenFlashcards,
+  onOpenUploadHub,
+  onModulesChanged,
+}: StudyAnalyticsProps) {
   const bktThreshold = useSettingsStore((s) => s.cognitive.bktThreshold);
+  const gamification = useSettingsStore((s) => s.gamification);
+
+  const todayQuestProgress = (() => {
+    const now = new Date();
+    const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(
+      2,
+      "0"
+    )}-${String(now.getDate()).padStart(2, "0")}`;
+    const q =
+      gamification.dailyQuests?.dateKey === todayKey
+        ? gamification.dailyQuests
+        : { cardsReviewed: 0, quizAnswered: 0, focusSessions: 0, rewardClaimed: false };
+    const done =
+      (q.cardsReviewed >= DAILY_QUEST_TARGETS.cardsReviewed ? 1 : 0) +
+      (q.quizAnswered >= DAILY_QUEST_TARGETS.quizAnswered ? 1 : 0) +
+      (q.focusSessions >= DAILY_QUEST_TARGETS.focusSessions ? 1 : 0);
+    return { done, q };
+  })();
 
   const [loading, setLoading] = useState(true);
   const [heatmap, setHeatmap] = useState<DayActivity[]>([]);
   const [streakDays, setStreakDays] = useState(0);
   const [totalSessions, setTotalSessions] = useState(0);
   const [moduleRows, setModuleRows] = useState<ModuleMasteryRow[]>([]);
+  const [duplicatePairs, setDuplicatePairs] = useState<DuplicateModulePair[]>([]);
+  const [mergingDuplicates, setMergingDuplicates] = useState(false);
   const [atRiskNodes, setAtRiskNodes] = useState<AtRiskNodeRow[]>([]);
   const [calibration, setCalibration] = useState<CalibrationBucket[]>([]);
+  const [totalCalibratedSamples, setTotalCalibratedSamples] = useState(0);
+  const [yakinSampleCount, setYakinSampleCount] = useState(0);
+  const [yakinAccuracy, setYakinAccuracy] = useState(0);
   const [overconfidenceRate, setOverconfidenceRate] = useState(0);
 
   const loadAnalytics = useCallback(async () => {
@@ -77,7 +116,10 @@ export function StudyAnalytics({ onPracticeRiskNode }: StudyAnalyticsProps) {
       db.studyLogs.toArray(),
     ]);
 
-    const modMap = new Map(modules.map((m) => [m.id, m]));
+    const activeModules = modules.filter((m) => !m.archived);
+    const activeModIds = new Set(activeModules.map((m) => m.id));
+    const modMap = new Map(activeModules.map((m) => [m.id, m]));
+    const dupPairs = findDuplicateModulePairs(activeModules, 0.65);
 
     // 1. 30-day Activity Heatmap + Streak
     const countsByDay = new Map<string, number>();
@@ -127,8 +169,8 @@ export function StudyAnalytics({ onPracticeRiskNode }: StudyAnalyticsProps) {
       cursor.setDate(cursor.getDate() - 1);
     }
 
-    // 2. Per-Module Mastery
-    const mRows: ModuleMasteryRow[] = modules.map((mod) => {
+    // 2. Per-Module Mastery (active non-archived modules)
+    const mRows: ModuleMasteryRow[] = activeModules.map((mod) => {
       const modNodes = nodes.filter((n) => n.moduleId === mod.id);
       const avg =
         modNodes.length > 0
@@ -161,7 +203,9 @@ export function StudyAnalytics({ onPracticeRiskNode }: StudyAnalyticsProps) {
 
     const riskRows: AtRiskNodeRow[] = nodes
       .filter(
-        (n) => n.hasMisconception || n.masteryScore < bktThreshold
+        (n) =>
+          activeModIds.has(n.moduleId) &&
+          (n.hasMisconception || n.masteryScore < bktThreshold)
       )
       .map((n) => {
         const stability = minStabilityByNode.get(n.id) ?? 0;
@@ -187,8 +231,14 @@ export function StudyAnalytics({ onPracticeRiskNode }: StudyAnalyticsProps) {
       })
       .slice(0, 8);
 
-    // 4. Confidence Calibration Accuracy
-    const buckets = [
+    // 4. Confidence Calibration Accuracy (Tebak <=2, Ragu ==3, Yakin >=4)
+    const buckets: {
+      id: "tebak" | "ragu" | "yakin";
+      label: string;
+      match: (c: number) => boolean;
+      total: number;
+      correct: number;
+    }[] = [
       { id: "tebak", label: "Tebak", match: (c: number) => c <= 2, total: 0, correct: 0 },
       { id: "ragu", label: "Ragu", match: (c: number) => c === 3, total: 0, correct: 0 },
       { id: "yakin", label: "Yakin", match: (c: number) => c >= 4, total: 0, correct: 0 },
@@ -205,13 +255,19 @@ export function StudyAnalytics({ onPracticeRiskNode }: StudyAnalyticsProps) {
     }
 
     const calRows: CalibrationBucket[] = buckets.map((b) => ({
+      id: b.id,
       label: b.label,
       total: b.total,
       correct: b.correct,
       accuracy: b.total > 0 ? Math.round((b.correct / b.total) * 100) : 0,
     }));
 
+    const totalCal = buckets.reduce((sum, b) => sum + b.total, 0);
     const yakinBucket = buckets[2];
+    const yakinAcc =
+      yakinBucket.total > 0
+        ? Math.round((yakinBucket.correct / yakinBucket.total) * 100)
+        : 0;
     const overconf =
       yakinBucket.total > 0
         ? Math.round(
@@ -224,11 +280,31 @@ export function StudyAnalytics({ onPracticeRiskNode }: StudyAnalyticsProps) {
       streak,
       totalLogs: logs.length,
       mRows,
+      dupPairs,
       riskRows,
       calRows,
+      totalCal,
+      yakinTotal: yakinBucket.total,
+      yakinAcc,
       overconf,
     };
   }, [bktThreshold]);
+
+  const reloadAnalytics = useCallback(async () => {
+    const res = await loadAnalytics();
+    setHeatmap(res.days);
+    setStreakDays(res.streak);
+    setTotalSessions(res.totalLogs);
+    setModuleRows(res.mRows);
+    setDuplicatePairs(res.dupPairs);
+    setAtRiskNodes(res.riskRows);
+    setCalibration(res.calRows);
+    setTotalCalibratedSamples(res.totalCal);
+    setYakinSampleCount(res.yakinTotal);
+    setYakinAccuracy(res.yakinAcc);
+    setOverconfidenceRate(res.overconf);
+    setLoading(false);
+  }, [loadAnalytics]);
 
   useEffect(() => {
     let active = true;
@@ -239,8 +315,12 @@ export function StudyAnalytics({ onPracticeRiskNode }: StudyAnalyticsProps) {
         setStreakDays(res.streak);
         setTotalSessions(res.totalLogs);
         setModuleRows(res.mRows);
+        setDuplicatePairs(res.dupPairs);
         setAtRiskNodes(res.riskRows);
         setCalibration(res.calRows);
+        setTotalCalibratedSamples(res.totalCal);
+        setYakinSampleCount(res.yakinTotal);
+        setYakinAccuracy(res.yakinAcc);
         setOverconfidenceRate(res.overconf);
         setLoading(false);
       })
@@ -252,6 +332,20 @@ export function StudyAnalytics({ onPracticeRiskNode }: StudyAnalyticsProps) {
     };
   }, [loadAnalytics]);
 
+  const handleMergeAllDuplicates = async () => {
+    if (duplicatePairs.length === 0 || mergingDuplicates) return;
+    setMergingDuplicates(true);
+    try {
+      for (const pair of duplicatePairs) {
+        await mergeModulesInDb(pair.primary.id, pair.duplicate.id);
+      }
+      await onModulesChanged?.();
+      await reloadAnalytics();
+    } finally {
+      setMergingDuplicates(false);
+    }
+  };
+
   if (loading) {
     return (
       <div className="mx-auto flex w-full max-w-5xl flex-1 items-center justify-center p-8 text-xs text-[var(--text-secondary)]">
@@ -261,103 +355,147 @@ export function StudyAnalytics({ onPracticeRiskNode }: StudyAnalyticsProps) {
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-6 px-4 py-6 sm:px-8 sm:py-8">
-      {/* Header */}
-      <section className="flex flex-col gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
-        <div className="flex items-start gap-3.5">
-          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[var(--border-strong)] bg-[var(--accent-bg)] text-[var(--accent-fg)]">
-            <BarChart3 className="h-5 w-5" />
+    <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-5 px-4 py-6 sm:px-8 sm:py-7">
+      {/* Clean 1-Line Page Heading */}
+      <div>
+        <div className="flex items-center gap-2">
+          <span className="inline-flex h-2 w-2 rounded-full bg-[#38BDF8] shadow-[0_0_8px_#38BDF8]" />
+          <h1 className="text-xl font-extrabold tracking-tight text-[var(--text-primary)] sm:text-2xl">
+            Progres &amp; Statistik
+          </h1>
+        </div>
+        <p className="mt-1 text-sm text-[var(--text-secondary)] line-clamp-1">
+          Pantau konsistensi 30 hari, penguasaan modul, kalibrasi keyakinan, dan topik rawan lupa.
+        </p>
+      </div>
+
+      {/* BLOK 1: Jalur Streak / Aktivitas 30 Hari + 3 Ringkasan Angka */}
+      <section
+        data-testid="expedition-path-30d"
+        className="game-hud-panel rounded-3xl p-5 sm:p-6 space-y-5"
+      >
+        {/* 3 Summary Metrics */}
+        <div className="grid grid-cols-3 gap-3 border-b border-[var(--divider-subtle)] pb-4">
+          <div>
+            <div className="text-xs text-[var(--text-secondary)]">Streak</div>
+            <div className="mt-1 flex items-center gap-1.5 font-mono text-xl font-bold text-[var(--text-primary)]">
+              <Flame className="h-4 w-4 text-amber-400" />
+              <span>{streakDays} hr</span>
+            </div>
           </div>
           <div>
-            <h1 className="text-xl font-bold tracking-tight text-[var(--text-primary)]">
-              Dashboard Analitik Belajar
-            </h1>
-            <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-              Heatmap konsistensi 30 hari, penguasaan modul, topik rawan lupa,
-              dan akurasi kalibrasi keyakinan.
-            </p>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-3">
-          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-3.5 py-2 text-center">
-            <div className="inline-flex items-center gap-1 font-mono text-[10px] text-[var(--text-muted)]">
-              <Flame className="h-3 w-3 text-[#f59e0b]" />
-              <span>STREAK</span>
-            </div>
-            <div className="font-mono text-base font-black text-[var(--text-primary)]">
-              {streakDays} hr
-            </div>
-          </div>
-          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-3.5 py-2 text-center">
-            <div className="font-mono text-[10px] text-[var(--text-muted)]">
-              TOTAL AKSI
-            </div>
-            <div className="font-mono text-base font-black text-[var(--text-primary)]">
+            <div className="text-xs text-[var(--text-secondary)]">Total Aksi</div>
+            <div className="mt-1 font-mono text-xl font-bold text-[var(--text-primary)]">
               {totalSessions}
             </div>
           </div>
-        </div>
-      </section>
-
-      {/* 30-Day Activity Heatmap */}
-      <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-5 sm:p-6">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="text-sm font-bold text-[var(--text-primary)]">
-            Heatmap Aktivitas 30 Hari Terakhir
-          </h2>
-          <span className="font-mono text-[10px] text-[var(--text-muted)]">
-            Sumber: AlbetLearnDB studyLogs
-          </span>
+          <div>
+            <div className="text-xs text-[var(--text-secondary)]">Misi Hari Ini</div>
+            <div className="mt-1 flex items-center gap-1.5 font-mono text-xl font-bold text-[var(--text-primary)]">
+              <Target className="h-4 w-4 text-emerald-400" />
+              <span>{todayQuestProgress.done}/3</span>
+            </div>
+          </div>
         </div>
 
-        <div className="mt-4 grid grid-cols-10 gap-1.5 sm:grid-cols-15">
-          {heatmap.map((day) => {
-            const bg =
-              day.count === 0
-                ? "var(--surface-bg)"
-                : day.count <= 3
-                  ? "rgba(34, 197, 94, 0.30)"
-                  : day.count <= 8
-                    ? "rgba(34, 197, 94, 0.62)"
-                    : "#22c55e";
-            return (
-              <div
-                key={day.dateKey}
-                title={`${day.label}: ${day.count} aktivitas belajar`}
-                className="flex aspect-square flex-col items-center justify-center rounded-lg border border-[var(--border-subtle)] font-mono text-[10px] font-bold transition-transform hover:scale-105"
-                style={{
-                  backgroundColor: bg,
-                  color: day.count > 8 ? "#052e16" : "var(--text-secondary)",
-                }}
-              >
-                {day.count > 0 ? day.count : ""}
+        {(() => {
+          const activeDaysCount = heatmap.filter((d) => d.count > 0).length;
+          return (
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-sm font-bold text-[var(--text-primary)]">
+                  Aktivitas 30 Hari Terakhir
+                </h2>
+                <span className="text-xs text-[var(--text-secondary)]">
+                  {activeDaysCount} hari aktif
+                </span>
               </div>
-            );
-          })}
-        </div>
+
+              <div className="grid grid-cols-10 gap-1.5 sm:grid-cols-15">
+                {heatmap.map((day) => {
+                  const bg =
+                    day.count === 0
+                      ? "var(--surface-bg)"
+                      : day.count <= 3
+                      ? "rgba(56, 189, 248, 0.28)"
+                      : day.count <= 8
+                      ? "rgba(37, 99, 235, 0.65)"
+                      : "#38BDF8";
+                  return (
+                    <div
+                      key={day.dateKey}
+                      title={`${day.label}: ${day.count} aktivitas belajar`}
+                      className="flex aspect-square items-center justify-center rounded-lg border border-[var(--border-subtle)] font-mono text-[10px] font-semibold"
+                      style={{
+                        backgroundColor: bg,
+                        color: day.count > 8 ? "#060D1F" : "var(--text-secondary)",
+                      }}
+                    >
+                      {day.count > 0 ? day.count : ""}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })()}
       </section>
 
       {/* Per-Module Mastery + Confidence Calibration */}
       <div className="grid gap-5 lg:grid-cols-2">
-        <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-5 sm:p-6 space-y-4">
-          <div className="flex items-center gap-2">
-            <Target className="h-4 w-4 text-[var(--text-primary)]" />
-            <h2 className="text-sm font-bold text-[var(--text-primary)]">
-              Penguasaan per Modul
-            </h2>
+        <section className="game-hud-panel rounded-3xl p-5 sm:p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Target className="h-4 w-4 text-[var(--text-primary)]" />
+              <h2 className="text-sm font-bold text-[var(--text-primary)]">
+                Penguasaan per Modul
+              </h2>
+            </div>
+            {onOpenUploadHub && (
+              <button
+                type="button"
+                onClick={() => {
+                  playTick();
+                  onOpenUploadHub();
+                }}
+                className="text-xs font-semibold text-[var(--highlight)] hover:underline"
+              >
+                Kelola / Rapikan
+              </button>
+            )}
           </div>
 
+          {duplicatePairs.length > 0 && (
+            <div
+              data-testid="analytics-duplicate-banner"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/45 bg-amber-500/10 px-3.5 py-2.5 text-xs"
+            >
+              <span className="text-amber-200">
+                Terdeteksi <strong>{duplicatePairs.length}</strong> pasangan modul mirip (
+                {duplicatePairs[0].duplicate.title} ≈ {duplicatePairs[0].primary.title}).
+              </span>
+              <button
+                type="button"
+                disabled={mergingDuplicates}
+                onClick={() => void handleMergeAllDuplicates()}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-amber-400 px-2.5 py-1 text-[11px] font-bold text-[#060D1F] hover:opacity-90 disabled:opacity-50"
+              >
+                <GitMerge className="h-3.5 w-3.5" />
+                <span>{mergingDuplicates ? "Menggabungkan..." : "Gabungkan Duplikat"}</span>
+              </button>
+            </div>
+          )}
+
           {moduleRows.length === 0 ? (
-            <p className="text-xs text-[var(--text-muted)]">
+            <p className="text-sm text-[var(--text-secondary)]">
               Belum ada modul untuk dianalisis.
             </p>
           ) : (
-            <div className="space-y-3">
+            <div className="divide-y divide-[var(--border-subtle)]/70">
               {moduleRows.map((row) => (
                 <div
                   key={row.moduleId}
-                  className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] p-3.5"
+                  className="py-3 first:pt-0 last:pb-0"
                 >
                   <div className="flex items-center justify-between gap-2 text-xs">
                     <span className="truncate font-bold text-[var(--text-primary)]">
@@ -367,7 +505,7 @@ export function StudyAnalytics({ onPracticeRiskNode }: StudyAnalyticsProps) {
                       {row.avgMastery}% ({row.masteredCount}/{row.totalNodes})
                     </span>
                   </div>
-                  <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-[var(--border-subtle)]">
+                  <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-[var(--surface-bg)]">
                     <div
                       className="h-full rounded-full transition-all"
                       style={{
@@ -385,102 +523,199 @@ export function StudyAnalytics({ onPracticeRiskNode }: StudyAnalyticsProps) {
           )}
         </section>
 
-        <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-5 sm:p-6 space-y-4">
-          <div className="flex items-center justify-between gap-2">
+        <section
+          data-testid="calibration-widget"
+          className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-5 sm:p-6 space-y-4"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <ShieldCheck className="h-4 w-4 text-[var(--text-primary)]" />
               <h2 className="text-sm font-bold text-[var(--text-primary)]">
                 Akurasi Kalibrasi Keyakinan
               </h2>
             </div>
-            <span className="rounded-md border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-2 py-0.5 font-mono text-[10px] font-bold text-[var(--text-secondary)]">
-              Overconfidence: {overconfidenceRate}%
-            </span>
+
+            {yakinSampleCount >= 3 && yakinAccuracy < 70 ? (
+              <span
+                data-testid="overconfidence-badge"
+                className="inline-flex items-center gap-1 rounded-md border border-[#ef4444]/45 bg-[#ef4444]/15 px-2 py-0.5 font-mono text-[10px] font-bold text-[#f87171]"
+              >
+                <AlertTriangle className="h-3 w-3" />
+                Overconfidence · Yakin {yakinAccuracy}% (&lt;70%)
+              </span>
+            ) : yakinSampleCount >= 3 ? (
+              <span
+                data-testid="calibration-healthy-badge"
+                className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 font-mono text-[10px] font-bold text-emerald-300"
+              >
+                <CheckCircle2 className="h-3 w-3" />
+                Kalibrasi Sehat · Yakin {yakinAccuracy}%
+              </span>
+            ) : (
+              <span className="rounded-md bg-[var(--surface-bg)] px-2 py-0.5 font-mono text-[10px] font-semibold text-[var(--text-secondary)]">
+                {totalCalibratedSamples > 0
+                  ? `${totalCalibratedSamples} sampel · Overconf ${overconfidenceRate}%`
+                  : "0/5 kartu"}
+              </span>
+            )}
           </div>
 
-          <p className="text-xs text-[var(--text-secondary)]">
-            Membandingkan tingkat keyakinan sebelum membuka jawaban dengan
-            akurasi aktual untuk mendeteksi ilusi kompetensi.
+          <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
+            Membandingkan tingkat keyakinan (Tebak, Ragu, Yakin) sebelum membuka
+            jawaban Flashcard dengan akurasi aktual untuk mendeteksi ilusi
+            kompetensi.
           </p>
 
-          <div className="space-y-3">
-            {calibration.map((bucket) => (
-              <div
-                key={bucket.label}
-                className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] p-3.5"
-              >
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-bold text-[var(--text-primary)]">
-                    {bucket.label}
-                  </span>
-                  <span className="font-mono text-[11px] text-[var(--text-secondary)]">
-                    {bucket.total > 0
-                      ? `${bucket.accuracy}% benar (${bucket.correct}/${bucket.total})`
-                      : "Belum ada data"}
-                  </span>
+          {totalCalibratedSamples === 0 ? (
+            <div
+              data-testid="calibration-empty-cta"
+              className="flex flex-col items-start justify-between gap-3 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--surface-bg)]/70 p-4 sm:flex-row sm:items-center"
+            >
+              <div>
+                <div className="text-xs font-bold text-[var(--text-primary)]">
+                  Review 5 kartu untuk membuka kalibrasi
                 </div>
-                <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-[var(--border-subtle)]">
-                  <div
-                    className="h-full rounded-full bg-[var(--accent-bg)] transition-all"
-                    style={{ width: `${bucket.total > 0 ? Math.max(4, bucket.accuracy) : 0}%` }}
-                  />
-                </div>
+                <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+                  Tandai Tebak, Ragu, atau Yakin di Flashcard agar akurasi
+                  kalibrasi dan deteksi overconfidence aktif otomatis.
+                </p>
               </div>
-            ))}
-          </div>
+              {onOpenFlashcards && (
+                <button
+                  type="button"
+                  data-testid="calibration-open-flashcards-btn"
+                  onClick={() => {
+                    playTick();
+                    onOpenFlashcards();
+                  }}
+                  className="game-btn-primary inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold"
+                >
+                  <span>Review Flashcard</span>
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+          ) : (
+            <>
+              <div className="divide-y divide-[var(--border-subtle)]/70">
+                {calibration.map((bucket) => {
+                  const isOverconfBar =
+                    bucket.id === "yakin" &&
+                    bucket.total >= 3 &&
+                    bucket.accuracy < 70;
+                  return (
+                    <div
+                      key={bucket.label}
+                      data-testid={`calibration-row-${bucket.id}`}
+                      className="py-3 first:pt-0 last:pb-0"
+                    >
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-bold text-[var(--text-primary)]">
+                          {bucket.label}
+                        </span>
+                        <span className="font-mono text-[11px] text-[var(--text-secondary)]">
+                          {bucket.total > 0
+                            ? `${bucket.accuracy}% benar (${bucket.correct}/${bucket.total})`
+                            : "Belum ada sampel"}
+                        </span>
+                      </div>
+                      <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-[var(--surface-bg)]">
+                        <div
+                          className="h-full rounded-full transition-all"
+                          style={{
+                            width: `${bucket.total > 0 ? Math.max(4, bucket.accuracy) : 0}%`,
+                            backgroundColor: isOverconfBar
+                              ? "#ef4444"
+                              : bucket.id === "yakin" && bucket.total > 0
+                                ? "#22c55e"
+                                : "var(--accent-bg)",
+                          }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {totalCalibratedSamples < 5 && onOpenFlashcards && (
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)]/70 pt-3 text-xs">
+                  <span className="text-[var(--text-secondary)]">
+                    Review{" "}
+                    <strong className="text-[var(--text-primary)]">
+                      {5 - totalCalibratedSamples} kartu lagi
+                    </strong>{" "}
+                    untuk kalibrasi penuh (min. 3 sampel Yakin untuk deteksi
+                    overconfidence).
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playTick();
+                      onOpenFlashcards();
+                    }}
+                    className="inline-flex items-center gap-1 font-bold text-[var(--highlight)] hover:underline"
+                  >
+                    <span>Lanjut Flashcard</span>
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              )}
+            </>
+          )}
         </section>
       </div>
 
-      {/* At-Risk Nodes with 1-Click Practice */}
-      <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-5 sm:p-6">
-        <div className="flex items-center gap-2">
-          <AlertTriangle className="h-4 w-4 text-[#ef4444]" />
-          <h2 className="text-sm font-bold text-[var(--text-primary)]">
-            Topik Rawan Lupa (At-Risk Nodes)
-          </h2>
+      {/* BLOK 3: Topik Rawan Lupa dengan 1 tombol Latih (3 mnt) */}
+      <section
+        data-testid="fortress-under-attack"
+        className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-5 sm:p-6"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <ShieldAlert
+              className={`h-4 w-4 ${
+                atRiskNodes.length > 0 ? "text-amber-400" : "text-emerald-400"
+              }`}
+            />
+            <h2 className="text-sm font-bold text-[var(--text-primary)]">
+              Topik Rawan Lupa
+            </h2>
+          </div>
+          {atRiskNodes.length > 0 && (
+            <span className="font-mono text-xs text-[var(--text-muted)]">
+              {atRiskNodes.length} topik perlu disegarkan
+            </span>
+          )}
         </div>
-        <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-          Prioritaskan latihan pada konsep berikut untuk mencegah lupa sebelum
-          ujian.
+        <p className="mt-1 text-xs text-[var(--text-secondary)]">
+          {atRiskNodes.length > 0
+            ? "Latih konsep di bawah ini sebentar agar tidak lupa saat ujian."
+            : "Semua topik sudah stabil. Pertahankan ritme belajarmu!"}
         </p>
 
         {atRiskNodes.length === 0 ? (
-          <div className="mt-4 rounded-xl border border-dashed border-[var(--border-subtle)] bg-[var(--surface-bg)] p-6 text-center text-xs text-[var(--text-secondary)]">
-            Tidak ada topik rawan lupa saat ini. Pertahankan ritme belajar Anda!
+          <div className="mt-4 rounded-xl border border-dashed border-[var(--border-subtle)] p-5 text-center text-xs text-[var(--text-secondary)]">
+            Tidak ada topik rawan lupa saat ini.
           </div>
         ) : (
-          <div className="mt-4 space-y-2.5">
+          <div className="mt-4 divide-y divide-[var(--divider-subtle)] border-t border-[var(--divider-subtle)]">
             {atRiskNodes.map((item) => (
               <div
                 key={item.node.id}
-                className="flex flex-col gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] p-3.5 sm:flex-row sm:items-center sm:justify-between"
+                className="flex flex-col gap-3 py-3.5 sm:flex-row sm:items-center sm:justify-between"
               >
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-xs font-bold text-[var(--text-primary)]">
+                    <span className="text-sm font-semibold text-[var(--text-primary)]">
                       {item.node.title}
                     </span>
-                    <span
-                      className="rounded-md px-2 py-0.5 font-mono text-[10px] font-bold"
-                      style={{
-                        backgroundColor: item.node.hasMisconception
-                          ? "rgba(239, 68, 68, 0.16)"
-                          : "rgba(234, 179, 8, 0.16)",
-                        color: item.node.hasMisconception
-                          ? "#ef4444"
-                          : "#eab308",
-                      }}
-                    >
+                    <span className="rounded-md bg-[var(--surface-bg)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-secondary)]">
                       {item.riskReason}
                     </span>
                   </div>
-                  <div className="mt-1 flex flex-wrap items-center gap-3 font-mono text-[10px] text-[var(--text-muted)]">
+                  <div className="mt-1 flex flex-wrap items-center gap-3 font-mono text-[11px] text-[var(--text-muted)]">
                     <span>{item.moduleTitle}</span>
-                    <span className="inline-flex items-center gap-1">
-                      <Gauge className="h-3 w-3" />
-                      BKT {Math.round(item.node.masteryScore * 100)}%
-                    </span>
-                    <span>Stability {item.minStability} hr</span>
+                    <span>Paham {Math.round(item.node.masteryScore * 100)}%</span>
                   </div>
                 </div>
 
@@ -489,10 +724,9 @@ export function StudyAnalytics({ onPracticeRiskNode }: StudyAnalyticsProps) {
                   onClick={() =>
                     onPracticeRiskNode(item.node.moduleId, item.node.id)
                   }
-                  className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl border border-[var(--accent-bg)] bg-[var(--accent-bg)] px-3.5 py-2 text-xs font-bold text-[var(--accent-fg)] transition-opacity hover:opacity-90"
+                  className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#2563EB] px-3.5 py-2 text-xs font-bold text-white transition-colors hover:bg-[#1D4ED8]"
                 >
-                  <Layers className="h-3.5 w-3.5" />
-                  <span>Latih Sekarang</span>
+                  <span>Latih (3 mnt)</span>
                 </button>
               </div>
             ))}

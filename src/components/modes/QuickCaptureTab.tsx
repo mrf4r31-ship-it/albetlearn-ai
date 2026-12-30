@@ -76,17 +76,17 @@ export function QuickCaptureTab({
   useEffect(() => {
     let active = true;
     Promise.all([
-      db.quickCaptures
-        .where("moduleId")
-        .equals(activeModule.id)
-        .reverse()
-        .sortBy("createdAt"),
+      db.quickCaptures.where("moduleId").equals(activeModule.id).toArray(),
       db.nodes.where("moduleId").equals(activeModule.id).toArray(),
     ])
       .then(([savedCaps, modNodes]) => {
         if (!active) return;
-        setCaptures(savedCaps.reverse());
+        setCaptures(
+          [...savedCaps].sort((a, b) => b.createdAt - a.createdAt)
+        );
         setNodes(modNodes);
+        setDraft("");
+        setFeedback(null);
       })
       .catch(() => {
         if (active) {

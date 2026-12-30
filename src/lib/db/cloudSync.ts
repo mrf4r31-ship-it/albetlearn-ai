@@ -227,17 +227,21 @@ export async function syncWithCloud(
 
     if (shouldPull && remotePayload) {
       const validated = BackupFileSchema.safeParse(remotePayload);
-      if (validated.success) {
-        await importAlbetLearnBackup(JSON.stringify(remotePayload));
-        applySettingsSnapshot(remotePayload.settings);
-        touchLocalUpdatedAt(remoteUpdatedMs || Date.now());
+      if (!validated.success) {
         return {
-          status: "pulled",
-          updatedAt:
-            (remoteRow?.updated_at as string) || new Date().toISOString(),
-          message: "Data terbaru dari cloud berhasil disinkronkan.",
+          status: "error",
+          message: "Format data cloud tidak valid; data lokal tetap dipertahankan.",
         };
       }
+      await importAlbetLearnBackup(JSON.stringify(remotePayload));
+      applySettingsSnapshot(remotePayload.settings);
+      touchLocalUpdatedAt(remoteUpdatedMs || Date.now());
+      return {
+        status: "pulled",
+        updatedAt:
+          (remoteRow?.updated_at as string) || new Date().toISOString(),
+        message: "Data terbaru dari cloud berhasil disinkronkan.",
+      };
     }
 
     const shouldPush =

@@ -28,10 +28,11 @@ export interface SaveModuleOptions {
 }
 
 /**
- * Computes topological levels for DAG nodes so React Flow (@xyflow/react)
- * receives clean, non-overlapping initial coordinates.
+ * Computes Adventure Archipelago coordinates for DAG nodes so React Flow (@xyflow/react)
+ * renders a balanced, readable world-map instead of a skinny single-column skyscraper.
+ * Deep linear chains are automatically arranged into a clean winding 3-column archipelago route.
  */
-function computeDagLayout(
+export function computeArchipelagoLayout(
   nodeIds: string[],
   edges: { source: string; target: string }[]
 ): Record<string, { x: number; y: number }> {
@@ -52,12 +53,14 @@ function computeDagLayout(
   }
 
   const queue: string[] = [];
+  const topoOrder: string[] = [];
   for (const [id, deg] of inDegree.entries()) {
     if (deg === 0) queue.push(id);
   }
 
   while (queue.length > 0) {
     const current = queue.shift()!;
+    topoOrder.push(current);
     const currLvl = level.get(current) ?? 0;
     for (const next of children.get(current) ?? []) {
       level.set(next, Math.max(level.get(next) ?? 0, currLvl + 1));
@@ -67,30 +70,72 @@ function computeDagLayout(
     }
   }
 
-  const byLevel = new Map<number, string[]>();
+  // Append any unvisited nodes (e.g. disconnected / cyclic legacy edges)
+  const visitedSet = new Set(topoOrder);
   for (const id of nodeIds) {
+    if (!visitedSet.has(id)) topoOrder.push(id);
+  }
+
+  const byLevel = new Map<number, string[]>();
+  let maxLevel = 0;
+  for (const id of topoOrder) {
     const lvl = level.get(id) ?? 0;
+    maxLevel = Math.max(maxLevel, lvl);
     const list = byLevel.get(lvl) ?? [];
     list.push(id);
     byLevel.set(lvl, list);
   }
 
   const positions: Record<string, { x: number; y: number }> = {};
-  const xGap = 280;
-  const yGap = 170;
+  const xGap = 310;
+  const yGap = 185;
+  const avgPerLevel = nodeIds.length / Math.max(1, byLevel.size);
 
-  for (const [lvl, ids] of byLevel.entries()) {
-    const totalWidth = (ids.length - 1) * xGap;
-    ids.forEach((id, idx) => {
+  // If the DAG is a skinny vertical chain (e.g., 6+ levels with <1.6 nodes/level),
+  // arrange it into a readable winding Archipelago route (3 islands per row, snake order).
+  if (nodeIds.length >= 6 && maxLevel >= 5 && avgPerLevel < 1.65) {
+    const cols = nodeIds.length >= 10 ? 4 : 3;
+    topoOrder.forEach((id, idx) => {
+      const row = Math.floor(idx / cols);
+      const colInRow = idx % cols;
+      const effectiveCol = row % 2 === 1 ? cols - 1 - colInRow : colInRow;
+      const rowCount = Math.min(cols, topoOrder.length - row * cols);
+      const totalWidth = (rowCount - 1) * xGap;
+      const centeredOffset =
+        row % 2 === 1 && rowCount < cols
+          ? (cols - rowCount) * xGap
+          : 0;
       positions[id] = {
-        x: Math.round(idx * xGap - totalWidth / 2),
-        y: lvl * yGap,
+        x: Math.round(effectiveCol * xGap - centeredOffset - totalWidth / 2),
+        y: row * yGap,
       };
     });
+    return positions;
+  }
+
+  // Otherwise use balanced topological tiers (wrapping wide rows cleanly to max 4 per row)
+  let currentY = 0;
+  const sortedLevels = Array.from(byLevel.keys()).sort((a, b) => a - b);
+  for (const lvl of sortedLevels) {
+    const ids = byLevel.get(lvl) ?? [];
+    const maxPerRow = 4;
+    for (let start = 0; start < ids.length; start += maxPerRow) {
+      const slice = ids.slice(start, start + maxPerRow);
+      const totalWidth = (slice.length - 1) * xGap;
+      slice.forEach((id, idx) => {
+        positions[id] = {
+          x: Math.round(idx * xGap - totalWidth / 2),
+          y: currentY,
+        };
+      });
+      currentY += yGap;
+    }
   }
 
   return positions;
 }
+
+const computeDagLayout = computeArchipelagoLayout;
 
 export async function saveModuleOutputToDb(
   rawOutput: ModuleOutput,
@@ -239,6 +284,7 @@ export async function updateModuleMetadata(
     title?: string;
     folder?: string;
     pinned?: boolean;
+    archived?: boolean;
     examDate?: string;
   }
 ): Promise<void> {
@@ -257,6 +303,9 @@ export async function updateModuleMetadata(
   }
   if (typeof patch.pinned === "boolean") {
     cleanPatch.pinned = patch.pinned;
+  }
+  if (typeof patch.archived === "boolean") {
+    cleanPatch.archived = patch.archived;
   }
   if (typeof patch.examDate === "string") {
     cleanPatch.examDate = patch.examDate.trim() || undefined;
@@ -298,6 +347,18 @@ export async function deleteModuleCascade(moduleId: string): Promise<void> {
       ]);
     }
   );
+
+  // Stamp local timestamp so subsequent cloud sync propagates the deletion instead of resurrecting it
+  if (typeof window !== "undefined") {
+    try {
+      window.localStorage.setItem(
+        "albetlearn-local-updated-at-v1",
+        String(Date.now())
+      );
+    } catch {
+      // Ignore storage quota restrictions
+    }
+  }
 
   // Best-effort remove cloud archive in Supabase Storage if present
   if (storagePath && typeof window !== "undefined") {
@@ -475,4 +536,155 @@ export async function appendSourceToModuleInDb(
   );
 
   return updatedModule;
+}
+
+/**
+ * Merges an entire existing duplicate StudyModule (`sourceModuleId`) into
+ * `targetModuleId`, preserving user progress, nodes, flashcards, quizzes,
+ * logs, and source text, then removes the duplicate module cleanly.
+ */
+export async function mergeModulesInDb(
+  targetModuleId: string,
+  sourceModuleId: string
+): Promise<StudyModule | null> {
+  if (targetModuleId === sourceModuleId) {
+    return (await db.modules.get(targetModuleId)) ?? null;
+  }
+
+  const [target, source] = await Promise.all([
+    db.modules.get(targetModuleId),
+    db.modules.get(sourceModuleId),
+  ]);
+  if (!target || !source) return target ?? null;
+
+  const now = Date.now();
+  const [
+    targetNodes,
+    sourceNodes,
+    sourceEdges,
+    sourceCards,
+    sourceQuizzes,
+    sourceLogs,
+    sourceCaptures,
+    sourceMessages,
+  ] = await Promise.all([
+    db.nodes.where("moduleId").equals(targetModuleId).toArray(),
+    db.nodes.where("moduleId").equals(sourceModuleId).toArray(),
+    db.edges.where("moduleId").equals(sourceModuleId).toArray(),
+    db.flashcards.where("moduleId").equals(sourceModuleId).toArray(),
+    db.quizzes.where("moduleId").equals(sourceModuleId).toArray(),
+    db.studyLogs.where("moduleId").equals(sourceModuleId).toArray(),
+    db.quickCaptures.where("moduleId").equals(sourceModuleId).toArray(),
+    db.tutorMessages.where("moduleId").equals(sourceModuleId).toArray(),
+  ]);
+
+  const maxY = targetNodes.reduce(
+    (acc, n) => Math.max(acc, n.position?.y ?? 0),
+    0
+  );
+  const yOffset = targetNodes.length > 0 ? maxY + 210 : 0;
+
+  const movedNodes: ConceptNode[] = sourceNodes.map((n) => ({
+    ...n,
+    moduleId: targetModuleId,
+    position: n.position
+      ? { x: n.position.x, y: n.position.y + yOffset }
+      : { x: 0, y: yOffset },
+    updatedAt: now,
+  }));
+
+  const movedEdges: ConceptEdge[] = sourceEdges.map((e) => ({
+    ...e,
+    moduleId: targetModuleId,
+  }));
+
+  const movedCards: Flashcard[] = sourceCards.map((c) => ({
+    ...c,
+    moduleId: targetModuleId,
+    updatedAt: now,
+  }));
+
+  const movedQuizzes: QuizItem[] = sourceQuizzes.map((q) => ({
+    ...q,
+    moduleId: targetModuleId,
+    updatedAt: now,
+  }));
+
+  const movedLogs = sourceLogs.map((l) => ({
+    ...l,
+    moduleId: targetModuleId,
+  }));
+
+  const movedCaptures = sourceCaptures.map((c) => ({
+    ...c,
+    moduleId: targetModuleId,
+  }));
+
+  const movedMessages = sourceMessages.map((m) => ({
+    ...m,
+    moduleId: targetModuleId,
+  }));
+
+  const combinedSourceText = [
+    target.sourceText,
+    source.sourceText
+      ? `\n\n--- [Digabung dari: ${source.title}] ---\n\n${source.sourceText}`
+      : "",
+  ]
+    .filter(Boolean)
+    .join("")
+    .slice(0, 120000);
+
+  const combinedSourceName = target.sourceName
+    ? `${target.sourceName} + ${source.sourceName || source.title}`.slice(0, 120)
+    : source.sourceName || source.title;
+
+  const updatedTarget: StudyModule = {
+    ...target,
+    sourceName: combinedSourceName,
+    sourceText: combinedSourceText || target.sourceText,
+    cramSummary: [target.cramSummary, source.cramSummary]
+      .filter((s): s is string => Boolean(s && s.trim()))
+      .join("\n\n")
+      .slice(0, 6000),
+    rawContentLength: (target.rawContentLength ?? 0) + (source.rawContentLength ?? 0),
+    nodeCount: target.nodeCount + movedNodes.length,
+    flashcardCount: target.flashcardCount + movedCards.length,
+    quizCount: target.quizCount + movedQuizzes.length,
+    updatedAt: now,
+  };
+
+  await db.transaction(
+    "rw",
+    [
+      db.modules,
+      db.nodes,
+      db.edges,
+      db.flashcards,
+      db.quizzes,
+      db.studyLogs,
+      db.moduleNotes,
+      db.quickCaptures,
+      db.tutorMessages,
+      db.podcastScripts,
+    ],
+    async () => {
+      await db.modules.put(updatedTarget);
+      if (movedNodes.length > 0) await db.nodes.bulkPut(movedNodes);
+      if (movedEdges.length > 0) await db.edges.bulkPut(movedEdges);
+      if (movedCards.length > 0) await db.flashcards.bulkPut(movedCards);
+      if (movedQuizzes.length > 0) await db.quizzes.bulkPut(movedQuizzes);
+      if (movedLogs.length > 0) await db.studyLogs.bulkPut(movedLogs);
+      if (movedCaptures.length > 0) await db.quickCaptures.bulkPut(movedCaptures);
+      if (movedMessages.length > 0) await db.tutorMessages.bulkPut(movedMessages);
+
+      await Promise.all([
+        db.modules.delete(sourceModuleId),
+        db.moduleNotes.where("moduleId").equals(sourceModuleId).delete(),
+        db.podcastScripts.where("moduleId").equals(sourceModuleId).delete(),
+      ]);
+    }
+  );
+
+  return updatedTarget;
 }

@@ -38,6 +38,7 @@ interface CommandPaletteModalProps {
   modules: StudyModule[];
   onClose: () => void;
   onGoHome: () => void;
+  onOpenAiStudio?: () => void;
   onOpenUpload: () => void;
   onOpenAnalytics: () => void;
   onOpenRankLadder: () => void;
@@ -55,6 +56,7 @@ export function CommandPaletteModal({
   modules,
   onClose,
   onGoHome,
+  onOpenAiStudio,
   onOpenUpload,
   onOpenAnalytics,
   onOpenRankLadder,
@@ -103,6 +105,20 @@ export function CommandPaletteModal({
         keywords: "beranda home fokus",
         onSelect: onGoHome,
       },
+      ...(onOpenAiStudio
+        ? [
+            {
+              id: "cmd_ai_studio",
+              group: "Aksi Cepat" as const,
+              title: "Buka Makima AI Studio (Full Karakter & Alat AI)",
+              subtitle:
+                "Karakter Makima layar penuh, telepon suara 2-arah, Solver & Analogi",
+              keywords:
+                "ai makima studio vtuber karakter telepon suara solver analogi chat",
+              onSelect: onOpenAiStudio,
+            },
+          ]
+        : []),
       {
         id: "cmd_upload",
         group: "Aksi Cepat",
@@ -205,6 +221,7 @@ export function CommandPaletteModal({
     nodes,
     moduleTitleMap,
     onGoHome,
+    onOpenAiStudio,
     onOpenUpload,
     onOpenRankLadder,
     onStartBossFight,

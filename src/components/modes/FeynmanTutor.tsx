@@ -11,8 +11,10 @@ import {
 import {
   AlertCircle,
   AlertTriangle,
+  Award,
   CheckCircle2,
   Flame,
+  Gem,
   HelpCircle,
   Loader2,
   Lock,
@@ -21,6 +23,7 @@ import {
   MicOff,
   RotateCcw,
   Send,
+  ShieldCheck,
   Sparkles,
 } from "lucide-react";
 import {
@@ -38,6 +41,7 @@ import { getSubjectPromptInstruction } from "@/lib/ai/subjectProfiles";
 import { RichContent } from "@/components/common/RichContent";
 import type { FeynmanEvaluation } from "@/app/api/ai/feynman/route";
 import { playCorrect } from "@/lib/audio/soundEngine";
+import { useCompanionStore } from "@/store/useCompanionStore";
 import { useSettingsStore } from "@/store/useSettingsStore";
 
 interface SpeechRecognitionAlternativeLike {
@@ -84,11 +88,13 @@ interface SocraticTurn {
 
 interface FeynmanTutorProps {
   activeModule: StudyModule;
+  onAskTutor?: (prompt: string) => void;
   onDataUpdated: () => Promise<void>;
 }
 
 export function FeynmanTutor({
   activeModule,
+  onAskTutor,
   onDataUpdated,
 }: FeynmanTutorProps) {
   const { session, extraction, cognitive, appearance } = useSettingsStore();
@@ -96,6 +102,7 @@ export function FeynmanTutor({
   const [nodes, setNodes] = useState<ConceptNode[]>([]);
   const [edges, setEdges] = useState<ConceptEdge[]>([]);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [freePracticeMode, setFreePracticeMode] = useState(false);
   const [loading, setLoading] = useState(true);
 
   // Voice & Input state (SSR-safe Web Speech API detection)
@@ -146,9 +153,22 @@ export function FeynmanTutor({
 
   useEffect(() => {
     let active = true;
+    // Stop active voice & reset Socratic state cleanly when switching modules
+    try {
+      recognitionRef.current?.stop();
+    } catch {}
+    recognitionRef.current = null;
     loadData()
       .then(({ modNodes, modEdges }) => {
         if (!active) return;
+        setIsListening(false);
+        setInterimText("");
+        setVoiceError(null);
+        setInputText("");
+        setTurns([]);
+        setLatestEvaluation(null);
+        setApiError(null);
+        setMasteryBoostBanner(null);
         setNodes(modNodes);
         setEdges(modEdges);
         const gatingConfig = {
@@ -309,9 +329,9 @@ export function FeynmanTutor({
     setMasteryBoostBanner(null);
 
     try {
-      const historyPayload = turns.map((t) => ({
+      const historyPayload = turns.slice(-12).map((t) => ({
         role: t.role,
-        text: t.text,
+        text: t.text.slice(0, 1200),
       }));
 
       const res = await fetch("/api/ai/feynman", {
@@ -436,6 +456,7 @@ export function FeynmanTutor({
             .getState()
             .awardXp(20, "Lulus Sesi Feynman");
           useSettingsStore.getState().recordQuestProgress("session");
+          useCompanionStore.getState().awardBondXp(15, "feynman");
         } else if (evaluation.score >= 45) {
           bktAfter = Math.min(
             Math.max(0, cognitive.bktThreshold - 0.05),
@@ -499,13 +520,23 @@ export function FeynmanTutor({
       {/* Left: Node Picker */}
       <aside className="space-y-2.5 lg:col-span-4">
         <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-4">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--text-muted)]">
               Pilih Konsep ({nodes.length})
             </h2>
-            <span className="font-mono text-[10px] text-[var(--text-secondary)]">
-              Rubrik: {session.rubricStrictness}
-            </span>
+            {cognitive.masteryGating && (
+              <button
+                type="button"
+                onClick={() => setFreePracticeMode((v) => !v)}
+                className={`rounded-lg border px-2 py-0.5 text-[10px] font-bold transition-colors ${
+                  freePracticeMode
+                    ? "border-[#38BDF8]/60 bg-[#2563EB]/20 text-[#38BDF8]"
+                    : "border-amber-400/40 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20"
+                }`}
+              >
+                {freePracticeMode ? "Mode Bebas Aktif" : "Buka Semua"}
+              </button>
+            )}
           </div>
 
           <div className="mt-3 space-y-2 max-h-[480px] overflow-y-auto pr-1">
@@ -516,6 +547,7 @@ export function FeynmanTutor({
                 edges,
                 gatingConfig
               );
+              const isUnlocked = freePracticeMode || prereqInfo.unlocked;
               const isSelected = node.id === selectedNodeId;
               const pct = Math.round(node.masteryScore * 100);
               const isMastered = node.masteryScore >= cognitive.bktThreshold;
@@ -524,7 +556,7 @@ export function FeynmanTutor({
                 <button
                   key={node.id}
                   type="button"
-                  disabled={!prereqInfo.unlocked}
+                  disabled={!isUnlocked}
                   onClick={() => handleSelectNode(node.id)}
                   className={`w-full rounded-xl border p-3 text-left transition-colors disabled:opacity-45 ${
                     isSelected
@@ -536,7 +568,7 @@ export function FeynmanTutor({
                     <span className="text-xs font-bold leading-snug">
                       {node.title}
                     </span>
-                    {!prereqInfo.unlocked ? (
+                    {!isUnlocked ? (
                       <Lock className="h-3.5 w-3.5 shrink-0 opacity-70" />
                     ) : isMastered ? (
                       <CheckCircle2
@@ -566,20 +598,30 @@ export function FeynmanTutor({
         {selectedNode && (
           <>
             {/* Active Concept Prompt Banner */}
-            <section className="rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-panel)] p-5">
+            <section
+              data-testid="feynman-sidang-panel"
+              className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-5 space-y-3"
+            >
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
-                  <div className="font-mono text-[10px] font-bold uppercase tracking-widest text-[var(--text-muted)]">
-                    Tantangan Feynman · Gaya {extraction.tutorStyle}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex items-center gap-1 rounded-md border border-[#38BDF8]/40 bg-[#2563EB]/15 px-2 py-0.5 font-mono text-[10px] font-extrabold uppercase tracking-wider text-[#38BDF8]">
+                      <ShieldCheck className="h-3 w-3" />
+                      <span>Sidang Konsep · Ruang Ujian Ksatria</span>
+                    </span>
+                    <span className="inline-flex items-center gap-1 rounded-md border border-emerald-400/35 bg-emerald-500/12 px-2 py-0.5 font-mono text-[10px] font-bold text-emerald-300">
+                      <Award className="h-3 w-3" />
+                      <span>Hadiah Lulus: +20 XP · +15 Bond</span>
+                    </span>
                   </div>
-                  <h2 className="mt-1 text-lg font-bold text-[var(--text-primary)]">
+                  <h2 className="mt-2 text-lg font-bold text-[var(--text-primary)]">
                     Jelaskan &ldquo;{selectedNode.title}&rdquo; dengan bahasa Anda
                     sendiri
                   </h2>
                   <p className="mt-1 text-xs text-[var(--text-secondary)]">
                     Bayangkan Anda sedang mengajar pemula tanpa melihat catatan.
-                    Tutor AI akan menilai rubrik dan memberi 1 pertanyaan Socratic
-                    pemandu.
+                    Majelis Socratic ({extraction.tutorStyle}) menilai ketajaman konsep
+                    dan membuka Segel Penguasaan bila mencapai rubrik lulus.
                   </p>
                   {activeModule.subjectDomain === "humanities" && (
                     <div className="mt-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-3.5 py-2.5 text-xs text-[var(--text-secondary)]">
@@ -605,6 +647,30 @@ export function FeynmanTutor({
                     <span>Reset Sesi</span>
                   </button>
                 )}
+              </div>
+
+              {/* Crystal Seal Progress Indicator (Rubrik 0–100) */}
+              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)]/80 px-3.5 py-2.5 space-y-1.5">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="inline-flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase tracking-wider text-[var(--highlight)]">
+                    <Gem className="h-3.5 w-3.5" />
+                    <span>Segel Penguasaan · Rubrik 0–100</span>
+                  </span>
+                  <span className="font-mono text-[11px] font-extrabold text-[var(--text-primary)]">
+                    {latestEvaluation ? `${latestEvaluation.score}/100` : "Menunggu Pembelaan"}
+                  </span>
+                </div>
+                <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--surface-panel)]">
+                  <div
+                    className="h-full rounded-full transition-all duration-300"
+                    style={{
+                      width: `${latestEvaluation ? Math.max(4, latestEvaluation.score) : 0}%`,
+                      background: latestEvaluation?.passed
+                        ? "linear-gradient(90deg, #22c55e, #38BDF8)"
+                        : "linear-gradient(90deg, #2563EB, #38BDF8)",
+                    }}
+                  />
+                </div>
               </div>
             </section>
 
@@ -659,7 +725,7 @@ export function FeynmanTutor({
                     )}
                     <span>
                       {latestEvaluation.passed
-                        ? "Lulus Ambang Paham"
+                        ? "Segel Terbuka · +20 XP & +15 Bond"
                         : "Perlu Pendalaman"}
                     </span>
                   </span>
@@ -710,12 +776,36 @@ export function FeynmanTutor({
                 </div>
 
                 {/* Socratic Guiding Question */}
-                <div className="rounded-xl border-2 border-[var(--accent-bg)] bg-[var(--surface-bg)] p-4">
-                  <div className="flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase tracking-wider text-[var(--text-primary)]">
-                    <HelpCircle className="h-3.5 w-3.5" />
-                    <span>Pertanyaan Pemandu Socratic</span>
+                <div className="rounded-xl border-2 border-[var(--accent-bg)] bg-[var(--surface-bg)] p-4 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase tracking-wider text-[var(--text-primary)]">
+                      <HelpCircle className="h-3.5 w-3.5" />
+                      <span>Pertanyaan Pemandu Socratic</span>
+                    </div>
+                    {onAskTutor && selectedNode && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const gaps = [
+                            ...latestEvaluation.logicGaps,
+                            ...latestEvaluation.missingPrerequisites,
+                          ]
+                            .slice(0, 4)
+                            .join("; ");
+                          onAskTutor(
+                            `Saya sedang latihan Feynman untuk konsep "${selectedNode.title}" (skor ${latestEvaluation.score}/100).${
+                              gaps ? ` Celah yang terdeteksi: ${gaps}.` : ""
+                            } Bantu saya memahami celah ini dengan analogi sederhana tanpa langsung mengerjakan ulang seluruh penjelasan saya.`
+                          );
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-[#38BDF8]/45 bg-[#2563EB]/15 px-2.5 py-1 text-[11px] font-bold text-[#38BDF8] hover:bg-[#2563EB]/25"
+                      >
+                        <MessageSquare className="h-3 w-3" />
+                        <span>Minta Petunjuk Tutor</span>
+                      </button>
+                    )}
                   </div>
-                  <div className="mt-1.5 text-sm font-semibold leading-relaxed text-[var(--text-primary)]">
+                  <div className="text-sm font-semibold leading-relaxed text-[var(--text-primary)]">
                     <RichContent content={latestEvaluation.socraticQuestion} />
                   </div>
                 </div>
@@ -799,6 +889,41 @@ export function FeynmanTutor({
               {voiceError && (
                 <div className="rounded-lg border border-[#eab308] bg-[rgba(234,179,8,0.1)] px-3 py-2 text-xs text-[var(--text-primary)]">
                   {voiceError}
+                </div>
+              )}
+
+              {turns.length === 0 && inputText.trim().length === 0 && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="font-mono text-[10px] font-bold uppercase text-[var(--text-muted)]">
+                    Bantuan Kerangka:
+                  </span>
+                  {[
+                    {
+                      label: "1. Definisi Inti",
+                      tpl: `Intinya, ${selectedNode.title} adalah `,
+                    },
+                    {
+                      label: "2. Cara Kerja",
+                      tpl: `Proses kerjanya dimulai dari ..., lalu berdampak pada `,
+                    },
+                    {
+                      label: "3. Contoh Nyata",
+                      tpl: `Contoh nyatanya di kehidupan sehari-hari adalah `,
+                    },
+                  ].map((chip) => (
+                    <button
+                      key={chip.label}
+                      type="button"
+                      onClick={() =>
+                        setInputText((prev) =>
+                          prev.trim() ? `${prev.trim()}\n${chip.tpl}` : chip.tpl
+                        )
+                      }
+                      className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-2 py-0.5 text-[10px] font-semibold text-[var(--highlight)] hover:border-[#38BDF8]"
+                    >
+                      + {chip.label}
+                    </button>
+                  ))}
                 </div>
               )}
 

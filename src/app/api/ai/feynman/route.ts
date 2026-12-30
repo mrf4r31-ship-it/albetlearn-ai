@@ -153,6 +153,7 @@ export async function POST(req: Request) {
       actor.userId || "guest",
       node.id,
       explanation,
+      JSON.stringify(conversationHistory ?? []),
       settings.rubricStrictness,
       settings.tutorStyle,
       settings.language,
@@ -248,10 +249,11 @@ export async function POST(req: Request) {
     const routed = await executeWithAutoConnectAI<FeynmanEvaluation>({
       hasImage: false,
       quotaAllowed: actor.allowed,
-      task: async (candidate) => {
+      task: async (candidate, abortSignal) => {
         const { object } = await generateObject({
           model: candidate.model,
           maxRetries: 0,
+          abortSignal,
           schema: FeynmanEvaluationSchema,
           schemaName: "AlbetLearnFeynmanEvaluation",
           schemaDescription:

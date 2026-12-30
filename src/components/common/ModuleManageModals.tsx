@@ -171,7 +171,7 @@ export function EditModuleModal({
       />
       <form
         onSubmit={(e) => void handleSubmit(e)}
-        className="relative z-10 w-full max-w-md rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-panel)] p-5 shadow-2xl space-y-4"
+        className="relative z-10 max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-panel)] p-5 shadow-2xl space-y-4"
       >
         <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-3">
           <h2 className="text-sm font-extrabold text-[var(--text-primary)]">

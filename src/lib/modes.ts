@@ -1,11 +1,25 @@
 import type { LearningModeId, StudyToolTabId, WorkspaceTabId } from "@/lib/db/dexie";
 
-export type SettingsTabId =
-  | "modes"
-  | "extraction"
-  | "cognitive"
-  | "session"
-  | "appearance";
+export type SettingsTabId = "general" | "study" | "makima" | "advanced";
+
+export function normalizeSettingsTab(tab?: string): SettingsTabId {
+  switch (tab) {
+    case "general":
+    case "study":
+    case "makima":
+    case "advanced":
+      return tab;
+    case "appearance":
+      return "general";
+    case "modes":
+    case "session":
+      return "study";
+    case "extraction":
+    case "cognitive":
+    default:
+      return "advanced";
+  }
+}
 
 export interface LearningModeMeta {
   id: LearningModeId;
@@ -30,41 +44,36 @@ export const STUDY_TOOL_TABS: StudyToolMeta[] = [
     id: "notes",
     label: "Catatan",
     shortLabel: "Catatan",
-    tagline:
-      "Catatan terstruktur AI, Cornell Notes, diagram Mermaid, LaTeX & Ekspor PDF",
-    defaultSettingsTab: "extraction",
+    tagline: "Catatan terstruktur, Cornell, Mermaid & ekspor PDF.",
+    defaultSettingsTab: "study",
   },
   {
     id: "source",
     label: "Sumber",
     shortLabel: "Sumber",
-    tagline:
-      "Verifikasi teks dokumen asli modul dengan highlight pencarian kata kunci",
-    defaultSettingsTab: "extraction",
+    tagline: "Cek teks sumber asli dokumen dengan pencarian kata kunci.",
+    defaultSettingsTab: "advanced",
   },
   {
     id: "capture",
     label: "Tempel",
     shortLabel: "Tempel",
-    tagline:
-      "Quick Capture catatan/rumus cepat — ubah 1-klik jadi Flashcard, Soal, atau Tanya AI",
-    defaultSettingsTab: "extraction",
+    tagline: "Simpan catatan singkat dan ubah 1-klik jadi flashcard atau kuis.",
+    defaultSettingsTab: "study",
   },
   {
     id: "podcast",
     label: "Podcast",
     shortLabel: "Podcast",
-    tagline:
-      "Audio dialog 2 peran (Host & Mentor) via Web Speech API gratis + transkrip sinkron",
-    defaultSettingsTab: "extraction",
+    tagline: "Dialog audio 2 peran (Host & Mentor) dengan transkrip sinkron.",
+    defaultSettingsTab: "study",
   },
   {
     id: "blurting",
     label: "Blurting",
     shortLabel: "Blurting",
-    tagline:
-      "Uji ingatan dari kertas kosong 3/5 menit, diagnosis AI & tambah konsep terlewat ke Flashcard",
-    defaultSettingsTab: "session",
+    tagline: "Tulis ulang dari ingatan 3–5 menit, lalu cek konsep yang terlewat.",
+    defaultSettingsTab: "study",
   },
 ];
 
@@ -90,52 +99,52 @@ export function isStudyToolTab(tab: WorkspaceTabId): tab is StudyToolTabId {
 export const LEARNING_MODES: LearningModeMeta[] = [
   {
     id: "graph",
-    label: "Knowledge Graph & FIRe",
-    shortLabel: "Graph",
-    tagline: "Peta konsep prasyarat & kredit repetisi implisit",
+    label: "Peta Konsep",
+    shortLabel: "Peta",
+    tagline: "Peta alur materi dan prasyarat antar konsep.",
     description:
       "Visualisasi keterkaitan konsep dengan Mastery Gating berbasis BKT dan distribusi kredit repetisi FIRe ke prasyarat.",
-    defaultSettingsTab: "cognitive",
+    defaultSettingsTab: "advanced",
     milestoneLabel: "Milestone 3",
   },
   {
     id: "recall",
-    label: "Active Recall FSRS",
-    shortLabel: "Recall",
-    tagline: "Flashcard adaptif dengan kalibrasi keyakinan",
+    label: "Flashcard",
+    shortLabel: "Flashcard",
+    tagline: "Kartu ingat aktif adaptif dengan jadwal ulang pintar.",
     description:
       "Penjadwalan ulang berbasis algoritma ts-fsrs yang menyesuaikan interval terhadap target retensi dan kalibrasi keyakinan.",
-    defaultSettingsTab: "cognitive",
+    defaultSettingsTab: "study",
     milestoneLabel: "Milestone 4",
   },
   {
     id: "quiz",
-    label: "Interleaved Quiz & Diagnosis",
+    label: "Kuis & Boss",
     shortLabel: "Kuis",
-    tagline: "Latihan lintas konsep & deteksi miskonsepsi",
+    tagline: "Latihan soal adaptif, Boss Bab, dan deteksi miskonsepsi.",
     description:
       "Soal tercampur atau berurutan dengan pembaruan BKT real-time dan Loop Miskonsepsi otomatis pada celah pemahaman.",
-    defaultSettingsTab: "session",
+    defaultSettingsTab: "study",
     milestoneLabel: "Milestone 4",
   },
   {
     id: "feynman",
     label: "Feynman Voice & Socratic AI",
     shortLabel: "Feynman",
-    tagline: "Jelaskan ulang dengan suara & dialog Socratic",
+    tagline: "Jelaskan ulang dengan suaramu atau teks seolah mengajar pemula.",
     description:
       "Uji kedalaman pemahaman dengan mengajar ulang lewat suara atau teks, lalu dievaluasi oleh tutor AI sesuai rubrik.",
-    defaultSettingsTab: "session",
+    defaultSettingsTab: "study",
     milestoneLabel: "Milestone 5",
   },
   {
     id: "cram",
-    label: "Fast-Recall Cram H-1",
-    shortLabel: "Cram H-1",
-    tagline: "Drill kilat berbatas waktu menjelang ujian",
+    label: "Mode H-1",
+    shortLabel: "Mode H-1",
+    tagline: "Drill kilat fokus topik rawan lupa menjelang ujian.",
     description:
       "Sesi latihan berkecepatan tinggi yang memprioritaskan konsep rawan lupa dan miskonsepsi aktif sebelum ujian.",
-    defaultSettingsTab: "session",
+    defaultSettingsTab: "study",
     milestoneLabel: "Milestone 5",
   },
 ];

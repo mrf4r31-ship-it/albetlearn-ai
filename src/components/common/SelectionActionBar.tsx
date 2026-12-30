@@ -81,9 +81,10 @@ export function SelectionActionBar({
     }
 
     const centerX = rect.left + rect.width / 2;
+    const half = Math.min(170, Math.max(120, window.innerWidth / 2 - 12));
     const clampedLeft = Math.max(
-      170,
-      Math.min(window.innerWidth - 170, centerX)
+      half,
+      Math.min(window.innerWidth - half, centerX)
     );
     const top = Math.max(68, rect.top - 52);
 
@@ -207,7 +208,7 @@ export function SelectionActionBar({
       ref={containerRef}
       onMouseUp={() => window.setTimeout(updateSelection, 10)}
       onKeyUp={() => window.setTimeout(updateSelection, 10)}
-      className="relative"
+      className="relative min-w-0"
     >
       {children}
 
@@ -223,7 +224,7 @@ export function SelectionActionBar({
             left: `${selection.left}px`,
             transform: "translateX(-50%)",
           }}
-          className="no-print z-50 flex items-center gap-1 rounded-2xl border border-[var(--highlight)]/65 bg-[#0C1730]/95 px-2 py-1.5 text-[11px] font-bold text-slate-100 shadow-2xl shadow-blue-950/70 backdrop-blur-md"
+          className="no-print z-50 flex max-w-[calc(100vw-16px)] flex-wrap items-center justify-center gap-1 rounded-2xl border border-[var(--highlight)]/65 bg-[#0C1730]/95 px-2 py-1.5 text-[11px] font-bold text-slate-100 shadow-2xl shadow-blue-950/70 backdrop-blur-md"
         >
           {onAskTutor && (
             <>
@@ -267,7 +268,7 @@ export function SelectionActionBar({
       {feedback && (
         <div
           role="status"
-          className="no-print fixed bottom-24 left-1/2 z-50 -translate-x-1/2 inline-flex items-center gap-1.5 rounded-full border border-emerald-400/50 bg-[#0C1730]/95 px-4 py-2 text-xs font-bold text-emerald-300 shadow-xl backdrop-blur-md md:bottom-6"
+          className="no-print fixed bottom-24 left-1/2 z-50 -translate-x-1/2 inline-flex max-w-[calc(100vw-24px)] items-center gap-1.5 rounded-full border border-emerald-400/50 bg-[#0C1730]/95 px-4 py-2 text-center text-xs font-bold text-emerald-300 shadow-xl backdrop-blur-md md:bottom-6"
         >
           <Check className="h-3.5 w-3.5" />
           <span>{feedback}</span>

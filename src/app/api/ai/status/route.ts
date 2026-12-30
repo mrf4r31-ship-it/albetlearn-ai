@@ -14,25 +14,44 @@ const NO_STORE_HEADERS = {
 };
 
 export async function GET(request: Request) {
-  const [providerStatus, quota] = await Promise.all([
-    getAIProviderStatus(),
-    resolveActorQuota(request),
-  ]);
+  try {
+    const [providerStatus, quota] = await Promise.all([
+      getAIProviderStatus(),
+      resolveActorQuota(request),
+    ]);
 
-  return NextResponse.json(
-    {
-      connected: providerStatus.connected,
-      modeLabel: providerStatus.modeLabel,
-      activeProvider: providerStatus.activeProvider,
-      modelId: providerStatus.modelId,
-      quotaRemaining: quota.remaining,
-      quotaLimit: quota.limit,
-      isGuest: quota.isGuest,
-      ready: providerStatus.ready,
-      engineLabel: providerStatus.engineLabel,
-      provider: providerStatus.provider,
-      supportsVision: providerStatus.supportsVision,
-    },
-    { headers: NO_STORE_HEADERS }
-  );
+    return NextResponse.json(
+      {
+        connected: providerStatus.connected,
+        modeLabel: providerStatus.modeLabel,
+        activeProvider: providerStatus.activeProvider,
+        modelId: providerStatus.modelId,
+        quotaRemaining: quota.remaining,
+        quotaLimit: quota.limit,
+        isGuest: quota.isGuest,
+        ready: providerStatus.ready,
+        engineLabel: providerStatus.engineLabel,
+        provider: providerStatus.provider,
+        supportsVision: providerStatus.supportsVision,
+      },
+      { headers: NO_STORE_HEADERS }
+    );
+  } catch {
+    return NextResponse.json(
+      {
+        connected: false,
+        modeLabel: "Mode Offline",
+        activeProvider: "offline",
+        modelId: null,
+        quotaRemaining: 0,
+        quotaLimit: 0,
+        isGuest: true,
+        ready: false,
+        engineLabel: "Offline Fallback",
+        provider: "offline",
+        supportsVision: false,
+      },
+      { status: 200, headers: NO_STORE_HEADERS }
+    );
+  }
 }

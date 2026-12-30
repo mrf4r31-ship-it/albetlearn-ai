@@ -2,16 +2,14 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  AlertTriangle,
   ArrowRight,
-  Award,
   CalendarClock,
   CalendarPlus,
-  CheckCircle2,
   Download,
   FileUp,
   Flame,
   Folder,
+  MoreHorizontal,
   Pencil,
   Pin,
   Play,
@@ -23,8 +21,6 @@ import {
   Target,
   Timer,
   Trash2,
-  TrendingUp,
-  Trophy,
   X,
   Zap,
 } from "lucide-react";
@@ -50,15 +46,11 @@ import {
   MAX_STREAK_FREEZES,
   useSettingsStore,
 } from "@/store/useSettingsStore";
-import {
-  AnimatedProgressBar,
-  AnimatedProgressRing,
-} from "@/components/common/MotionPrimitives";
+import { AnimatedProgressBar } from "@/components/common/MotionPrimitives";
 import {
   DeleteModuleConfirmModal,
   EditModuleModal,
 } from "@/components/common/ModuleManageModals";
-import { RankBadge } from "@/components/common/RankBadge";
 import { CbtTryoutModal } from "@/components/modes/CbtTryoutModal";
 import { getPlayerRankProgress } from "@/lib/gamification/ranks";
 import {
@@ -68,6 +60,7 @@ import {
   type ExamPlanItem,
 } from "@/lib/cognitive/examPlanner";
 import { playTick } from "@/lib/audio/soundEngine";
+import { useCompanionStore } from "@/store/useCompanionStore";
 
 export type QuickContinueTarget = "recall" | "graph" | "quiz";
 
@@ -137,46 +130,6 @@ function computeStreakDays(logs: StudyLog[]): number {
   return streak;
 }
 
-function getModuleRank(masteryPct: number): {
-  label: string;
-  color: string;
-  bg: string;
-} {
-  if (masteryPct >= 95) {
-    return {
-      label: "Diamond",
-      color: "#38BDF8",
-      bg: "rgba(56, 189, 248, 0.16)",
-    };
-  }
-  if (masteryPct >= 80) {
-    return {
-      label: "Gold",
-      color: "#F59E0B",
-      bg: "rgba(245, 158, 11, 0.16)",
-    };
-  }
-  if (masteryPct >= 55) {
-    return {
-      label: "Silver",
-      color: "#CBD5E1",
-      bg: "rgba(203, 213, 225, 0.14)",
-    };
-  }
-  if (masteryPct >= 25) {
-    return {
-      label: "Bronze",
-      color: "#D97706",
-      bg: "rgba(217, 119, 6, 0.14)",
-    };
-  }
-  return {
-    label: "Pemula",
-    color: "#94A3B8",
-    bg: "rgba(148, 163, 184, 0.12)",
-  };
-}
-
 function getFreshnessMeta(freshnessPct: number): {
   label: string;
   color: string;
@@ -190,33 +143,6 @@ function getFreshnessMeta(freshnessPct: number): {
   }
   return { label: "Rawan Lupa", color: "#EF4444", needsRefresh: true };
 }
-
-const ACHIEVEMENT_MEDALS = [
-  {
-    id: "first-boss",
-    title: "Penakluk Boss",
-    hint: "Kalahkan 1 Boss Fight",
-    color: "#38BDF8",
-  },
-  {
-    id: "blitz-champion",
-    title: "Juara Blitz",
-    hint: "Cetak rekor Blitz 60s",
-    color: "#F59E0B",
-  },
-  {
-    id: "quest-master",
-    title: "Master Misi",
-    hint: "Tuntaskan 3/3 Daily Quests",
-    color: "#22C55E",
-  },
-  {
-    id: "mastery-pioneer",
-    title: "Perintis Mastery",
-    hint: "Kuasai node di Skill Tree",
-    color: "#A855F7",
-  },
-] as const;
 
 export function FocusHome({
   modules,
@@ -269,6 +195,7 @@ export function FocusHome({
   const [deleteTarget, setDeleteTarget] = useState<StudyModule | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [editTarget, setEditTarget] = useState<StudyModule | null>(null);
+  const [openCardMenuId, setOpenCardMenuId] = useState<string | null>(null);
 
   // Calendar (.ics) Reminder popover & Guest Safety Banner state
   const [calendarOpen, setCalendarOpen] = useState(false);
@@ -404,7 +331,28 @@ export function FocusHome({
     let active = true;
     loadMetrics()
       .then((res) => {
-        if (active) setMetrics(res);
+        if (!active) return;
+        setMetrics(res);
+        const companion = useCompanionStore.getState();
+        if (res.backlog.isOverwhelmed || res.dueCardsToday >= 15) {
+          void companion.triggerReaction(
+            "backlog_high",
+            {
+              dueCount: res.dueCardsToday,
+              streakDays: res.streakDays,
+            },
+            { speak: false }
+          );
+        } else {
+          void companion.triggerReaction(
+            "home_greet",
+            {
+              dueCount: res.dueCardsToday,
+              streakDays: res.streakDays,
+            },
+            { speak: false }
+          );
+        }
       })
       .catch(() => {});
     return () => {
@@ -601,246 +549,187 @@ export function FocusHome({
     !guestBannerDismissed &&
     (modules.length >= 2 || gamification.xp >= 100);
 
+  const priorityMod =
+    modules.find((m) => m.id === metrics.priorityModuleId) ?? modules[0] ?? null;
+
   return (
-    <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-6 px-4 py-6 sm:px-8 sm:py-7">
-      {/* Primary Action Hero: Clean Game Command Center */}
-      <section className="game-hud-card rounded-2xl border border-[var(--border-strong)]/90 bg-[var(--surface-panel)] p-6 sm:p-7">
-        {/* Subtle RPG HUD Corner Brackets */}
-        <span
-          aria-hidden="true"
-          className="pointer-events-none absolute left-3 top-3 h-3 w-3 rounded-tl border-l-2 border-t-2 border-[#38BDF8]/45"
-        />
-        <span
-          aria-hidden="true"
-          className="pointer-events-none absolute right-3 top-3 h-3 w-3 rounded-tr border-r-2 border-t-2 border-[#38BDF8]/45"
-        />
-
-        <div className="flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
-          <div className="space-y-3 min-w-0">
-            <div className="inline-flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase tracking-widest text-[var(--highlight)]">
-              <Sparkles className="h-3 w-3" />
-              <span>Focus Home · AlbetLearn.ai</span>
-            </div>
-
-            <div>
-              <h1 className="text-2xl font-black tracking-tight text-[var(--text-primary)] sm:text-3xl">
-                {modules.length === 0
-                  ? "Siap Mulai Belajar?"
-                  : "Lanjut Belajar · 3 Menit"}
-              </h1>
-              <p className="mt-1.5 max-w-lg text-sm leading-relaxed text-[var(--text-secondary)]">
-                {modules.length === 0
-                  ? "Unggah PDF, DOCX, atau slide PPTX — atau coba Modul Demo Instan dalam 1 klik."
-                  : smartPlan.subtitle}
-              </p>
-            </div>
-
-            {/* Clean Inline Telemetry Strip (replaces 4 heavy stacked stat boxes) */}
-            <div className="flex flex-wrap items-center gap-x-5 gap-y-2 pt-1 text-xs">
-              <span className="inline-flex items-center gap-1.5 text-[var(--text-secondary)]">
-                <CalendarClock className="h-3.5 w-3.5 text-[var(--highlight)]" />
-                <strong className="font-mono text-[var(--text-primary)]">
-                  {metrics.dueCardsToday}
-                </strong>
-                <span>kartu siap</span>
+    <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-5 px-4 py-6 sm:px-8 sm:py-7">
+      {/* 1. Game Lobby Hero Mission Banner */}
+      <section className="game-hero-banner rounded-3xl p-6 sm:p-7 space-y-5">
+        <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
+          <div className="space-y-2.5 min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-[#38BDF8]/35 bg-[#2563EB]/20 px-2.5 py-0.5 font-mono text-[10px] font-extrabold uppercase tracking-widest text-[#38BDF8]">
+                <span className="h-1.5 w-1.5 rounded-full bg-[#38BDF8] shadow-[0_0_6px_#38BDF8]" />
+                <span>{modules.length === 0 ? "MULAI CEPAT" : "MISI UTAMA"}</span>
               </span>
-              <span className="inline-flex items-center gap-1.5 text-[var(--text-secondary)]">
-                <Flame className="h-3.5 w-3.5 text-[#f59e0b]" />
-                <strong className="font-mono text-[var(--text-primary)]">
-                  {metrics.streakDays} hr
-                </strong>
-                <span>streak</span>
-                <span
-                  title="Pelindung streak otomatis"
-                  className="inline-flex items-center gap-0.5 rounded bg-[var(--accent-soft)] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[var(--highlight)]"
-                >
-                  <Shield className="h-2.5 w-2.5" />
-                  {gamification.streakFreezes}/{MAX_STREAK_FREEZES}
-                </span>
-              </span>
-              <span className="inline-flex items-center gap-1.5 text-[var(--text-secondary)]">
-                <TrendingUp className="h-3.5 w-3.5 text-[#22c55e]" />
-                <strong className="font-mono text-[var(--text-primary)]">
-                  {metrics.avgStabilityDays} hr
-                </strong>
-                <span>daya ingat</span>
-              </span>
-              {metrics.misconceptionNodes > 0 && (
-                <span className="inline-flex items-center gap-1 font-semibold text-[#ef4444]">
-                  <AlertTriangle className="h-3.5 w-3.5" />
-                  <span>{metrics.misconceptionNodes} perlu koreksi</span>
-                </span>
-              )}
               {modules.length > 0 && (
-                <div className="relative">
-                  <button
-                    type="button"
-                    data-testid="calendar-ics-trigger"
-                    onClick={() => {
-                      playTick();
-                      setCalendarOpen((o) => !o);
-                    }}
-                    className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-2 py-0.5 text-[11px] font-semibold text-[var(--highlight)] transition-colors hover:border-[var(--highlight)]"
-                  >
-                    <CalendarPlus className="h-3 w-3" />
-                    <span>Pengingat Kalender</span>
-                  </button>
-
-                  {calendarOpen && (
-                    <>
-                      <div
-                        className="fixed inset-0 z-40"
-                        onClick={() => setCalendarOpen(false)}
-                        aria-hidden="true"
-                      />
-                      <div
-                        data-testid="calendar-ics-popover"
-                        className="absolute left-0 top-8 z-50 w-72 rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-panel)] p-4 shadow-2xl space-y-3"
-                      >
-                        <div>
-                          <div className="font-mono text-[10px] font-bold uppercase tracking-wider text-[var(--highlight)]">
-                            Jadwal Review FSRS (.ics)
-                          </div>
-                          <p className="mt-0.5 text-[11px] leading-relaxed text-[var(--text-secondary)]">
-                            Pasang alarm review otomatis (H+2, H+4, H+7) langsung ke
-                            Google Calendar / HP tanpa perlu notifikasi browser.
-                          </p>
-                        </div>
-
-                        <div>
-                          <label
-                            htmlFor="exam-date-ics"
-                            className="text-[11px] font-bold text-[var(--text-primary)]"
-                          >
-                            Tanggal Ujian (Opsional)
-                          </label>
-                          <input
-                            id="exam-date-ics"
-                            type="date"
-                            value={examDateInput}
-                            onChange={(e) => setExamDateInput(e.target.value)}
-                            className="mt-1 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
-                          />
-                        </div>
-
-                        <button
-                          type="button"
-                          data-testid="download-ics-btn"
-                          onClick={handleExportCalendarIcs}
-                          className="game-btn-primary inline-flex w-full items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-black"
-                        >
-                          <CalendarPlus className="h-3.5 w-3.5" />
-                          <span>Unduh ke Kalender HP (.ics)</span>
-                        </button>
-                      </div>
-                    </>
-                  )}
-                </div>
+                <span className="truncate max-w-[260px] text-xs font-semibold text-[var(--text-secondary)]">
+                  {priorityMod?.title ?? "Modul Aktif"} · ~3 mnt
+                </span>
               )}
             </div>
+
+            <h1 className="text-2xl font-extrabold tracking-tight text-[var(--text-primary)] sm:text-3xl">
+              {modules.length === 0 ? "Siap Mulai Belajar?" : "Lanjutkan Belajar"}
+            </h1>
+            <p className="max-w-xl text-sm text-[var(--text-secondary)] line-clamp-1">
+              {modules.length === 0
+                ? "Unggah PDF, PPTX, link YouTube, ketik topik langsung — atau coba Modul Demo Instan."
+                : smartPlan.subtitle}
+            </p>
           </div>
 
-          {/* Focused Action Stack: 1 Primary CTA + 3-Pill Arcade Row (Boss · Blitz · CBT) */}
-          <div className="flex flex-col gap-2.5 lg:shrink-0 lg:min-w-[290px]">
+          {/* 1 Primary 3D Tactile Game CTA */}
+          <div className="flex shrink-0 flex-wrap items-center gap-2.5">
             {modules.length > 0 ? (
-              <>
-                <button
-                  type="button"
-                  data-testid="smart-continue-btn"
-                  onClick={handleSmartContinue}
-                  className="game-btn-primary inline-flex items-center justify-center gap-2.5 rounded-xl px-5 py-3.5 text-sm font-black tracking-wide"
-                >
-                  <Play className="h-4 w-4 fill-current" />
-                  <span>Lanjut Belajar · 3 Menit</span>
-                </button>
-                <div className="grid grid-cols-3 gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      playTick();
-                      onStartBossFight?.(
-                        metrics.priorityModuleId ?? modules[0]?.id
-                      );
-                    }}
-                    className="game-btn-cyan inline-flex items-center justify-center gap-1 rounded-xl px-2.5 py-2 text-[11px] font-extrabold"
-                  >
-                    <Swords className="h-3.5 w-3.5 shrink-0" />
-                    <span>Boss Fight</span>
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="home-blitz-btn"
-                    onClick={() => {
-                      playTick();
-                      onStartBlitz?.(
-                        metrics.priorityModuleId ?? modules[0]?.id
-                      );
-                    }}
-                    className="game-btn-amber inline-flex items-center justify-center gap-1 rounded-xl px-2.5 py-2 text-[11px] font-black"
-                  >
-                    <Timer className="h-3.5 w-3.5 shrink-0" />
-                    <span>Blitz 60s</span>
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="open-cbt-tryout-btn"
-                    onClick={() => {
-                      playTick();
-                      setCbtInitialScope(
-                        selectedFolder !== "all" && selectedFolder !== "__pinned__"
-                          ? selectedFolder
-                          : "all"
-                      );
-                      setCbtModalOpen(true);
-                    }}
-                    className="game-btn-surface inline-flex items-center justify-center gap-1 whitespace-nowrap rounded-xl border border-[var(--border-strong)] bg-[var(--surface-bg)] px-2.5 py-2 text-[11px] font-extrabold text-[var(--text-primary)] hover:border-[var(--highlight)]"
-                  >
-                    <Shield className="h-3.5 w-3.5 shrink-0 text-[var(--highlight)]" />
-                    <span className="sm:hidden">Tryout</span>
-                    <span className="hidden sm:inline">Tryout CBT</span>
-                  </button>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    playTick();
-                    onStartTodaySession();
-                  }}
-                  className="inline-flex items-center justify-center gap-1.5 py-0.5 text-xs font-semibold text-[var(--text-secondary)] transition-colors hover:text-[var(--highlight)]"
-                >
-                  <Zap className="h-3.5 w-3.5 text-[var(--highlight)]" />
-                  <span>Mulai Sesi Hari Ini (Semua Modul)</span>
-                </button>
-              </>
+              <button
+                type="button"
+                data-testid="smart-continue-btn"
+                onClick={handleSmartContinue}
+                className="game-btn-primary inline-flex items-center justify-center gap-2.5 rounded-2xl px-6 py-3.5 text-sm font-extrabold tracking-wide"
+              >
+                <Play className="h-4 w-4 fill-current" />
+                <span>Lanjutkan · ~3 mnt</span>
+              </button>
             ) : (
               <>
                 <button
                   type="button"
                   disabled={loadingDemo}
                   onClick={() => void handleDemoClick()}
-                  className="game-btn-primary inline-flex items-center justify-center gap-2 rounded-xl px-5 py-3.5 text-sm font-black disabled:opacity-50"
+                  className="game-btn-primary inline-flex items-center justify-center gap-2 rounded-2xl px-6 py-3.5 text-sm font-extrabold disabled:opacity-50"
                 >
                   <Sparkles className="h-4 w-4" />
                   <span>
-                    {loadingDemo ? "Memuat Demo..." : "Muat Modul Demo Instan"}
+                    {loadingDemo ? "Memuat Demo..." : "Muat Modul Demo"}
                   </span>
                 </button>
                 <button
                   type="button"
                   onClick={onOpenUploadHub}
-                  className="game-btn-surface inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-bg)] px-4 py-2.5 text-xs font-bold text-[var(--text-primary)] hover:border-[var(--highlight)]"
+                  className="game-btn-surface inline-flex items-center justify-center gap-1.5 rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-bg)] px-4 py-3 text-xs font-bold text-[var(--text-primary)] hover:border-[#38BDF8]/60"
                 >
-                  <FileUp className="h-3.5 w-3.5" />
-                  <span>Upload Materi Sendiri</span>
+                  <FileUp className="h-3.5 w-3.5 text-[#38BDF8]" />
+                  <span>Unggah Materi</span>
                 </button>
               </>
             )}
           </div>
         </div>
+
+        {/* Clean Tactical Arena Quick-Launch Bar */}
+        {modules.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2 border-t border-[var(--divider-subtle)] pt-4">
+            <button
+              type="button"
+              onClick={() => {
+                playTick();
+                onStartBossFight?.(
+                  metrics.priorityModuleId ?? modules[0]?.id
+                );
+              }}
+              className="game-btn-surface inline-flex items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)]/85 px-3.5 py-2 text-xs font-bold text-[var(--text-primary)] hover:border-[#38BDF8]/60"
+            >
+              <Swords className="h-3.5 w-3.5 text-[#38BDF8]" />
+              <span>Boss Bab</span>
+            </button>
+            <button
+              type="button"
+              data-testid="home-blitz-btn"
+              onClick={() => {
+                playTick();
+                onStartBlitz?.(metrics.priorityModuleId ?? modules[0]?.id);
+              }}
+              className="game-btn-surface inline-flex items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)]/85 px-3.5 py-2 text-xs font-bold text-[var(--text-primary)] hover:border-amber-400/60"
+            >
+              <Timer className="h-3.5 w-3.5 text-amber-400" />
+              <span>Blitz 60s</span>
+            </button>
+            <button
+              type="button"
+              data-testid="open-cbt-tryout-btn"
+              onClick={() => {
+                playTick();
+                setCbtInitialScope(
+                  selectedFolder !== "all" && selectedFolder !== "__pinned__"
+                    ? selectedFolder
+                    : "all"
+                );
+                setCbtModalOpen(true);
+              }}
+              className="game-btn-surface inline-flex items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)]/85 px-3.5 py-2 text-xs font-bold text-[var(--text-primary)] hover:border-[#38BDF8]/60"
+            >
+              <Shield className="h-3.5 w-3.5 text-[#38BDF8]" />
+              <span>Tryout CBT</span>
+            </button>
+            <div className="relative">
+              <button
+                type="button"
+                data-testid="calendar-ics-trigger"
+                onClick={() => {
+                  playTick();
+                  setCalendarOpen((o) => !o);
+                }}
+                className="game-btn-surface inline-flex items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)]/85 px-3.5 py-2 text-xs font-bold text-[var(--text-secondary)] hover:border-[#38BDF8]/50 hover:text-[var(--text-primary)]"
+              >
+                <CalendarPlus className="h-3.5 w-3.5 text-[#38BDF8]" />
+                <span>Jadwal .ics</span>
+              </button>
+
+              {calendarOpen && (
+                <>
+                  <div
+                    className="fixed inset-0 z-40"
+                    onClick={() => setCalendarOpen(false)}
+                    aria-hidden="true"
+                  />
+                  <div
+                    data-testid="calendar-ics-popover"
+                    className="game-hud-panel fixed inset-x-4 bottom-24 z-50 max-w-[calc(100vw-2rem)] rounded-2xl p-4 shadow-2xl space-y-3 sm:absolute sm:inset-auto sm:left-0 sm:top-11 sm:w-72"
+                  >
+                    <div>
+                      <div className="text-xs font-bold text-[var(--text-primary)]">
+                        Jadwal Review ke Kalender (.ics)
+                      </div>
+                      <p className="mt-0.5 text-[11px] leading-relaxed text-[var(--text-secondary)]">
+                        Pasang pengingat review (H+2, H+4, H+7) langsung ke kalender HP.
+                      </p>
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="exam-date-ics"
+                        className="text-[11px] font-semibold text-[var(--text-primary)]"
+                      >
+                        Tanggal Ujian (Opsional)
+                      </label>
+                      <input
+                        id="exam-date-ics"
+                        type="date"
+                        value={examDateInput}
+                        onChange={(e) => setExamDateInput(e.target.value)}
+                        className="mt-1 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      data-testid="download-ics-btn"
+                      onClick={handleExportCalendarIcs}
+                      className="game-btn-primary inline-flex w-full items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold"
+                    >
+                      <CalendarPlus className="h-3.5 w-3.5" />
+                      <span>Unduh Kalender (.ics)</span>
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+        )}
       </section>
 
       {calendarNotice && (
-        <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--highlight)]/45 bg-[var(--accent-soft)] px-4 py-2.5 text-xs font-semibold text-[var(--text-primary)]">
+        <div className="game-hud-panel flex items-center justify-between gap-2 rounded-2xl px-4 py-2.5 text-xs font-medium text-[var(--text-primary)]">
           <span>{calendarNotice}</span>
           <button
             type="button"
@@ -853,179 +742,180 @@ export function FocusHome({
         </div>
       )}
 
-      {/* Sleek Competitive Game Rank Ribbon (Iron III -> Mythic) */}
-      <section
-        data-testid="home-rank-card"
-        className="game-hud-card rounded-2xl border px-4 py-3 transition-colors"
-        style={{
-          borderColor: playerRank.tier.borderColor,
-          background: playerRank.tier.bgTint,
-        }}
-      >
-        <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-center gap-3 min-w-0 flex-1">
-            <RankBadge
-              tierId={playerRank.tier.id}
-              division={playerRank.division}
-              mythicStars={playerRank.mythicStars}
-              size="sm"
-            />
-            <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                <span
-                  className="text-sm font-black tracking-tight"
-                  style={{ color: playerRank.tier.accentColor }}
-                >
-                  {playerRank.fullLabel}
-                </span>
-                <span className="rounded bg-[var(--surface-bg)]/85 px-1.5 py-0.5 font-mono text-[10px] font-bold text-[var(--text-primary)]">
-                  {playerRank.lp}/100 LP
-                </span>
-                <span className="text-[11px] font-medium text-[var(--text-secondary)]">
-                  {playerRank.tier.indonesianTitle}
-                </span>
-              </div>
-              <div className="mt-1.5 flex items-center gap-2">
-                <div className="h-1.5 max-w-[240px] flex-1 overflow-hidden rounded-full bg-[var(--surface-bg)]/85">
-                  <div
-                    className="h-full rounded-full transition-all duration-500"
-                    style={{
-                      width: `${Math.max(4, playerRank.progressPct)}%`,
-                      background: `linear-gradient(90deg, ${playerRank.tier.color}, ${playerRank.tier.accentColor})`,
-                    }}
-                  />
-                </div>
-                <span className="font-mono text-[10px] font-semibold text-[var(--text-secondary)]">
-                  +{playerRank.xpToNext} XP → {playerRank.nextLabel}
-                </span>
-              </div>
-            </div>
+      {/* 2. Three Crisp Game HUD Stat Cards: Streak, Kartu Due, Misi Harian */}
+      <section className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        {/* Card 1: Streak & Rank */}
+        <button
+          type="button"
+          data-testid="home-rank-card"
+          onClick={() => {
+            playTick();
+            onOpenRankLadder?.();
+          }}
+          className="game-hud-panel group flex flex-col justify-between rounded-2xl p-4 text-left transition-all hover:-translate-y-0.5 hover:border-amber-400/45"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-mono text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
+              Streak &amp; Liga
+            </span>
+            <span className="flex h-7 w-7 items-center justify-center rounded-xl bg-amber-500/15 text-amber-400 ring-1 ring-amber-400/25">
+              <Flame className="h-4 w-4 fill-current" />
+            </span>
           </div>
+          <div className="mt-2.5 flex items-baseline gap-2">
+            <span className="font-mono text-2xl font-extrabold text-[var(--text-primary)]">
+              {metrics.streakDays} hr
+            </span>
+            <span className="truncate text-xs font-semibold text-amber-300/90">
+              {playerRank.fullLabel}
+            </span>
+          </div>
+          <div className="mt-2.5 flex items-center justify-between text-[11px] text-[var(--text-muted)]">
+            <span>
+              Freeze {gamification.streakFreezes}/{MAX_STREAK_FREEZES}
+            </span>
+            <span className="font-bold text-[#38BDF8] group-hover:translate-x-0.5 transition-transform">
+              Lihat Liga ›
+            </span>
+          </div>
+        </button>
 
-          <button
-            type="button"
-            data-testid="open-rank-ladder-btn"
-            onClick={() => {
-              playTick();
-              onOpenRankLadder?.();
-            }}
-            className="game-btn-surface inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-bg)] px-3 py-1.5 text-xs font-extrabold text-[var(--text-primary)] hover:border-[var(--highlight)]"
-          >
-            <Trophy className="h-3.5 w-3.5 text-amber-400" />
-            <span>Tangga Rank</span>
-          </button>
+        {/* Card 2: Kartu Due */}
+        <button
+          type="button"
+          onClick={() => {
+            playTick();
+            onStartTodaySession();
+          }}
+          className="game-hud-panel group flex flex-col justify-between rounded-2xl p-4 text-left transition-all hover:-translate-y-0.5 hover:border-[#38BDF8]/45"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-mono text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
+              Kartu Due
+            </span>
+            <span className="flex h-7 w-7 items-center justify-center rounded-xl bg-[#38BDF8]/15 text-[#38BDF8] ring-1 ring-[#38BDF8]/25">
+              <CalendarClock className="h-4 w-4" />
+            </span>
+          </div>
+          <div className="mt-2.5 flex items-baseline gap-2">
+            <span className="font-mono text-2xl font-extrabold text-[var(--text-primary)]">
+              {metrics.dueCardsToday}
+            </span>
+            <span className="text-xs text-[var(--text-muted)]">
+              siap disegarkan
+            </span>
+          </div>
+          <div className="mt-2.5 flex items-center justify-between text-[11px] text-[var(--text-muted)]">
+            <span>Daya ingat ~{metrics.avgStabilityDays} hr</span>
+            <span className="font-bold text-[#38BDF8] group-hover:translate-x-0.5 transition-transform">
+              Mulai ›
+            </span>
+          </div>
+        </button>
+
+        {/* Card 3: Misi Harian */}
+        <div
+          data-testid="daily-quests-card"
+          className="game-hud-panel flex flex-col justify-between rounded-2xl p-4"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-mono text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
+              Misi Hari Ini
+            </span>
+            <span className="flex h-7 w-7 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-400 ring-1 ring-emerald-400/25">
+              <Target className="h-4 w-4" />
+            </span>
+          </div>
+          <div className="mt-2.5 flex items-baseline justify-between gap-2">
+            <span className="font-mono text-2xl font-extrabold text-[var(--text-primary)]">
+              {questsDoneCount}/3
+            </span>
+            <span className="rounded-full border border-emerald-400/30 bg-emerald-500/12 px-2 py-0.5 font-mono text-[10px] font-bold text-emerald-300">
+              {questsToday.rewardClaimed ? "SELESAI" : "+50 XP"}
+            </span>
+          </div>
+          <div className="mt-2.5">
+            <AnimatedProgressBar
+              percent={Math.max(4, questOverallPct)}
+              heightClass="h-2"
+              colorClass={
+                questsToday.rewardClaimed
+                  ? "bg-emerald-400"
+                  : "bg-gradient-to-r from-[#2563EB] to-[#38BDF8]"
+              }
+            />
+          </div>
         </div>
       </section>
 
-      {/* Exam Countdown Daily Plan (appears whenever a module has an upcoming examDate) */}
+      {/* Exam Countdown Daily Plan (appears only when an exam date is set) */}
       {metrics.examPlans.length > 0 && (
         <section
           data-testid="exam-countdown-planner"
-          className="rounded-2xl border border-[var(--highlight)]/45 bg-[var(--surface-panel)] p-4 space-y-3"
+          className="game-hud-panel rounded-2xl p-5 space-y-3"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <CalendarClock className="h-4 w-4 text-[var(--highlight)]" />
-              <h2 className="text-sm font-extrabold text-[var(--text-primary)]">
-                Rencana Belajar Mundur Ujian (H-X)
-              </h2>
-            </div>
-            <span className="font-mono text-[10px] font-bold text-[var(--highlight)]">
-              Jadwal FSRS otomatis dipadatkan sebelum hari H
+            <h2 className="text-sm font-extrabold text-[var(--text-primary)]">
+              Rencana Menuju Ujian
+            </h2>
+            <span className="text-xs text-[var(--text-muted)]">
+              Jadwal ulang dipadatkan otomatis sebelum hari H
             </span>
           </div>
-
-          <div className="grid gap-2.5 sm:grid-cols-2">
-            {metrics.examPlans.slice(0, 4).map((plan) => (
+          <div className="divide-y divide-[var(--divider-subtle)]">
+            {metrics.examPlans.slice(0, 3).map((plan) => (
               <div
                 key={plan.moduleId}
-                className="flex flex-col justify-between gap-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] p-3.5"
+                className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0 last:pb-0"
               >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="truncate text-xs font-extrabold text-[var(--text-primary)]">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="truncate text-sm font-bold text-[var(--text-primary)]">
                       {plan.moduleTitle}
-                    </div>
-                    <div className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
-                      Target hari ini:{" "}
-                      <strong className="text-[var(--text-primary)]">
-                        {plan.dailyCardTarget} kartu · {plan.dailyNodeTarget} bab
-                        {plan.dailyQuizTarget > 0
-                          ? ` · ${plan.dailyQuizTarget} soal`
-                          : ""}
-                      </strong>{" "}
-                      (~{plan.estimatedMinutes} mnt)
-                    </div>
+                    </span>
+                    <span className="rounded-md border border-amber-400/35 bg-amber-500/15 px-2 py-0.5 font-mono text-[10px] font-bold text-amber-300">
+                      {plan.daysLeft === 0 ? "HARI H" : `H-${plan.daysLeft}`}
+                    </span>
                   </div>
-                  <span
-                    className={`shrink-0 rounded-lg border px-2 py-0.5 font-mono text-[11px] font-black ${
-                      plan.urgency === "critical"
-                        ? "border-rose-500/50 bg-rose-500/15 text-rose-400"
-                        : plan.urgency === "soon"
-                        ? "border-amber-500/50 bg-amber-500/15 text-amber-300"
-                        : "border-sky-500/50 bg-sky-500/15 text-sky-300"
-                    }`}
-                  >
-                    {plan.daysLeft === 0 ? "HARI H!" : `H-${plan.daysLeft}`}
-                  </span>
+                  <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+                    Target hari ini: {plan.dailyCardTarget} kartu ·{" "}
+                    {plan.dailyNodeTarget} bab (~{plan.estimatedMinutes} mnt)
+                  </p>
                 </div>
-
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-mono text-[10px] text-[var(--text-muted)]">
-                    Kesiapan: {plan.readinessPct}% · Ujian {plan.examDate}
-                  </span>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        playTick();
-                        setCbtInitialScope(`mod:${plan.moduleId}`);
-                        setCbtModalOpen(true);
-                      }}
-                      className="rounded-lg border border-[var(--border-strong)] bg-[var(--surface-panel)] px-2 py-1 text-[11px] font-bold text-[var(--text-primary)] hover:border-[var(--highlight)]"
-                    >
-                      Tryout
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        playTick();
-                        if (onQuickRefreshModule) {
-                          onQuickRefreshModule(plan.moduleId);
-                        } else {
-                          onSelectModule(plan.moduleId, true);
-                        }
-                      }}
-                      className="game-btn-cyan inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-extrabold"
-                    >
-                      <span>Kejar Target</span>
-                      <ArrowRight className="h-3 w-3" />
-                    </button>
-                  </div>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    playTick();
+                    if (onQuickRefreshModule) {
+                      onQuickRefreshModule(plan.moduleId);
+                    } else {
+                      onSelectModule(plan.moduleId, true);
+                    }
+                  }}
+                  className="game-btn-surface inline-flex shrink-0 items-center gap-1 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-bg)] px-3 py-1.5 text-xs font-bold text-[var(--text-primary)] hover:border-[#38BDF8]"
+                >
+                  <span>Kejar Target</span>
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </button>
               </div>
             ))}
           </div>
         </section>
       )}
 
-      {/* Smart Backlog Recovery Banner (Anti-Guilt when >= 15 cards are due) */}
+      {/* Smart Backlog Recovery Banner (only when >= 15 cards due) */}
       {metrics.backlog.isOverwhelmed && onStartBacklogRecovery && (
         <section
           data-testid="backlog-recovery-banner"
-          className="flex flex-col gap-3 rounded-2xl border border-emerald-500/40 bg-emerald-500/10 p-4 sm:flex-row sm:items-center sm:justify-between"
+          className="game-hud-panel flex flex-col gap-3 rounded-2xl p-4 sm:flex-row sm:items-center sm:justify-between"
         >
           <div className="space-y-0.5">
-            <div className="font-mono text-[10px] font-bold uppercase tracking-widest text-emerald-400">
-              Mode Cicil Ringan · Smart Backlog Recovery
-            </div>
             <h2 className="text-sm font-extrabold text-[var(--text-primary)]">
-              Ada {metrics.backlog.totalDue} kartu menumpuk — santai, cicil{" "}
-              {metrics.backlog.recommendedBatchSize} kartu terpenting dulu (~
+              Cicil {metrics.backlog.recommendedBatchSize} kartu terpenting dulu (~
               {metrics.backlog.estimatedMinutes} mnt)
             </h2>
             <p className="text-xs text-[var(--text-secondary)]">
-              Sistem otomatis memilih kartu paling rawan lupa &amp; terdekat dengan ujian agar kamu bisa mulai tanpa stres.
+              Ada {metrics.backlog.totalDue} kartu jatuh tempo — mulai dari yang paling rawan lupa.
             </p>
           </div>
           <button
@@ -1035,7 +925,7 @@ export function FocusHome({
               playTick();
               onStartBacklogRecovery(metrics.backlog.recommendedBatchSize);
             }}
-            className="game-btn-emerald inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-extrabold"
+            className="game-btn-emerald inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold text-emerald-300"
           >
             <RefreshCw className="h-3.5 w-3.5" />
             <span>Cicil {metrics.backlog.recommendedBatchSize} Kartu</span>
@@ -1043,31 +933,31 @@ export function FocusHome({
         </section>
       )}
 
-      {/* Subtle Guest Data Safety Banner (protects guest progress when XP >= 100 or modules >= 2) */}
+      {/* Subtle Guest Data Safety Banner */}
       {showGuestSafetyBanner && (
         <section
           data-testid="guest-safety-banner"
-          className="flex flex-col gap-3 rounded-2xl border border-[#f59e0b]/45 bg-[#f59e0b]/10 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+          className="game-hud-panel flex flex-col gap-3 rounded-2xl px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
         >
-          <div className="flex items-center gap-2.5 text-xs text-[var(--text-primary)]">
-            <Shield className="h-4 w-4 shrink-0 text-[#f59e0b]" />
+          <div className="flex items-center gap-2.5 text-xs text-[var(--text-secondary)]">
+            <Shield className="h-4 w-4 shrink-0 text-amber-400" />
             <span>
-              <strong>Amankan progres belajarmu:</strong> Data Mode Tamu hanya
-              tersimpan di browser ini. Login Google gratis atau unduh Backup JSON.
+              <strong className="text-[var(--text-primary)]">Amankan progresmu:</strong>{" "}
+              Login Google gratis atau unduh Backup JSON agar data tidak hilang.
             </span>
           </div>
           <div className="flex shrink-0 items-center gap-2">
             <button
               type="button"
               onClick={() => openAuthModal("login")}
-              className="rounded-lg border border-[var(--accent-bg)] bg-[var(--accent-bg)] px-3 py-1.5 text-[11px] font-bold text-[var(--accent-fg)]"
+              className="rounded-xl border border-[var(--border-strong)] bg-[var(--surface-bg)] px-3 py-1.5 text-xs font-bold text-[var(--text-primary)] hover:border-[#38BDF8]"
             >
-              Login Google
+              Masuk Akun
             </button>
             <button
               type="button"
               onClick={() => void exportAlbetLearnBackup()}
-              className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-bg)] px-2.5 py-1.5 text-[11px] font-bold text-[var(--text-primary)]"
+              className="inline-flex items-center gap-1 rounded-xl border border-[var(--border-subtle)] px-2.5 py-1.5 text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             >
               <Download className="h-3 w-3" />
               <span>Backup</span>
@@ -1084,30 +974,25 @@ export function FocusHome({
         </section>
       )}
 
-      {/* Klinik Salah (Revenge Mode) — Appears when user has past wrong quiz items */}
+      {/* Klinik Salah (only when wrong quiz items exist) */}
       {metrics.revengeQuizCount > 0 && onStartRevenge && (
         <section
           data-testid="revenge-mode-card"
-          className="flex flex-col gap-3 rounded-2xl border border-[#ef4444]/45 bg-[rgba(239,68,68,0.08)] p-4 sm:flex-row sm:items-center sm:justify-between"
+          className="game-hud-panel flex flex-col gap-3 rounded-2xl border-rose-500/35 p-4 sm:flex-row sm:items-center sm:justify-between"
         >
-          <div className="flex items-start gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#ef4444]/40 bg-[#ef4444]/15 text-[#ef4444]">
-              <Swords className="h-5 w-5" />
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-rose-500/15 text-rose-400 ring-1 ring-rose-500/30">
+              <Swords className="h-4 w-4" />
             </div>
             <div>
-              <div className="font-mono text-[10px] font-bold uppercase tracking-widest text-[#ef4444]">
-                Klinik Salah · Revenge Mode
-              </div>
-              <h2 className="mt-0.5 text-sm font-extrabold text-[var(--text-primary)]">
-                {metrics.revengeQuizCount} soal pernah salah menunggu ditaklukkan
+              <h2 className="text-sm font-extrabold text-[var(--text-primary)]">
+                Klinik Salah · {metrics.revengeQuizCount} soal menunggu dibalas
               </h2>
               <p className="text-xs text-[var(--text-secondary)]">
-                Jawab benar untuk melunasi catatan salah &amp; klaim bonus +15 XP per
-                soal.
+                Jawab benar untuk melunasi catatan salah (+15 XP/soal).
               </p>
             </div>
           </div>
-
           <button
             type="button"
             data-testid="revenge-mode-btn"
@@ -1115,196 +1000,49 @@ export function FocusHome({
               playTick();
               onStartRevenge(metrics.revengeModuleId ?? modules[0]?.id);
             }}
-            className="game-btn-crimson inline-flex shrink-0 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-extrabold"
+            className="game-btn-crimson inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold"
           >
             <Zap className="h-3.5 w-3.5" />
-            <span>Balas Sekarang!</span>
+            <span>Balas Sekarang</span>
           </button>
         </section>
       )}
 
-      {/* Daily Quests (RPG Quest Board) */}
-      <section
-        data-testid="daily-quests-card"
-        className="game-hud-card rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-panel)] p-5"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <AnimatedProgressRing
-              percent={questOverallPct}
-              size={46}
-              strokeWidth={4}
-              label={`${questsDoneCount}/3`}
-            />
-            <div>
-              <div className="flex items-center gap-2">
-                <Target className="h-4 w-4 text-[var(--highlight)]" />
-                <h2 className="text-sm font-extrabold text-[var(--text-primary)]">
-                  Daily Quests · Misi Harian
-                </h2>
-              </div>
-              <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-                {questsToday.rewardClaimed
-                  ? "Semua 3 misi hari ini tuntas! Bonus +50 XP & +1 Streak Freeze telah diklaim."
-                  : "Selesaikan 3/3 misi hari ini untuk bonus +50 XP & +1 Streak Freeze."}
-              </p>
-            </div>
-          </div>
-
-          <span
-            className={`rounded-lg border px-2.5 py-1 font-mono text-[10px] font-bold uppercase ${
-              questsToday.rewardClaimed
-                ? "border-[#22c55e]/50 bg-[#22c55e]/15 text-[#22c55e]"
-                : "border-[var(--highlight)]/40 bg-[var(--accent-soft)] text-[var(--highlight)]"
-            }`}
-          >
-            {questsToday.rewardClaimed
-              ? "3/3 Selesai · Diklaim"
-              : "Reward: +50 XP + 1 Freeze"}
-          </span>
-        </div>
-
-        <div className="mt-4 grid gap-3 sm:grid-cols-3">
-          {questItems.map((quest) => {
-            const pct = Math.round((quest.current / quest.target) * 100);
-            const canLaunch = !quest.done && modules.length > 0;
-            const handleLaunchQuest = () => {
-              if (!canLaunch) return;
-              playTick();
-              const targetModId = metrics.priorityModuleId ?? modules[0]?.id;
-              if (quest.id === "cards") {
-                if (onSmartContinue) onSmartContinue("recall", targetModId);
-                else onStartTodaySession();
-              } else if (quest.id === "quiz") {
-                if (onSmartContinue) onSmartContinue("quiz", targetModId);
-                else if (targetModId) onSelectModule(targetModId, true);
-              } else if (targetModId) {
-                onSelectModule(targetModId, true);
-              }
-            };
-            return (
-              <button
-                key={quest.id}
-                type="button"
-                disabled={!canLaunch}
-                onClick={handleLaunchQuest}
-                className={`group rounded-xl border p-3.5 space-y-2 text-left transition-all ${
-                  quest.done
-                    ? "border-[#22c55e]/45 bg-[#22c55e]/8 cursor-default"
-                    : canLaunch
-                    ? "border-[var(--border-subtle)] bg-[var(--surface-bg)] hover:border-[var(--highlight)]/70 hover:bg-[var(--surface-elevated)] cursor-pointer"
-                    : "border-[var(--border-subtle)] bg-[var(--surface-bg)] opacity-80 cursor-default"
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2 text-xs">
-                  <span className="font-bold text-[var(--text-primary)] leading-snug">
-                    {quest.label}
-                  </span>
-                  {quest.done ? (
-                    <CheckCircle2 className="h-4 w-4 shrink-0 text-[#22c55e]" />
-                  ) : (
-                    <span className="shrink-0 font-mono text-[11px] font-bold text-[var(--highlight)]">
-                      {quest.current}/{quest.target}
-                    </span>
-                  )}
-                </div>
-                <AnimatedProgressBar
-                  percent={pct}
-                  heightClass="h-1.5"
-                  colorClass={
-                    quest.done
-                      ? "bg-[#22c55e]"
-                      : "bg-gradient-to-r from-[#2563eb] to-[#38bdf8]"
-                  }
-                />
-                {canLaunch && (
-                  <div className="inline-flex items-center gap-1 text-[10px] font-bold text-[var(--highlight)] opacity-80 group-hover:opacity-100">
-                    <span>Kerjakan sekarang</span>
-                    <ArrowRight className="h-2.5 w-2.5" />
-                  </div>
-                )}
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Compact Trophy & Achievement Shelf */}
-        <div
-          data-testid="trophy-shelf"
-          className="mt-4 flex flex-wrap items-center gap-2 border-t border-[var(--border-subtle)]/70 pt-3.5"
-        >
-          <span className="inline-flex items-center gap-1 font-mono text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)] mr-1">
-            <Trophy className="h-3 w-3 text-[#f59e0b]" />
-            <span>Trofi ({(gamification.earnedBadges ?? []).length}/{ACHIEVEMENT_MEDALS.length})</span>
-          </span>
-          {ACHIEVEMENT_MEDALS.map((medal) => {
-            const unlocked = (gamification.earnedBadges ?? []).includes(
-              medal.id
-            );
-            return (
-              <span
-                key={medal.id}
-                title={unlocked ? `${medal.title} — Terbuka!` : `${medal.title}: ${medal.hint}`}
-                className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 font-mono text-[10px] font-bold transition-all ${
-                  unlocked
-                    ? "bg-[var(--surface-bg)] text-[var(--text-primary)] shadow-sm"
-                    : "border-[var(--border-subtle)]/70 bg-[var(--surface-bg)]/40 text-[var(--text-muted)] opacity-60"
-                }`}
-                style={
-                  unlocked
-                    ? {
-                        borderColor: `${medal.color}88`,
-                        boxShadow: `0 0 10px ${medal.color}28`,
-                      }
-                    : undefined
-                }
-              >
-                <Award
-                  className="h-3 w-3 shrink-0"
-                  style={{ color: unlocked ? medal.color : "currentColor" }}
-                />
-                <span>{medal.title}</span>
-              </span>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* Module Library Quick Grid + Folder Filter + Delete/Edit/Pin + Freshness & Rank */}
-      <section className="game-hud-card rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-5 sm:p-6">
+      {/* Clean Game Stage Deck: Modul Anda */}
+      <section className="game-hud-panel rounded-3xl p-5 sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-base font-bold text-[var(--text-primary)]">
-              Daftar Modul Anda ({modules.length})
-            </h2>
-            <p className="text-xs text-[var(--text-secondary)]">
-              Pantau pangkat, segarkan ingatan yang mulai pudar, atau atur &amp;
-              hapus materi kapan saja.
+            <div className="flex items-center gap-2">
+              <h2 className="text-base font-extrabold text-[var(--text-primary)]">
+                Stage &amp; Modul ({modules.length})
+              </h2>
+            </div>
+            <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+              Pilih modul untuk langsung masuk ke ruang belajar.
             </p>
           </div>
           <button
             type="button"
             onClick={onOpenUploadHub}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-bg)] px-3 py-1.5 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+            className="game-btn-surface inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-bg)] px-3.5 py-2 text-xs font-bold text-[var(--text-primary)] hover:border-[#38BDF8]/60"
           >
-            <FileUp className="h-3.5 w-3.5" />
-            <span>Tambah Modul</span>
+            <FileUp className="h-3.5 w-3.5 text-[#38BDF8]" />
+            <span>Tambah Materi</span>
           </button>
         </div>
 
-        {/* Folder & Pin Filter Pills */}
         {(existingFolders.length > 0 || hasPinned) && (
-          <div className="mt-3.5 flex flex-wrap items-center gap-1.5">
+          <div className="mt-4 flex flex-wrap items-center gap-1.5">
             <button
               type="button"
               onClick={() => {
                 playTick();
                 setSelectedFolder("all");
               }}
-              className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold transition-colors ${
+              className={`rounded-xl px-3 py-1 text-xs font-bold transition-all ${
                 selectedFolder === "all"
-                  ? "border-[var(--accent-bg)] bg-[var(--accent-bg)] text-[var(--accent-fg)]"
-                  : "border-[var(--border-subtle)] bg-[var(--surface-bg)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  ? "game-tab-active"
+                  : "border border-[var(--border-subtle)] bg-[var(--surface-bg)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
               }`}
             >
               Semua ({modules.length})
@@ -1316,10 +1054,10 @@ export function FocusHome({
                   playTick();
                   setSelectedFolder("__pinned__");
                 }}
-                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                className={`inline-flex items-center gap-1 rounded-xl px-3 py-1 text-xs font-bold transition-all ${
                   selectedFolder === "__pinned__"
-                    ? "border-[var(--highlight)] bg-[var(--accent-soft)] text-[var(--highlight)]"
-                    : "border-[var(--border-subtle)] bg-[var(--surface-bg)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    ? "game-tab-active"
+                    : "border border-[var(--border-subtle)] bg-[var(--surface-bg)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                 }`}
               >
                 <Pin className="h-3 w-3" />
@@ -1334,10 +1072,10 @@ export function FocusHome({
                   playTick();
                   setSelectedFolder(folderName);
                 }}
-                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                className={`inline-flex items-center gap-1 rounded-xl px-3 py-1 text-xs font-bold transition-all ${
                   selectedFolder === folderName
-                    ? "border-[var(--highlight)] bg-[var(--accent-soft)] text-[var(--highlight)]"
-                    : "border-[var(--border-subtle)] bg-[var(--surface-bg)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    ? "game-tab-active"
+                    : "border border-[var(--border-subtle)] bg-[var(--surface-bg)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                 }`}
               >
                 <Folder className="h-3 w-3" />
@@ -1348,191 +1086,176 @@ export function FocusHome({
         )}
 
         {modules.length === 0 ? (
-          <div className="mt-4 rounded-xl border border-dashed border-[var(--border-subtle)] bg-[var(--surface-bg)] p-8 text-center">
-            <p className="text-sm font-semibold text-[var(--text-primary)]">
-              Pustaka belajar masih kosong
+          <div className="mt-4 rounded-2xl border border-dashed border-[var(--border-strong)] bg-[var(--surface-bg)]/50 p-8 text-center">
+            <p className="text-sm font-bold text-[var(--text-primary)]">
+              Belum ada stage materi tersimpan
             </p>
             <p className="mt-1 text-xs text-[var(--text-secondary)]">
-              Klik &ldquo;Upload Materi&rdquo; atau &ldquo;Muat Modul Demo
-              Instan&rdquo; di atas untuk memulai.
+              Unggah materi baru atau muat Modul Demo di atas untuk mulai bermain &amp; belajar.
             </p>
           </div>
         ) : (
-          <div className="mt-4 grid gap-3 sm:grid-cols-2">
-            {filteredModules.map((mod) => {
+          <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
+            {filteredModules.map((mod, idx) => {
               const masteryPct = metrics.masteryByModule[mod.id] ?? 0;
               const freshnessPct = metrics.freshnessByModule[mod.id] ?? 55;
-              const rank = getModuleRank(masteryPct);
               const freshness = getFreshnessMeta(freshnessPct);
-              const blitzBest = gamification.blitzBestScores?.[mod.id] ?? 0;
               const domainMeta =
                 SUBJECT_PROFILES[mod.subjectDomain ?? "conceptual"] ??
                 SUBJECT_PROFILES.conceptual;
+              const menuOpen = openCardMenuId === mod.id;
 
               return (
                 <article
                   key={mod.id}
                   data-testid={`module-card-${mod.id}`}
-                  className={`game-card-foil group flex flex-col justify-between rounded-xl border bg-[var(--surface-bg)] p-4 transition-all hover:-translate-y-0.5 ${
-                    mod.pinned
-                      ? "border-[var(--highlight)]/70"
-                      : "border-[var(--border-subtle)] hover:border-[var(--highlight)]"
-                  }`}
+                  className="game-stage-card flex flex-col justify-between gap-3.5 rounded-2xl p-4"
                 >
-                  <div>
-                    {/* Top Badges + Manage Actions (Pin / Edit / Delete) */}
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span
-                          className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-mono text-[10px] font-extrabold uppercase"
-                          style={{
-                            color: rank.color,
-                            backgroundColor: rank.bg,
-                          }}
-                        >
-                          <Award className="h-2.5 w-2.5" />
-                          {rank.label}
+                  <button
+                    type="button"
+                    onClick={() => onSelectModule(mod.id, true)}
+                    className="min-w-0 text-left group"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <span className="rounded-md bg-[#2563EB]/20 px-1.5 py-0.5 font-mono text-[10px] font-extrabold text-[#38BDF8]">
+                          STAGE {String(idx + 1).padStart(2, "0")}
                         </span>
-                        <span className="rounded-md border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2 py-0.5 font-mono text-[10px] font-bold uppercase text-[var(--text-secondary)]">
+                        <span className="rounded-md border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--text-muted)]">
                           {domainMeta.shortLabel}
                         </span>
-                        {mod.folder && (
-                          <span className="inline-flex items-center gap-1 rounded-md border border-[var(--highlight)]/30 bg-[var(--accent-soft)] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--highlight)]">
-                            <Folder className="h-2.5 w-2.5" />
-                            {mod.folder}
-                          </span>
-                        )}
-                        {blitzBest > 0 && (
-                          <span
-                            title="Rekor Pribadi Blitz 60 Detik"
-                            className="inline-flex items-center gap-1 rounded-md border border-[#f59e0b]/40 bg-[#f59e0b]/12 px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#f59e0b]"
-                          >
-                            <Trophy className="h-2.5 w-2.5" />
-                            PB {blitzBest}
-                          </span>
+                        {mod.pinned && (
+                          <Pin className="h-3 w-3 text-[#38BDF8]" />
                         )}
                       </div>
-
-                      <div className="flex shrink-0 items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => void handleShareModule(mod)}
-                          aria-label={`Bagikan materi ${mod.title}`}
-                          title="Bagikan Modul ke Teman (.albetlearn.json)"
-                          className="rounded-lg p-1.5 text-[var(--text-muted)] transition-colors hover:bg-[var(--accent-soft)] hover:text-[var(--highlight)]"
-                        >
-                          <Share2 className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void handleTogglePin(mod)}
-                          aria-label={
-                            mod.pinned
-                              ? `Lepas sematan ${mod.title}`
-                              : `Sematkan ${mod.title}`
-                          }
-                          title={mod.pinned ? "Lepas Sematan" : "Sematkan di Atas"}
-                          className={`rounded-lg p-1.5 transition-colors ${
-                            mod.pinned
-                              ? "bg-[var(--accent-soft)] text-[var(--highlight)]"
-                              : "text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
-                          }`}
-                        >
-                          <Pin className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            playTick();
-                            setEditTarget(mod);
-                          }}
-                          aria-label={`Edit materi ${mod.title}`}
-                          title="Ganti Nama & Folder"
-                          className="rounded-lg p-1.5 text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
-                        >
-                          <Pencil className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            playTick();
-                            setDeleteTarget(mod);
-                          }}
-                          aria-label={`Hapus materi ${mod.title}`}
-                          title="Hapus Materi"
-                          className="rounded-lg p-1.5 text-[var(--text-muted)] transition-colors hover:bg-[#ef4444]/15 hover:text-[#ef4444]"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Clickable Module Title & 1-Line Summary */}
-                    <button
-                      type="button"
-                      onClick={() => onSelectModule(mod.id, true)}
-                      className="mt-3 block w-full text-left"
-                    >
-                      <h3 className="text-sm font-extrabold text-[var(--text-primary)] transition-colors group-hover:text-[var(--highlight)] line-clamp-1">
-                        {mod.title}
-                      </h3>
-                      <p className="mt-1 text-xs text-[var(--text-secondary)] line-clamp-1">
-                        {mod.summary}
-                      </p>
-                    </button>
-                  </div>
-
-                  {/* Clean Progress + Freshness + Action Row */}
-                  <div className="mt-4 space-y-2.5 pt-1">
-                    <div className="flex items-center justify-between font-mono text-[10px]">
-                      <span className="inline-flex items-center gap-1.5 font-semibold">
+                      <span
+                        className="inline-flex items-center gap-1 font-mono text-[10px] font-bold"
+                        style={{ color: freshness.color }}
+                      >
                         <span
-                          className="h-2 w-2 rounded-full"
+                          className="h-1.5 w-1.5 rounded-full"
                           style={{ backgroundColor: freshness.color }}
                         />
-                        <span style={{ color: freshness.color }}>
-                          Memori {freshnessPct}% · {freshness.label}
-                        </span>
-                      </span>
-                      <span className="font-bold text-[var(--text-primary)]">
-                        Paham {masteryPct}%
+                        {freshness.label}
                       </span>
                     </div>
 
-                    <AnimatedProgressBar
-                      percent={Math.max(4, masteryPct)}
-                      heightClass="h-1.5"
-                    />
+                    <h3 className="mt-2 line-clamp-1 text-sm font-extrabold text-[var(--text-primary)] transition-colors group-hover:text-[#38BDF8]">
+                      {mod.title}
+                    </h3>
 
-                    <div className="flex items-center justify-between gap-2 pt-1">
-                      <span className="font-mono text-[10px] text-[var(--text-muted)]">
-                        {mod.nodeCount} konsep · {mod.flashcardCount} kartu
-                      </span>
+                    <div className="mt-2.5 space-y-1.5">
+                      <div className="flex items-center justify-between font-mono text-[11px]">
+                        <span className="text-[var(--text-muted)]">
+                          {mod.nodeCount} konsep
+                        </span>
+                        <span className="font-bold text-[var(--text-primary)]">
+                          {masteryPct}% paham
+                        </span>
+                      </div>
+                      <div className="game-progress-track h-1.5 w-full overflow-hidden rounded-full">
+                        <div
+                          className="h-full rounded-full bg-gradient-to-r from-[#2563EB] to-[#38BDF8]"
+                          style={{ width: `${Math.max(4, masteryPct)}%` }}
+                        />
+                      </div>
+                    </div>
+                  </button>
 
-                      <div className="flex items-center gap-1.5">
-                        {freshness.needsRefresh && onQuickRefreshModule && (
+                  <div className="relative flex items-center justify-between gap-2 border-t border-[var(--divider-subtle)] pt-2.5">
+                    <div className="flex items-center gap-1.5">
+                      {freshness.needsRefresh && onQuickRefreshModule && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playTick();
+                            onQuickRefreshModule(mod.id);
+                          }}
+                          className="rounded-xl border border-[#38BDF8]/35 bg-[#38BDF8]/10 px-2.5 py-1.5 text-[11px] font-bold text-[#38BDF8] hover:bg-[#38BDF8]/20"
+                        >
+                          Segarkan
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => onSelectModule(mod.id, true)}
+                        className="game-btn-cyan inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-extrabold"
+                      >
+                        <span>Buka</span>
+                        <ArrowRight className="h-3 w-3" />
+                      </button>
+
+                      <button
+                        type="button"
+                        aria-label={`Opsi modul ${mod.title}`}
+                        aria-expanded={menuOpen}
+                        onClick={() =>
+                          setOpenCardMenuId((cur) => (cur === mod.id ? null : mod.id))
+                        }
+                        className="flex h-8 w-8 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                      >
+                        <MoreHorizontal className="h-4 w-4" />
+                      </button>
+                    </div>
+
+                    {menuOpen && (
+                      <>
+                        <div
+                          className="fixed inset-0 z-30"
+                          onClick={() => setOpenCardMenuId(null)}
+                          aria-hidden="true"
+                        />
+                        <div className="game-hud-panel absolute right-0 top-11 z-40 w-44 space-y-0.5 rounded-2xl p-1.5 shadow-2xl">
                           <button
                             type="button"
                             onClick={() => {
-                              playTick();
-                              onQuickRefreshModule(mod.id);
+                              setOpenCardMenuId(null);
+                              void handleTogglePin(mod);
                             }}
-                            className="game-btn-cyan inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-mono text-[10px] font-extrabold"
+                            className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs font-medium text-[var(--text-primary)] hover:bg-white/[0.06]"
                           >
-                            <RefreshCw className="h-2.5 w-2.5" />
-                            <span>Segarkan</span>
+                            <Pin className="h-3.5 w-3.5" />
+                            <span>{mod.pinned ? "Lepas Sematan" : "Sematkan"}</span>
                           </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => onSelectModule(mod.id, true)}
-                          className="game-btn-surface inline-flex items-center gap-1 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-panel)] px-3 py-1 text-[11px] font-extrabold text-[var(--text-primary)] hover:border-[var(--highlight)]"
-                        >
-                          <span>Belajar</span>
-                          <ArrowRight className="h-3 w-3" />
-                        </button>
-                      </div>
-                    </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenCardMenuId(null);
+                              setEditTarget(mod);
+                            }}
+                            className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs font-medium text-[var(--text-primary)] hover:bg-white/[0.06]"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                            <span>Ganti Nama &amp; Folder</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenCardMenuId(null);
+                              void handleShareModule(mod);
+                            }}
+                            className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs font-medium text-[var(--text-primary)] hover:bg-white/[0.06]"
+                          >
+                            <Share2 className="h-3.5 w-3.5" />
+                            <span>Bagikan Modul</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenCardMenuId(null);
+                              setDeleteTarget(mod);
+                            }}
+                            className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs font-medium text-rose-400 hover:bg-rose-500/12"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            <span>Hapus Modul</span>
+                          </button>
+                        </div>
+                      </>
+                    )}
                   </div>
                 </article>
               );

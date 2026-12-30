@@ -74,6 +74,7 @@ export interface StudyModule {
   storagePath?: string;
   folder?: string;
   pinned?: boolean;
+  archived?: boolean;
   examDate?: string;
   subjectDomain?: SubjectDomain;
   aiProvider?: string;

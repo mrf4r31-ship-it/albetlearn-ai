@@ -10,6 +10,8 @@ import {
 } from "react";
 import {
   CheckCircle2,
+  Clock,
+  Flame,
   Headphones,
   Loader2,
   Pause,
@@ -30,6 +32,7 @@ import {
   type StudyModule,
 } from "@/lib/db/dexie";
 import { playCorrect, playTick } from "@/lib/audio/soundEngine";
+import { useCompanionStore } from "@/store/useCompanionStore";
 import { useSettingsStore } from "@/store/useSettingsStore";
 
 interface PodcastModeProps {
@@ -153,40 +156,66 @@ export function PodcastMode({
       );
     };
     syncVoices();
-    window.speechSynthesis.onvoiceschanged = syncVoices;
+    window.speechSynthesis.addEventListener?.("voiceschanged", syncVoices);
     return () => {
-      window.speechSynthesis.onvoiceschanged = null;
+      window.speechSynthesis.removeEventListener?.("voiceschanged", syncVoices);
     };
   }, [ttsSupported, extraction.language, session.feynmanVoiceLang]);
 
   const scriptId = `${activeModule.id}__podcast`;
   const loading = loadedModuleId !== activeModule.id;
+  const isPlayingRef = useRef(false);
+
+  useEffect(() => {
+    isPlayingRef.current = isPlaying;
+  }, [isPlaying]);
 
   const stopSpeech = useCallback(() => {
     playbackTokenRef.current += 1;
-    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+    if (
+      isPlayingRef.current &&
+      typeof window !== "undefined" &&
+      "speechSynthesis" in window
+    ) {
       window.speechSynthesis.cancel();
     }
+    isPlayingRef.current = false;
     setIsPlaying(false);
     setIsPaused(false);
+    useCompanionStore.getState().setPodcastPlaying(false);
   }, []);
 
   useEffect(() => {
     return () => {
-      if (typeof window !== "undefined" && "speechSynthesis" in window) {
-        window.speechSynthesis.cancel();
+      if (isPlayingRef.current) {
+        if (typeof window !== "undefined" && "speechSynthesis" in window) {
+          window.speechSynthesis.cancel();
+        }
+        useCompanionStore.getState().setPodcastPlaying(false);
       }
+      isPlayingRef.current = false;
     };
   }, []);
 
   useEffect(() => {
     let active = true;
+    // Stop previous module podcast audio only if podcast was actually playing
+    playbackTokenRef.current += 1;
+    if (isPlayingRef.current) {
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
+      useCompanionStore.getState().setPodcastPlaying(false);
+      isPlayingRef.current = false;
+    }
     Promise.all([
       db.nodes.where("moduleId").equals(activeModule.id).toArray(),
       db.podcastScripts.get(scriptId),
     ])
       .then(([modNodes, savedScript]) => {
         if (!active) return;
+        setIsPlaying(false);
+        setIsPaused(false);
         setNodes(modNodes);
         setScript(savedScript ?? null);
         setActiveLineIdx(0);
@@ -246,9 +275,11 @@ export function PodcastMode({
         if (idx >= flatLines.length) {
           setIsPlaying(false);
           setIsPaused(false);
+          useCompanionStore.getState().setPodcastPlaying(false);
           playCorrect(2);
-          awardXp(20, "Selesai Mendengar Podcast");
+          awardXp(15, "Selesai Mendengar Audio Lore");
           useSettingsStore.getState().recordQuestProgress("session");
+          useCompanionStore.getState().awardBondXp(8, "podcast");
           return;
         }
 
@@ -256,38 +287,91 @@ export function PodcastMode({
         setActiveLineIdx(idx);
         setIsPlaying(true);
         setIsPaused(false);
+        useCompanionStore.getState().setPodcastPlaying(true);
 
         lineRefs.current[idx]?.scrollIntoView({
           behavior: "smooth",
           block: "nearest",
         });
 
-        const utter = new SpeechSynthesisUtterance(item.line.text);
-        utter.lang = langCode;
-        utter.rate = rateRef.current;
+        const splitForWebSpeech = (raw: string): string[] => {
+          const clean = raw.replace(/\s+/g, " ").trim();
+          if (clean.length <= 145) return [clean];
+          const sentences = clean.split(/(?<=[.!?…])\s+/);
+          const out: string[] = [];
+          let buf = "";
+          for (const s of sentences) {
+            if (!buf) {
+              buf = s;
+            } else if (buf.length + 1 + s.length <= 145) {
+              buf += " " + s;
+            } else {
+              out.push(buf);
+              buf = s;
+            }
+          }
+          if (buf) out.push(buf);
+          return out.flatMap((chunk) =>
+            chunk.length <= 160
+              ? [chunk]
+              : chunk.split(/(?<=,|;)\s+/).filter(Boolean)
+          );
+        };
 
-        if (item.line.speaker === "Host") {
-          utter.pitch = 1.12;
-          if (hostVoice) utter.voice = hostVoice;
-        } else {
-          utter.pitch = 0.88;
-          if (mentorVoice) utter.voice = mentorVoice;
-        }
+        const subChunks = splitForWebSpeech(item.line.text);
+        let subIdx = 0;
 
-        utter.onend = () => {
-          if (playbackTokenRef.current === token) {
+        const speakSubChunk = () => {
+          if (playbackTokenRef.current !== token) return;
+          if (subIdx >= subChunks.length) {
             speakStep(idx + 1);
+            return;
           }
+          const chunkText = subChunks[subIdx];
+          const utter = new SpeechSynthesisUtterance(chunkText);
+          utter.lang = langCode;
+          utter.rate = rateRef.current;
+
+          if (item.line.speaker === "Host") {
+            utter.pitch = 1.12;
+            if (hostVoice) utter.voice = hostVoice;
+          } else {
+            utter.pitch = 0.88;
+            if (mentorVoice) utter.voice = mentorVoice;
+          }
+
+          let settled = false;
+          // Guard against Chrome's ~15s speechSynthesis hang where `onend` never fires
+          const watchdog = window.setTimeout(() => {
+            if (settled || playbackTokenRef.current !== token) return;
+            settled = true;
+            try {
+              window.speechSynthesis.cancel();
+            } catch {}
+            subIdx += 1;
+            speakSubChunk();
+          }, Math.max(9000, Math.round((chunkText.length * 115) / Math.max(0.7, rateRef.current) + 3500)));
+
+          utter.onend = () => {
+            window.clearTimeout(watchdog);
+            if (settled || playbackTokenRef.current !== token) return;
+            settled = true;
+            subIdx += 1;
+            speakSubChunk();
+          };
+
+          utter.onerror = () => {
+            window.clearTimeout(watchdog);
+            if (settled || playbackTokenRef.current !== token) return;
+            settled = true;
+            // Advance gracefully to next line instead of silently dying on a single chunk glitch
+            speakStep(idx + 1);
+          };
+
+          window.speechSynthesis.speak(utter);
         };
 
-        utter.onerror = () => {
-          if (playbackTokenRef.current === token) {
-            setIsPlaying(false);
-            setIsPaused(false);
-          }
-        };
-
-        window.speechSynthesis.speak(utter);
+        speakSubChunk();
       };
 
       speakStep(startIndex);
@@ -309,11 +393,18 @@ export function PodcastMode({
     if (isPlaying && !isPaused) {
       window.speechSynthesis.pause();
       setIsPaused(true);
+      useCompanionStore.getState().setPodcastPlaying(false);
       return;
     }
     if (isPlaying && isPaused) {
-      window.speechSynthesis.resume();
-      setIsPaused(false);
+      useCompanionStore.getState().setPodcastPlaying(true);
+      if (window.speechSynthesis.paused) {
+        window.speechSynthesis.resume();
+        setIsPaused(false);
+      } else {
+        // Recover cleanly on browsers where speechSynthesis.pause() cleared the utterance
+        speakFromIndex(activeLineIdx);
+      }
       return;
     }
     speakFromIndex(activeLineIdx);
@@ -345,17 +436,29 @@ export function PodcastMode({
     setSaveNotice(null);
 
     try {
+      // Pick up to 12 representative concepts evenly across the module (prioritizing higher examWeight)
+      const sampledNodes =
+        nodes.length <= 12
+          ? nodes
+          : [...nodes]
+              .sort(
+                (a, b) =>
+                  (b.examWeight ?? b.difficulty) - (a.examWeight ?? a.difficulty) ||
+                  a.masteryScore - b.masteryScore
+              )
+              .slice(0, 12);
+
       const targetNodes =
-        nodes.length > 0
-          ? nodes.map((n) => ({
-              title: n.title,
-              microLesson: n.microLesson || n.summary,
-              workedExample: n.workedExample,
+        sampledNodes.length > 0
+          ? sampledNodes.map((n) => ({
+              title: n.title.slice(0, 160),
+              microLesson: (n.microLesson || n.summary || n.title).slice(0, 950),
+              workedExample: n.workedExample?.slice(0, 950),
             }))
           : [
               {
-                title: activeModule.title,
-                microLesson: activeModule.summary,
+                title: activeModule.title.slice(0, 160),
+                microLesson: (activeModule.summary || activeModule.title).slice(0, 950),
               },
             ];
 
@@ -363,8 +466,8 @@ export function PodcastMode({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          moduleTitle: activeModule.title,
-          moduleSummary: activeModule.summary,
+          moduleTitle: activeModule.title.slice(0, 200),
+          moduleSummary: (activeModule.summary || "").slice(0, 3800),
           nodes: targetNodes,
           language: extraction.language,
         }),
@@ -431,8 +534,8 @@ export function PodcastMode({
 
   return (
     <section className="space-y-4">
-      {/* Studio Header & Generator Card */}
-      <div className="rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-panel)] p-4 sm:p-5 space-y-4">
+      {/* Clean 1-Layer Studio Header & Generator Card */}
+      <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-4 sm:p-5 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex items-start gap-3">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--highlight)]/40 bg-[var(--accent-soft)] text-[var(--highlight)]">
@@ -458,8 +561,8 @@ export function PodcastMode({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            {script && (
+          {script && (
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={() => void handleSaveScript()}
@@ -468,27 +571,23 @@ export function PodcastMode({
                 <Save className="h-3.5 w-3.5 text-[var(--highlight)]" />
                 <span>Simpan Skrip</span>
               </button>
-            )}
-            <button
-              type="button"
-              disabled={generating}
-              onClick={() => void handleGenerateScript()}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--accent-bg)] bg-[var(--accent-bg)] px-3.5 py-2 text-xs font-bold text-[var(--accent-fg)] transition-opacity hover:opacity-90 disabled:opacity-50"
-            >
-              {generating ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Sparkles className="h-3.5 w-3.5" />
-              )}
-              <span>
-                {generating
-                  ? "Menyusun Dialog AI..."
-                  : script
-                    ? "Buat Ulang Skrip"
-                    : "Buat Skrip Podcast AI"}
-              </span>
-            </button>
-          </div>
+              <button
+                type="button"
+                disabled={generating}
+                onClick={() => void handleGenerateScript()}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--accent-bg)] bg-[var(--accent-bg)] px-3.5 py-2 text-xs font-bold text-[var(--accent-fg)] transition-opacity hover:opacity-90 disabled:opacity-50"
+              >
+                {generating ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="h-3.5 w-3.5" />
+                )}
+                <span>
+                  {generating ? "Menyusun Dialog AI..." : "Buat Ulang Skrip"}
+                </span>
+              </button>
+            </div>
+          )}
         </div>
 
         {errorMsg && (
@@ -686,20 +785,69 @@ export function PodcastMode({
         )}
       </div>
 
-      {/* Empty State or Synchronized Transcript */}
+      {/* Empty State — Audio Lore / Api Unggun */}
       {!script ? (
-        <div className="rounded-2xl border border-dashed border-[var(--border-strong)] bg-[var(--surface-panel)] p-8 text-center space-y-3">
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-bg)] text-[var(--highlight)]">
-            <Headphones className="h-6 w-6" />
+        <div
+          data-testid="podcast-audio-lore-empty"
+          className="relative overflow-hidden rounded-2xl border border-amber-400/35 bg-gradient-to-br from-[#0C1730] via-[#132347] to-[#1a1f36] p-7 sm:p-9 text-center space-y-4"
+        >
+          {/* Soft Warm Campfire Glow */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute left-1/2 top-4 h-36 w-56 -translate-x-1/2 rounded-full opacity-35 blur-3xl"
+            style={{
+              background:
+                "radial-gradient(circle, rgba(245,158,11,0.55) 0%, rgba(234,88,12,0.18) 55%, transparent 75%)",
+            }}
+          />
+
+          <div className="relative mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-amber-400/45 bg-amber-500/15 text-amber-300 shadow-[0_0_24px_rgba(245,158,11,0.22)]">
+            <Flame className="h-7 w-7" />
           </div>
-          <h3 className="text-sm font-bold text-[var(--text-primary)]">
-            Belum ada episode Podcast untuk modul ini
-          </h3>
-          <p className="mx-auto max-w-md text-xs leading-relaxed text-[var(--text-secondary)]">
-            Klik <strong>Buat Skrip Podcast AI</strong> untuk menyusun dialog
-            santai 2 pembicara (Host &amp; Mentor) lengkap dengan analogi nyata,
-            poin ringkas tiap segmen, dan pemutar suara gratis.
-          </p>
+
+          <div className="relative space-y-1.5">
+            <div className="inline-flex items-center gap-1.5 rounded-full border border-amber-400/35 bg-amber-500/12 px-3 py-0.5 font-mono text-[10px] font-extrabold uppercase tracking-widest text-amber-300">
+              <Headphones className="h-3 w-3" />
+              <span>Audio Lore — Api Unggun</span>
+            </div>
+            <h3 className="text-base sm:text-lg font-extrabold text-[var(--text-primary)]">
+              Dengarkan Kisah Ringkasan &ldquo;{activeModule.title}&rdquo;
+            </h3>
+            <p className="mx-auto max-w-md text-xs leading-relaxed text-[var(--text-secondary)]">
+              Istirahatkan matamu sejenak di dekat api unggun. Host &amp; Mentor akan
+              membahas inti materi dengan analogi santai sementara suara Makima
+              otomatis hening selama audio diputar.
+            </p>
+          </div>
+
+          <div className="relative flex flex-wrap items-center justify-center gap-2 text-[11px] font-mono font-bold">
+            <span className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-bg)]/80 px-2.5 py-1 text-[var(--text-secondary)]">
+              <Clock className="h-3.5 w-3.5 text-[#38BDF8]" />
+              <span>~3–5 mnt</span>
+            </span>
+            <span className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/35 bg-emerald-500/12 px-2.5 py-1 text-emerald-300">
+              <Sparkles className="h-3.5 w-3.5" />
+              <span>Bonus +15 XP · +8 Bond</span>
+            </span>
+          </div>
+
+          <div className="relative pt-1">
+            <button
+              type="button"
+              disabled={generating}
+              onClick={() => void handleGenerateScript()}
+              className="game-btn-primary inline-flex items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-xs font-extrabold disabled:opacity-50"
+            >
+              {generating ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Flame className="h-4 w-4" />
+              )}
+              <span>
+                {generating ? "Menyalakan Api Unggun..." : "Buat Kisah Ringkasan"}
+              </span>
+            </button>
+          </div>
         </div>
       ) : (
         <div className="space-y-4">

@@ -1,6 +1,7 @@
 {
   "name": "AlbetLearn.ai",
   "short_name": "AlbetLearn",
+  "author": "Albertus Farel Raditia Lukito",
   "description": "Aplikasi web belajar adaptif berbasis AI (offline-first) dengan Knowledge Graph FIRe, Active Recall FSRS, Interleaved Quiz, Feynman Voice & Fast-Recall Cram H-1.",
   "start_url": "/",
   "scope": "/",

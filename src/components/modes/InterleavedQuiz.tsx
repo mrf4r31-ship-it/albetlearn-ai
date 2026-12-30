@@ -2,21 +2,31 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { motion } from "framer-motion";
+import { createEmptyCard } from "ts-fsrs";
 import {
   AlertCircle,
   AlertTriangle,
   ArrowRight,
+  Award,
   BarChart3,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Clock,
+  Crown,
   Flame,
+  Layers,
   ListChecks,
   Loader2,
+  MessageSquare,
   Pencil,
   Play,
+  Plus,
   RotateCcw,
   Save,
+  Search,
+  Shield,
   SlidersHorizontal,
   Sparkles,
   Swords,
@@ -54,13 +64,16 @@ import {
   type XpFloatItem,
 } from "@/components/common/MotionPrimitives";
 import { SessionRecapCard } from "@/components/common/SessionRecapCard";
+import { NextStepBar } from "@/components/common/NextStepBar";
 import {
   playCorrect,
+  playCriticalHit,
   playLevelUp,
   playTick,
   playTimerTick,
   playWrong,
 } from "@/lib/audio/soundEngine";
+import { useCompanionStore } from "@/store/useCompanionStore";
 import {
   getComboMultiplier,
   useSettingsStore,
@@ -112,6 +125,9 @@ interface GeneratedQuizApiResponse {
 interface InterleavedQuizProps {
   activeModule: StudyModule;
   initialPracticeMode?: "standard" | "boss" | "blitz" | "revenge";
+  onOpenFlashcards?: () => void;
+  onAskTutor?: (prompt: string) => void;
+  onActiveNodeChange?: (nodeTitle: string | null) => void;
   onVerifyInSource?: (keyword: string) => void;
   onDataUpdated: () => Promise<void>;
 }
@@ -322,6 +338,9 @@ function filterSavedQuizzesForConfig(
 export function InterleavedQuiz({
   activeModule,
   initialPracticeMode,
+  onOpenFlashcards,
+  onAskTutor,
+  onActiveNodeChange,
   onVerifyInSource,
   onDataUpdated,
 }: InterleavedQuizProps) {
@@ -334,6 +353,9 @@ export function InterleavedQuiz({
   const [currentIndex, setCurrentIndex] = useState(0);
   const [loading, setLoading] = useState(true);
   const [phase, setPhase] = useState<QuizPhase>("setup");
+  const [manualConfigOpen, setManualConfigOpen] = useState<boolean>(
+    initialPracticeMode === "boss" || initialPracticeMode === "blitz"
+  );
 
   // AI status badge
   const [aiStatus, setAiStatus] = useState<QuizAiStatus | null>(null);
@@ -362,6 +384,13 @@ export function InterleavedQuiz({
   const [bossMaxHp, setBossMaxHp] = useState(800);
   const [bossHp, setBossHp] = useState(800);
   const [bossHitKey, setBossHitKey] = useState(0);
+  const [bossHitFlash, setBossHitFlash] = useState(false);
+  const [bossDamageFloater, setBossDamageFloater] = useState<{
+    id: number;
+    label: string;
+    isCrit: boolean;
+  } | null>(null);
+  const bossEnragedNotifiedRef = useRef(false);
   const [combo, setCombo] = useState(0);
   const [maxCombo, setMaxCombo] = useState(0);
   const [xpFloaters, setXpFloaters] = useState<XpFloatItem[]>([]);
@@ -406,6 +435,67 @@ export function InterleavedQuiz({
   const [confirmDeleteQuizId, setConfirmDeleteQuizId] = useState<string | null>(
     null
   );
+  const [savedMistakeCardIds, setSavedMistakeCardIds] = useState<Set<string>>(
+    new Set()
+  );
+
+  const handleSaveQuizToFlashcard = useCallback(
+    async (quiz: QuizItem) => {
+      if (savedMistakeCardIds.has(quiz.id)) return;
+      const now = new Date();
+      const nowMs = now.getTime();
+      const empty = createEmptyCard(now);
+      await db.transaction("rw", [db.flashcards, db.modules], async () => {
+        await db.flashcards.put({
+          id: `${activeModule.id}__qmistake_${quiz.id}_${nowMs}`,
+          moduleId: activeModule.id,
+          nodeId: quiz.nodeId,
+          front: quiz.question,
+          back: `${quiz.correctAnswer}\n\n${quiz.explanation}`,
+          hint: "Pengingat dari soal kuis yang sempat meleset",
+          tags: ["dari-kuis-salah"],
+          due: empty.due,
+          stability: empty.stability,
+          difficulty: empty.difficulty,
+          scheduled_days: empty.scheduled_days,
+          learning_steps: empty.learning_steps,
+          reps: empty.reps,
+          lapses: empty.lapses,
+          state: empty.state,
+          createdAt: nowMs,
+          updatedAt: nowMs,
+        });
+        const count = await db.flashcards
+          .where("moduleId")
+          .equals(activeModule.id)
+          .count();
+        await db.modules.update(activeModule.id, {
+          flashcardCount: count,
+          updatedAt: nowMs,
+        });
+      });
+      setSavedMistakeCardIds((prev) => new Set(prev).add(quiz.id));
+      useSettingsStore
+        .getState()
+        .awardXp(5, "Simpan Soal Salah ke Flashcard", 1);
+      playCorrect(1);
+      await onDataUpdated();
+    },
+    [activeModule.id, onDataUpdated, savedMistakeCardIds]
+  );
+
+  // Setup Bank Soal Manager (collapsible to keep Setup clean & uncluttered)
+  const [bankOpen, setBankOpen] = useState(false);
+  const [bankSearch, setBankSearch] = useState("");
+  const [showAddQuizForm, setShowAddQuizForm] = useState(false);
+  const [newQuizNodeId, setNewQuizNodeId] = useState("");
+  const [newQuizDifficulty, setNewQuizDifficulty] =
+    useState<QuizDifficulty>("medium");
+  const [newQuizQuestion, setNewQuizQuestion] = useState("");
+  const [newQuizOptionsText, setNewQuizOptionsText] = useState("");
+  const [newQuizCorrectAnswer, setNewQuizCorrectAnswer] = useState("");
+  const [newQuizExplanation, setNewQuizExplanation] = useState("");
+  const [savingNewQuiz, setSavingNewQuiz] = useState(false);
 
   const moduleId = activeModule.id;
 
@@ -521,6 +611,9 @@ export function InterleavedQuiz({
       setBossMaxHp(ordered.length * 100);
       setBossHp(ordered.length * 100);
       setBossHitKey(0);
+      setBossHitFlash(false);
+      setBossDamageFloater(null);
+      bossEnragedNotifiedRef.current = false;
       setCombo(0);
       setMaxCombo(0);
       scoreTrackerRef.current = { correct: 0, total: 0 };
@@ -531,13 +624,34 @@ export function InterleavedQuiz({
       setFireNotice(null);
       setSecondsLeft(session.questionTimerSeconds);
       questionStartRef.current = new Date().getTime();
+      if (bossMode) {
+        void useCompanionStore.getState().triggerReaction(
+          "boss_start",
+          { moduleTitle: activeModule.title },
+          { force: true }
+        );
+      }
     },
-    [session.quizOrder, session.questionTimerSeconds]
+    [activeModule.title, session.quizOrder, session.questionTimerSeconds]
   );
 
-  // Sync external initialPracticeMode request (e.g. from FocusHome Boss / Blitz / Revenge CTA)
+  const startRoundWithQuizzesRef = useRef(startRoundWithQuizzes);
+  useEffect(() => {
+    startRoundWithQuizzesRef.current = startRoundWithQuizzes;
+  }, [startRoundWithQuizzes]);
+
+  const appliedLaunchKeyRef = useRef<string>("");
+  const submittingOutcomeRef = useRef<boolean>(false);
+  const blitzFinishedRef = useRef<boolean>(false);
+  const timedOutQuestionKeyRef = useRef<string>("");
+
+  // Sync external initialPracticeMode request ONLY on real mode/module change (never aborts active round on settings tweak)
   useEffect(() => {
     if (!initialPracticeMode) return;
+    const launchKey = `${moduleId}__${initialPracticeMode}`;
+    if (appliedLaunchKeyRef.current === launchKey) return;
+    appliedLaunchKeyRef.current = launchKey;
+
     let active = true;
     Promise.resolve().then(async () => {
       if (!active) return;
@@ -549,7 +663,10 @@ export function InterleavedQuiz({
         const targetPool = modWrong.length > 0 ? modWrong : allWrong;
         if (targetPool.length > 0 && active) {
           const allModNodes = await db.nodes.toArray();
-          startRoundWithQuizzes(targetPool, allModNodes, { revengeMode: true });
+          setNodes(allModNodes);
+          startRoundWithQuizzesRef.current(targetPool, allModNodes, {
+            revengeMode: true,
+          });
           return;
         }
       }
@@ -563,37 +680,15 @@ export function InterleavedQuiz({
     return () => {
       active = false;
     };
-  }, [initialPracticeMode, moduleId, startRoundWithQuizzes]);
+  }, [initialPracticeMode, moduleId]);
 
-  // Global 60-second Blitz Speedrun timer
+  // Global 60-second Blitz Speedrun timer (pure state updater)
   useEffect(() => {
     if (phase !== "active" || !isBlitzSession) return;
+    blitzFinishedRef.current = false;
     const id = window.setInterval(() => {
       setBlitzSecondsLeft((prev) => {
-        if (prev <= 1) {
-          window.clearInterval(id);
-          const store = useSettingsStore.getState();
-          const finalScore = blitzScoreRef.current;
-          const pbRes = store.recordBlitzScore(moduleId, finalScore);
-          setBlitzNewBest(pbRes.isNewBest);
-          setBlitzBestAfterRun(pbRes.bestScore);
-          if (blitzXpAllowed) {
-            const finishXp = pbRes.isNewBest ? 35 : 20;
-            store.awardXp(
-              finishXp,
-              pbRes.isNewBest ? "Rekor Pribadi Blitz 60s!" : "Selesai Blitz 60s"
-            );
-            setSessionXpEarned((x) => x + finishXp);
-          }
-          if (pbRes.isNewBest && finalScore > 0) {
-            store.unlockBadge("blitz-champion");
-            playLevelUp();
-            triggerMinimalConfetti();
-          }
-          setPhase("finished");
-          setInstantFeedback(null);
-          return 0;
-        }
+        if (prev <= 1) return 0;
         if (prev <= 6) {
           playTimerTick();
         }
@@ -601,7 +696,45 @@ export function InterleavedQuiz({
       });
     }, 1000);
     return () => window.clearInterval(id);
-  }, [phase, isBlitzSession, moduleId, blitzXpAllowed]);
+  }, [phase, isBlitzSession]);
+
+  // Handle Blitz 60s completion once cleanly outside state updater
+  useEffect(() => {
+    if (
+      phase !== "active" ||
+      !isBlitzSession ||
+      blitzSecondsLeft > 0 ||
+      blitzFinishedRef.current
+    ) {
+      return;
+    }
+    blitzFinishedRef.current = true;
+    const store = useSettingsStore.getState();
+    const finalScore = blitzScoreRef.current;
+    const pbRes = store.recordBlitzScore(moduleId, finalScore);
+    if (blitzXpAllowed) {
+      const finishXp = pbRes.isNewBest ? 35 : 20;
+      store.awardXp(
+        finishXp,
+        pbRes.isNewBest ? "Rekor Pribadi Blitz 60s!" : "Selesai Blitz 60s"
+      );
+    }
+    if (pbRes.isNewBest && finalScore > 0) {
+      store.unlockBadge("blitz-champion");
+      playLevelUp();
+      triggerMinimalConfetti();
+    }
+    const t = window.setTimeout(() => {
+      setBlitzNewBest(pbRes.isNewBest);
+      setBlitzBestAfterRun(pbRes.bestScore);
+      if (blitzXpAllowed) {
+        setSessionXpEarned((x) => x + (pbRes.isNewBest ? 35 : 20));
+      }
+      setPhase("finished");
+      setInstantFeedback(null);
+    }, 0);
+    return () => window.clearTimeout(t);
+  }, [phase, isBlitzSession, blitzSecondsLeft, moduleId, blitzXpAllowed]);
 
   const currentQuiz = phase === "active" ? deck[currentIndex] ?? null : null;
   const currentNode = currentQuiz ? nodeMap.get(currentQuiz.nodeId) ?? null : null;
@@ -624,13 +757,29 @@ export function InterleavedQuiz({
           if (pct >= 60) {
             store.unlockBadge("first-boss");
             store.awardXp(pct >= 90 ? 60 : 40, "Boss Fight Menang!");
+            useCompanionStore.getState().awardBondXp(20, "boss");
             playLevelUp();
             triggerMinimalConfetti();
+            void useCompanionStore.getState().triggerReaction(
+              "boss_win",
+              { scorePct: pct, moduleTitle: activeModule.title },
+              { force: true }
+            );
           } else {
             store.awardXp(20, "Selesai Tantangan Boss");
+            useCompanionStore.getState().awardBondXp(10, "boss");
           }
+        } else if (isRevengeSession) {
+          store.awardXp(20, "Klinik Salah Tuntas");
+          useCompanionStore.getState().awardBondXp(10, "quiz");
+          void useCompanionStore.getState().triggerReaction(
+            "revenge_clear",
+            { scorePct: pct, moduleTitle: activeModule.title },
+            { force: true }
+          );
         } else {
           store.awardXp(20, "Selesai Sesi Kuis");
+          useCompanionStore.getState().awardBondXp(10, "quiz");
           if (pct >= 80) {
             triggerMinimalConfetti();
           }
@@ -645,7 +794,7 @@ export function InterleavedQuiz({
         questionStartRef.current = new Date().getTime();
       }
     },
-    [deck.length, isBossSession, session.questionTimerSeconds]
+    [activeModule.title, deck.length, isBossSession, isRevengeSession, session.questionTimerSeconds]
   );
 
   const persistQuizOutcome = useCallback(
@@ -656,6 +805,10 @@ export function InterleavedQuiz({
       timedOut: boolean,
       rubricGrade?: OfflineEssayRubricResult
     ) => {
+      if (submittingOutcomeRef.current) return;
+      submittingOutcomeRef.current = true;
+      try {
+      const targetModuleId = quiz.moduleId || moduleId;
       const nowMs = new Date().getTime();
       const durationMs = Math.max(
         0,
@@ -674,7 +827,7 @@ export function InterleavedQuiz({
         updatedAt: nowMs,
       });
 
-      // 2. Update BKT Mastery & FIRe on ConceptNode
+      // 2. Update BKT Mastery & FIRe on ConceptNode (scoped to quiz's true moduleId)
       const latestNode = await db.nodes.get(quiz.nodeId);
       let bktBefore = latestNode?.masteryScore ?? 0;
       let bktAfter = bktBefore;
@@ -704,7 +857,7 @@ export function InterleavedQuiz({
 
         if (isCorrect && bktAfter > bktBefore) {
           const fireRes = await propagateFireCredit({
-            moduleId,
+            moduleId: targetModuleId,
             completedNodeId: latestNode.id,
             baseDelta: bktAfter - bktBefore,
             fireEnabled: cognitive.fireEnabled,
@@ -718,23 +871,23 @@ export function InterleavedQuiz({
               `FIRe +${Math.round(fireRes.totalCredit * 100)}% mengalir ke ${fireRes.affectedNodes.length} prasyarat`
             );
           } else {
-            await syncModuleMasteryGating(moduleId, {
+            await syncModuleMasteryGating(targetModuleId, {
               masteryGating: cognitive.masteryGating,
               bktThreshold: cognitive.bktThreshold,
             });
           }
         } else {
-          await syncModuleMasteryGating(moduleId, {
+          await syncModuleMasteryGating(targetModuleId, {
             masteryGating: cognitive.masteryGating,
             bktThreshold: cognitive.bktThreshold,
           });
         }
       }
 
-      // 3. Log study interaction
+      // 3. Log study interaction under the question's actual moduleId
       await db.studyLogs.put({
         id: `log_${nowMs}_${Math.random().toString(36).slice(2, 7)}`,
-        moduleId,
+        moduleId: targetModuleId,
         nodeId: quiz.nodeId,
         itemId: quiz.id,
         mode: "quiz",
@@ -770,6 +923,12 @@ export function InterleavedQuiz({
         setMaxCombo((prev) => Math.max(prev, nextCombo));
         const mult = getComboMultiplier(nextCombo);
         playCorrect(nextCombo);
+        void useCompanionStore
+          .getState()
+          .triggerReaction(
+            nextCombo >= 3 ? "quiz_combo" : "quiz_correct",
+            { combo: nextCombo, moduleTitle: activeModule.title }
+          );
         const baseXp = isRevengeSession ? 15 : 10;
         if (!isBlitzSession || blitzXpAllowed) {
           const xpRes = settingsState.awardXp(
@@ -794,8 +953,33 @@ export function InterleavedQuiz({
           );
         }
         if (isBossSession) {
-          setBossHp((hp) => Math.max(0, hp - 100));
+          const isBossCrit = nextCombo >= 3;
+          const damage = isBossCrit ? 120 : 100;
+          if (isBossCrit) {
+            playCriticalHit();
+          }
+          setBossHp((hp) => {
+            const nextHp = Math.max(0, hp - damage);
+            const nextPct = bossMaxHp > 0 ? (nextHp / bossMaxHp) * 100 : 0;
+            if (nextHp > 0 && nextPct < 40 && !bossEnragedNotifiedRef.current) {
+              bossEnragedNotifiedRef.current = true;
+              void useCompanionStore.getState().triggerReaction(
+                "boss_critical",
+                { moduleTitle: activeModule.title },
+                { force: true }
+              );
+            }
+            return nextHp;
+          });
           setBossHitKey((k) => k + 1);
+          setBossHitFlash(true);
+          window.setTimeout(() => setBossHitFlash(false), 420);
+          setBossDamageFloater({
+            id: Date.now(),
+            label: isBossCrit ? `-${damage} CRIT! (×${nextCombo})` : `-${damage} DMG`,
+            isCrit: isBossCrit,
+          });
+          window.setTimeout(() => setBossDamageFloater(null), 1100);
         }
         if (isBlitzSession) {
           const pts = 10 * mult;
@@ -808,12 +992,14 @@ export function InterleavedQuiz({
       } else {
         setCombo(0);
         playWrong();
+        void useCompanionStore
+          .getState()
+          .triggerReaction("quiz_wrong", { moduleTitle: activeModule.title });
       }
 
-      const refreshedNodes = await db.nodes
-        .where("moduleId")
-        .equals(moduleId)
-        .toArray();
+      const refreshedNodes = isRevengeSession
+        ? await db.nodes.toArray()
+        : await db.nodes.where("moduleId").equals(moduleId).toArray();
       setNodes(refreshedNodes);
       await onDataUpdated();
 
@@ -821,7 +1007,7 @@ export function InterleavedQuiz({
         // Blitz 60s: ultra-snappy immediate advance, cycling reshuffled deck if needed
         const nextIdx = currentIndex + 1;
         if (nextIdx >= deck.length) {
-          setDeck((prev) => buildOrderedQuizzes(prev, nodes, "interleaved"));
+          setDeck((prev) => buildOrderedQuizzes(prev, refreshedNodes, "interleaved"));
           setCurrentIndex(0);
         } else {
           setCurrentIndex(nextIdx);
@@ -833,6 +1019,9 @@ export function InterleavedQuiz({
         setInstantFeedback(record);
       } else {
         advanceOrFinish(currentIndex + 1);
+      }
+      } finally {
+        submittingOutcomeRef.current = false;
       }
     },
     [
@@ -849,15 +1038,21 @@ export function InterleavedQuiz({
       isBlitzSession,
       blitzXpAllowed,
       isBossSession,
+      bossMaxHp,
+      activeModule.title,
       isRevengeSession,
-      nodes,
       onDataUpdated,
       session.feedbackTiming,
       spawnXpFloater,
     ]
   );
 
-  // Per-question countdown timer (disabled during Blitz 60s which has its own global 60s timer)
+  const persistQuizOutcomeRef = useRef(persistQuizOutcome);
+  useEffect(() => {
+    persistQuizOutcomeRef.current = persistQuizOutcome;
+  }, [persistQuizOutcome]);
+
+  // Per-question countdown timer (pure state updater; disabled during Blitz 60s)
   useEffect(() => {
     if (
       isBlitzSession ||
@@ -871,16 +1066,7 @@ export function InterleavedQuiz({
 
     const timer = window.setInterval(() => {
       setSecondsLeft((prev) => {
-        if (prev <= 1) {
-          window.clearInterval(timer);
-          void persistQuizOutcome(
-            currentQuiz,
-            "(Waktu habis — tidak terjawab)",
-            false,
-            true
-          );
-          return 0;
-        }
+        if (prev <= 1) return 0;
         if (prev <= 6) {
           playTimerTick();
         }
@@ -895,7 +1081,37 @@ export function InterleavedQuiz({
     currentQuiz,
     phase,
     instantFeedback,
-    persistQuizOutcome,
+  ]);
+
+  // Trigger timeout outcome once cleanly outside state updater
+  useEffect(() => {
+    if (
+      isBlitzSession ||
+      session.questionTimerSeconds <= 0 ||
+      !currentQuiz ||
+      phase !== "active" ||
+      instantFeedback !== null ||
+      secondsLeft > 0
+    ) {
+      return;
+    }
+    const qKey = `${currentIndex}_${currentQuiz.id}`;
+    if (timedOutQuestionKeyRef.current === qKey) return;
+    timedOutQuestionKeyRef.current = qKey;
+    void persistQuizOutcomeRef.current(
+      currentQuiz,
+      "(Waktu habis — tidak terjawab)",
+      false,
+      true
+    );
+  }, [
+    isBlitzSession,
+    session.questionTimerSeconds,
+    currentQuiz,
+    currentIndex,
+    phase,
+    instantFeedback,
+    secondsLeft,
   ]);
 
   const handleSubmitChoice = useCallback(() => {
@@ -939,11 +1155,19 @@ export function InterleavedQuiz({
 
         if (idx !== -1 && idx < currentQuiz.options.length) {
           e.preventDefault();
-          setSelectedOption(currentQuiz.options[idx]);
+          const chosenOpt = currentQuiz.options[idx];
+          if (isBlitzSession) {
+            const ok =
+              chosenOpt.trim().toLowerCase() ===
+              currentQuiz.correctAnswer.trim().toLowerCase();
+            void persistQuizOutcome(currentQuiz, chosenOpt, ok, false);
+          } else {
+            setSelectedOption(chosenOpt);
+          }
           return;
         }
 
-        if (e.key === "Enter" && selectedOption) {
+        if (e.key === "Enter" && selectedOption && !isBlitzSession) {
           e.preventDefault();
           handleSubmitChoice();
         }
@@ -957,11 +1181,78 @@ export function InterleavedQuiz({
     currentQuiz,
     instantFeedback,
     isChoiceType,
+    isBlitzSession,
     selectedOption,
     currentIndex,
     advanceOrFinish,
     handleSubmitChoice,
+    persistQuizOutcome,
   ]);
+
+  const handleAddManualQuiz = async () => {
+    const qText = newQuizQuestion.trim();
+    const ansText = newQuizCorrectAnswer.trim();
+    if (!qText || !ansText || savingNewQuiz) return;
+
+    setSavingNewQuiz(true);
+    try {
+      const nowMs = Date.now();
+      const parsedOptions = newQuizOptionsText
+        .split("\n")
+        .map((l) => l.trim())
+        .filter(Boolean);
+      const isMcq = parsedOptions.length >= 2;
+      const finalOptions = isMcq
+        ? parsedOptions.some(
+            (o) => o.toLowerCase() === ansText.toLowerCase()
+          )
+          ? parsedOptions
+          : [ansText, ...parsedOptions]
+        : undefined;
+
+      const created: QuizItem = {
+        id: `${moduleId}__manual_quiz_${nowMs}`,
+        moduleId,
+        nodeId: newQuizNodeId || nodes[0]?.id || `${moduleId}__node-1`,
+        format: isMcq ? "pilihan_ganda" : "esai",
+        difficulty: newQuizDifficulty,
+        question: qText,
+        options: finalOptions,
+        correctAnswer: ansText,
+        explanation:
+          newQuizExplanation.trim() ||
+          `Kunci jawaban yang tepat adalah: ${ansText}.`,
+        attempts: 0,
+        correctCount: 0,
+        misconceptionCount: 0,
+        createdAt: nowMs,
+        updatedAt: nowMs,
+      };
+
+      await db.transaction("rw", [db.quizzes, db.modules], async () => {
+        await db.quizzes.put(created);
+        const totalCount = await db.quizzes
+          .where("moduleId")
+          .equals(moduleId)
+          .count();
+        await db.modules.update(moduleId, {
+          quizCount: totalCount,
+          updatedAt: nowMs,
+        });
+      });
+
+      setAllQuizzes((prev) => [created, ...prev]);
+      setNewQuizQuestion("");
+      setNewQuizOptionsText("");
+      setNewQuizCorrectAnswer("");
+      setNewQuizExplanation("");
+      setShowAddQuizForm(false);
+      playTick();
+      await onDataUpdated();
+    } finally {
+      setSavingNewQuiz(false);
+    }
+  };
 
   const beginEditQuiz = (quiz: QuizItem) => {
     setEditingQuizId(quiz.id);
@@ -1118,8 +1409,8 @@ export function InterleavedQuiz({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          moduleTitle: activeModule.title,
-          moduleText: activeModule.summary,
+          moduleTitle: activeModule.title.slice(0, 200),
+          moduleText: (activeModule.summary || "").slice(0, 11000),
           count: clampedCount,
           difficulty: session.quizDifficulty,
           subjectDomain: activeModule.subjectDomain ?? "auto",
@@ -1604,6 +1895,281 @@ export function InterleavedQuiz({
     updateSession({ quizQuestionCount: clamped });
   };
 
+  // Report current active quiz question's concept node up for Tutor Context Chip
+  const activeQuizNodeTitle =
+    phase === "active" && deck[currentIndex]
+      ? nodeMap.get(deck[currentIndex].nodeId)?.title ?? null
+      : null;
+
+  useEffect(() => {
+    onActiveNodeChange?.(activeQuizNodeTitle);
+    return () => onActiveNodeChange?.(null);
+  }, [activeQuizNodeTitle, onActiveNodeChange]);
+
+  const moduleAvgMasteryPct = useMemo(() => {
+    if (nodes.length === 0) return 0;
+    return Math.round(
+      (nodes.reduce((sum, n) => sum + n.masteryScore, 0) / nodes.length) * 100
+    );
+  }, [nodes]);
+
+  const handleLaunchPreset = async (preset: "warmup" | "standard" | "boss") => {
+    if (generating || nodes.length === 0) return;
+    playTick();
+    if (preset === "boss") {
+      setPracticeMode("boss");
+      await handleStartBossFight();
+      return;
+    }
+
+    const targetCount = preset === "warmup" ? 5 : 10;
+    const targetDifficulty: QuizDifficultySetting = "adaptive";
+    updateSession({
+      quizQuestionCount: targetCount,
+      quizDifficulty: targetDifficulty,
+      quizFocus: "all",
+    });
+    setPracticeMode("standard");
+    setGenError(null);
+    setGenSuccessMsg(null);
+
+    const pool = filterSavedQuizzesForConfig(
+      allQuizzes,
+      nodes,
+      "all",
+      targetDifficulty,
+      cognitive.bktThreshold
+    );
+
+    if (pool.length >= targetCount) {
+      const picked = buildOrderedQuizzes(pool, nodes, session.quizOrder).slice(
+        0,
+        targetCount
+      );
+      startRoundWithQuizzes(picked, nodes);
+      return;
+    }
+
+    const shortage = targetCount - pool.length;
+    setGenerating(true);
+    setGeneratingLabel(
+      `Menyiapkan ${targetCount} soal (${aiStatus?.modeLabel ?? "AI Otomatis"})...`
+    );
+    try {
+      const { items } = await requestGeneratedQuizzes(Math.max(3, shortage));
+      const combined = [...pool, ...items].slice(0, targetCount);
+      startRoundWithQuizzes(combined, nodes);
+    } catch {
+      if (allQuizzes.length > 0) {
+        startRoundWithQuizzes(allQuizzes.slice(0, targetCount), nodes);
+      } else {
+        setGenError("Belum ada soal tersedia untuk memulai sesi ini.");
+      }
+    } finally {
+      setGenerating(false);
+      setGeneratingLabel("");
+    }
+  };
+
+  const renderManualBankManager = () => {
+    const filteredBank = bankSearch.trim()
+      ? allQuizzes.filter((q) =>
+          `${q.question} ${q.correctAnswer}`
+            .toLowerCase()
+            .includes(bankSearch.trim().toLowerCase())
+        )
+      : allQuizzes;
+
+    return (
+      <div className="border-t border-[var(--border-subtle)]/70 pt-4">
+        <button
+          type="button"
+          onClick={() => {
+            playTick();
+            setBankOpen((v) => !v);
+          }}
+          aria-expanded={bankOpen}
+          className="flex w-full items-center justify-between gap-3 rounded-xl bg-[var(--surface-bg)]/70 px-4 py-2.5 text-left transition-colors hover:bg-[var(--surface-elevated)]/60"
+        >
+          <div className="flex items-center gap-2.5">
+            <ListChecks className="h-4 w-4 text-[var(--highlight)]" />
+            <div>
+              <div className="text-xs font-bold text-[var(--text-primary)]">
+                Kelola Bank Soal ({allQuizzes.length} Soal Tersimpan)
+              </div>
+              <div className="text-[11px] text-[var(--text-secondary)]">
+                Tambah soal manual, cari, atau hapus soal sebelum mulai
+              </div>
+            </div>
+          </div>
+          <span className="rounded-lg bg-[var(--surface-panel)] px-2.5 py-1 font-mono text-[10px] font-bold text-[var(--highlight)]">
+            {bankOpen ? "Tutup" : "Buka"}
+          </span>
+        </button>
+
+        {bankOpen && (
+          <div className="mt-3 space-y-3.5 rounded-xl bg-[var(--surface-bg)]/60 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="relative flex-1 min-w-[180px]">
+                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
+                <input
+                  type="text"
+                  value={bankSearch}
+                  onChange={(e) => setBankSearch(e.target.value)}
+                  placeholder="Cari pertanyaan atau jawaban..."
+                  aria-label="Cari di bank soal"
+                  className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] py-1.5 pl-8 pr-3 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--highlight)] focus:outline-none"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  playTick();
+                  setShowAddQuizForm((v) => !v);
+                  if (!newQuizNodeId && nodes[0]) setNewQuizNodeId(nodes[0].id);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--accent-bg)] px-3 py-1.5 text-xs font-bold text-[var(--accent-fg)] hover:opacity-90"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>{showAddQuizForm ? "Tutup Form" : "Tambah Soal Manual"}</span>
+              </button>
+            </div>
+
+            {showAddQuizForm && (
+              <div className="rounded-xl border border-[var(--highlight)]/40 bg-[var(--surface-panel)] p-4 space-y-3">
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <select
+                    aria-label="Konsep Soal Baru"
+                    value={newQuizNodeId || nodes[0]?.id || ""}
+                    onChange={(e) => setNewQuizNodeId(e.target.value)}
+                    className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
+                  >
+                    {nodes.map((n) => (
+                      <option key={n.id} value={n.id}>
+                        Konsep: {n.title}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    aria-label="Kesulitan Soal Baru"
+                    value={newQuizDifficulty}
+                    onChange={(e) =>
+                      setNewQuizDifficulty(e.target.value as QuizDifficulty)
+                    }
+                    className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
+                  >
+                    <option value="easy">Mudah</option>
+                    <option value="medium">Sedang</option>
+                    <option value="hard">Sulit</option>
+                  </select>
+                </div>
+
+                <textarea
+                  rows={2}
+                  value={newQuizQuestion}
+                  onChange={(e) => setNewQuizQuestion(e.target.value)}
+                  placeholder="Tulis pertanyaan (mendukung LaTeX $...$)..."
+                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-bg)] p-2.5 text-xs text-[var(--text-primary)] focus:border-[var(--highlight)] focus:outline-none"
+                />
+
+                <textarea
+                  rows={3}
+                  value={newQuizOptionsText}
+                  onChange={(e) => setNewQuizOptionsText(e.target.value)}
+                  placeholder="Opsi pilihan ganda (1 baris per opsi; kosongkan jika ingin soal Esai)"
+                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-bg)] p-2.5 font-mono text-xs text-[var(--text-primary)] focus:border-[var(--highlight)] focus:outline-none"
+                />
+
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <input
+                    type="text"
+                    value={newQuizCorrectAnswer}
+                    onChange={(e) => setNewQuizCorrectAnswer(e.target.value)}
+                    placeholder="Kunci jawaban (persis dengan salah satu opsi jika PG)"
+                    className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-2.5 py-2 text-xs text-[var(--text-primary)] focus:border-[var(--highlight)] focus:outline-none"
+                  />
+                  <input
+                    type="text"
+                    value={newQuizExplanation}
+                    onChange={(e) => setNewQuizExplanation(e.target.value)}
+                    placeholder="Pembahasan singkat (opsional)"
+                    className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-2.5 py-2 text-xs text-[var(--text-primary)] focus:border-[var(--highlight)] focus:outline-none"
+                  />
+                </div>
+
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowAddQuizForm(false)}
+                    className="rounded-lg border border-[var(--border-subtle)] px-3 py-1.5 text-xs font-semibold text-[var(--text-secondary)]"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="button"
+                    disabled={
+                      savingNewQuiz ||
+                      !newQuizQuestion.trim() ||
+                      !newQuizCorrectAnswer.trim()
+                    }
+                    onClick={() => void handleAddManualQuiz()}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-bg)] px-3.5 py-1.5 text-xs font-bold text-[var(--accent-fg)] disabled:opacity-40"
+                  >
+                    <Save className="h-3.5 w-3.5" />
+                    <span>Simpan ke Bank Soal</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {filteredBank.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-[var(--border-subtle)] p-5 text-center text-xs text-[var(--text-secondary)]">
+                Tidak ada soal yang cocok.
+              </div>
+            ) : (
+              <div className="max-h-72 divide-y divide-[var(--border-subtle)]/70 overflow-y-auto pr-1">
+                {filteredBank.slice(0, 30).map((q, idx) => (
+                  <div
+                    key={q.id}
+                    className="flex items-start justify-between gap-3 py-2.5 first:pt-0 last:pb-0"
+                  >
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-mono text-[10px] font-bold text-[var(--text-muted)]">
+                          #{idx + 1}
+                        </span>
+                        <DifficultyBadge difficulty={q.difficulty} />
+                        <span className="rounded bg-[var(--surface-panel)] px-1.5 py-0.5 font-mono text-[9px] uppercase text-[var(--text-muted)]">
+                          {q.format === "esai" ? "Esai" : "PG"}
+                        </span>
+                        {(q.misconceptionCount ?? 0) > 0 && (
+                          <span className="rounded bg-rose-500/15 px-1.5 py-0.5 font-mono text-[9px] font-bold text-rose-300">
+                            Salah {q.misconceptionCount}×
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-xs font-semibold text-[var(--text-primary)] line-clamp-2">
+                        <RichContent content={q.question} />
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleDeleteQuiz(q.id)}
+                      aria-label={`Hapus soal ${idx + 1}`}
+                      className="shrink-0 rounded-lg border border-[var(--border-subtle)] p-1.5 text-[var(--text-muted)] hover:border-[#ef4444] hover:text-[#ef4444]"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  };
+
   const renderQuickConfigPanel = (compact = false) => {
     const shortage = Math.max(
       0,
@@ -1611,11 +2177,11 @@ export function InterleavedQuiz({
     );
 
     return (
-      <section className="rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-panel)] p-5 sm:p-6 space-y-5">
+      <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-5 sm:p-6 space-y-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <div className="inline-flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase tracking-widest text-[var(--text-muted)]">
-              <SlidersHorizontal className="h-3.5 w-3.5" />
+            <div className="inline-flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase tracking-widest text-[var(--text-secondary)]">
+              <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--highlight)]" />
               <span>
                 {compact
                   ? "Atur Sesi Berikutnya"
@@ -1630,7 +2196,7 @@ export function InterleavedQuiz({
           </div>
 
           {aiStatus && (
-            <span className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-2.5 py-1 font-mono text-[10px] font-semibold text-[var(--text-secondary)]">
+            <span className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--surface-bg)] px-2.5 py-1 font-mono text-[10px] font-semibold text-[var(--text-secondary)]">
               <span
                 className="h-1.5 w-1.5 rounded-full"
                 style={{
@@ -1651,7 +2217,7 @@ export function InterleavedQuiz({
         <div
           role="tablist"
           aria-label="Mode Latihan Kuis"
-          className="grid grid-cols-2 gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] p-1 sm:grid-cols-4"
+          className="grid grid-cols-2 gap-1.5 rounded-xl bg-[var(--surface-bg)]/90 p-1 sm:grid-cols-4"
         >
           {(
             [
@@ -1879,7 +2445,7 @@ export function InterleavedQuiz({
               <div className="text-xs font-bold text-[var(--text-primary)]">
                 Jumlah Soal Uraian / Studi Kasus (2–5 Soal)
               </div>
-              <div className="grid grid-cols-4 gap-2">
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                 {([2, 3, 4, 5] as const).map((cnt) => (
                   <button
                     key={cnt}
@@ -1939,8 +2505,8 @@ export function InterleavedQuiz({
             >
               Jumlah Soal
             </label>
-            <div className="flex items-center gap-2">
-              <div className="flex items-center gap-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-1">
                 {QUICK_COUNTS.map((presetCount) => {
                   const active = session.quizQuestionCount === presetCount;
                   return (
@@ -2056,8 +2622,8 @@ export function InterleavedQuiz({
           </div>
         </div>
 
-        {/* Bank Soal Status + Action Buttons */}
-        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-3.5 py-2.5 text-xs text-[var(--text-secondary)]">
+        {/* Bank Soal Status (hairline divider instead of nested card) */}
+        <div className="border-t border-[var(--border-subtle)]/70 pt-3.5 text-xs leading-relaxed text-[var(--text-secondary)]">
           Bank soal tersimpan:{" "}
           <strong className="font-mono text-[var(--text-primary)]">
             {allQuizzes.length}
@@ -2139,11 +2705,354 @@ export function InterleavedQuiz({
     );
   }
 
-  // PRE-QUIZ SETUP VIEW
+  // PRE-QUIZ SETUP VIEW: Dedicated Adventure Boss Arena when on Boss tab, OR 3 Ready-to-Go Presets on Kuis tab
   if (phase === "setup") {
+    const weakPreviewNodes = [...nodes]
+      .sort(
+        (a, b) =>
+          (b.hasMisconception ? 1 : 0) - (a.hasMisconception ? 1 : 0) ||
+          a.masteryScore - b.masteryScore
+      )
+      .slice(0, 3);
+
+    if (initialPracticeMode === "boss") {
+      return (
+        <div className="mx-auto w-full max-w-3xl space-y-4">
+          <section
+            data-testid="boss-arena-setup"
+            className="game-hero-banner rounded-3xl p-5 sm:p-7 space-y-5"
+          >
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div className="flex items-start gap-3.5 min-w-0">
+                <div className="game-boss-emblem flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-amber-400/60 bg-gradient-to-br from-amber-500/25 to-violet-600/25 text-amber-300">
+                  <Crown className="h-6 w-6" />
+                </div>
+                <div className="min-w-0">
+                  <div className="inline-flex items-center gap-1.5 font-mono text-[10px] font-extrabold uppercase tracking-widest text-amber-300">
+                    <Swords className="h-3 w-3" />
+                    <span>Arena Boss Bab · Ujian Penaklukan</span>
+                  </div>
+                  <h2 className="mt-1 truncate text-lg font-black text-[var(--text-primary)] sm:text-xl">
+                    Penjaga Wilayah: {activeModule.title}
+                  </h2>
+                  <p className="mt-1 text-xs leading-relaxed text-[var(--text-secondary)]">
+                    Kalahkan Boss dengan menaklukkan konsep terlemahmu. Setiap jawaban benar
+                    memberi <strong className="text-amber-300">100 DMG</strong> dan membangun
+                    kombo hingga <strong className="text-[#38BDF8]">×4 XP</strong>.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex shrink-0 flex-col items-end gap-1">
+                <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/50 bg-amber-500/15 px-2.5 py-0.5 font-mono text-[10px] font-black text-amber-300">
+                  <Trophy className="h-3 w-3" />
+                  <span>Target Rank S / A / B</span>
+                </span>
+                <span className="font-mono text-[11px] font-bold text-[var(--text-secondary)]">
+                  Penguasaan Wilayah: {moduleAvgMasteryPct}%
+                </span>
+              </div>
+            </div>
+
+            {/* Boss HP Preview Bar */}
+            <div className="rounded-2xl border border-amber-400/25 bg-[#060D1F]/75 p-4 space-y-2.5">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="inline-flex items-center gap-1.5 font-mono font-extrabold uppercase tracking-wider text-rose-300">
+                  <Flame className="h-3.5 w-3.5 text-amber-400" />
+                  <span>HP Boss Wilayah</span>
+                </span>
+                <span className="font-mono font-black text-amber-300">
+                  {bossQuestionCount * 100} / {bossQuestionCount * 100} HP
+                </span>
+              </div>
+              <div className="game-progress-track h-2.5 w-full overflow-hidden rounded-full">
+                <div className="h-full w-full rounded-full bg-gradient-to-r from-rose-500 via-amber-500 to-amber-300" />
+              </div>
+
+              {weakPreviewNodes.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                  <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
+                    Titik Serang Prioritas:
+                  </span>
+                  {weakPreviewNodes.map((n) => (
+                    <span
+                      key={n.id}
+                      className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2 py-0.5 text-[11px] font-semibold text-[var(--text-primary)]"
+                    >
+                      <span className="max-w-[160px] truncate">{n.title}</span>
+                      <span className="font-mono text-[10px] text-amber-300">
+                        {Math.round(n.masteryScore * 100)}%
+                      </span>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Boss Difficulty Scale */}
+            <div className="grid grid-cols-2 gap-2.5">
+              {([8, 10] as const).map((cnt) => {
+                const selected = bossQuestionCount === cnt;
+                return (
+                  <button
+                    key={cnt}
+                    type="button"
+                    disabled={generating}
+                    onClick={() => {
+                      playTick();
+                      setBossQuestionCount(cnt);
+                    }}
+                    className={`rounded-2xl border p-3.5 text-left transition-all ${
+                      selected
+                        ? "border-amber-400/80 bg-amber-500/15 text-[var(--text-primary)] shadow-[0_0_18px_rgba(245,158,11,0.16)]"
+                        : "border-[var(--border-subtle)] bg-[var(--surface-bg)]/80 text-[var(--text-secondary)] hover:border-amber-400/40"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-xs font-black text-amber-300">
+                        {cnt} Soal · {cnt * 100} HP
+                      </span>
+                      {selected && (
+                        <span className="rounded bg-amber-400 px-1.5 py-0.5 font-mono text-[9px] font-black uppercase text-[#060D1F]">
+                          Dipilih
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-1 text-[11px] text-[var(--text-secondary)]">
+                      {cnt === 8
+                        ? "Pertarungan cepat (~4 mnt) · Fokus kelemahan inti"
+                        : "Ujian penuh (~6 mnt) · Bonus XP & Bond maksimal"}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {generating && (
+              <div className="flex items-center gap-2.5 rounded-xl border border-amber-400/35 bg-[var(--surface-bg)] px-4 py-3 text-xs font-semibold text-[var(--text-primary)]">
+                <Loader2 className="h-4 w-4 shrink-0 animate-spin text-amber-300" />
+                <span>{generatingLabel || "Memanggil Boss Wilayah..."}</span>
+              </div>
+            )}
+
+            {genError && (
+              <div className="flex items-start gap-2 rounded-xl border border-[#ef4444]/60 bg-[#ef4444]/10 p-3 text-xs text-[var(--text-primary)]">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#ef4444]" />
+                <span>{genError}</span>
+              </div>
+            )}
+
+            <div className="flex flex-col gap-2.5 sm:flex-row">
+              <button
+                type="button"
+                data-testid="start-boss-fight-btn"
+                disabled={generating || nodes.length === 0}
+                onClick={() => void handleStartBossFight()}
+                className="game-btn-amber inline-flex flex-1 items-center justify-center gap-2 rounded-2xl px-5 py-3.5 text-sm font-black disabled:opacity-50"
+              >
+                {generating ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Swords className="h-4 w-4" />
+                )}
+                <span>
+                  Tantang Boss ({bossQuestionCount} Soal · {bossQuestionCount * 100} HP)
+                </span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="start-blitz-btn"
+                disabled={generating || nodes.length === 0}
+                onClick={handleStartBlitz}
+                className="inline-flex items-center justify-center gap-1.5 rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-bg)]/85 px-4 py-3.5 text-xs font-bold text-[var(--text-primary)] transition-colors hover:border-[#38BDF8]"
+              >
+                <Timer className="h-4 w-4 text-[#38BDF8]" />
+                <span>Coba Blitz 60s</span>
+              </button>
+            </div>
+          </section>
+        </div>
+      );
+    }
+
     return (
       <div className="mx-auto w-full max-w-3xl space-y-4">
-        {renderQuickConfigPanel(false)}
+        {/* 3 Ready-to-Go Quiz Preset Cards */}
+        <section
+          data-testid="quiz-presets-grid"
+          className="game-hud-panel rounded-2xl p-5 sm:p-6 space-y-4"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="font-mono text-[10px] font-bold uppercase tracking-widest text-[var(--highlight)]">
+                Pilih Preset Siap Jalan
+              </div>
+              <h2 className="mt-0.5 text-base font-bold text-[var(--text-primary)] sm:text-lg">
+                Langsung Mulai Tanpa Ribet Atur Parameter
+              </h2>
+            </div>
+            {aiStatus && (
+              <span className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--surface-bg)] px-2.5 py-1 font-mono text-[10px] font-semibold text-[var(--text-secondary)]">
+                <span
+                  className="h-1.5 w-1.5 rounded-full"
+                  style={{
+                    backgroundColor: aiStatus.connected
+                      ? "var(--status-ok)"
+                      : "var(--status-warn)",
+                  }}
+                />
+                <span>
+                  {aiStatus.modeLabel} · {allQuizzes.length} soal tersimpan
+                </span>
+              </span>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            {/* Preset 1: Cepat */}
+            <button
+              type="button"
+              data-testid="quiz-preset-warmup"
+              disabled={generating || nodes.length === 0}
+              onClick={() => void handleLaunchPreset("warmup")}
+              className="group flex flex-col justify-between rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] p-4 text-left transition-colors hover:border-[var(--border-strong)] disabled:opacity-50"
+            >
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-[#2563EB]/15 text-[#38BDF8]">
+                    <Zap className="h-4 w-4" />
+                  </span>
+                  <span className="font-mono text-[11px] text-[var(--text-muted)]">
+                    5 soal · ~2 mnt
+                  </span>
+                </div>
+                <h3 className="mt-3 text-sm font-bold text-[var(--text-primary)]">
+                  Cepat
+                </h3>
+                <p className="mt-1 text-xs leading-relaxed text-[var(--text-secondary)]">
+                  Pemanasan singkat lintas konsep untuk cek pemahaman instan.
+                </p>
+              </div>
+              <div className="mt-4 inline-flex items-center gap-1 text-xs font-semibold text-[#38BDF8]">
+                <span>Mulai Cepat</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </div>
+            </button>
+
+            {/* Preset 2: Standar (1 Primary Blue Emphasis) */}
+            <button
+              type="button"
+              data-testid="quiz-preset-standard"
+              disabled={generating || nodes.length === 0}
+              onClick={() => void handleLaunchPreset("standard")}
+              className="group flex flex-col justify-between rounded-2xl border border-[#2563EB] bg-[#2563EB]/12 p-4 text-left transition-colors hover:bg-[#2563EB]/18 disabled:opacity-50"
+            >
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-[#2563EB] text-white">
+                    <Play className="h-4 w-4" />
+                  </span>
+                  <span className="font-mono text-[11px] font-semibold text-[#38BDF8]">
+                    10 soal · Adaptif
+                  </span>
+                </div>
+                <h3 className="mt-3 text-sm font-bold text-[var(--text-primary)]">
+                  Standar
+                </h3>
+                <p className="mt-1 text-xs leading-relaxed text-[var(--text-secondary)]">
+                  Menyesuaikan tingkat kesulitan dengan skor penguasaanmu.
+                </p>
+              </div>
+              <div className="mt-4 inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#2563EB] px-3 py-2 text-xs font-bold text-white">
+                <span>Mulai 10 Soal</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </div>
+            </button>
+
+            {/* Preset 3: Boss Bab */}
+            <button
+              type="button"
+              data-testid="quiz-preset-boss"
+              disabled={generating || nodes.length === 0}
+              onClick={() => void handleLaunchPreset("boss")}
+              className="group flex flex-col justify-between rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] p-4 text-left transition-colors hover:border-[var(--border-strong)] disabled:opacity-50"
+            >
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-amber-500/15 text-amber-300">
+                    <Swords className="h-4 w-4" />
+                  </span>
+                  <span className="font-mono text-[11px] text-amber-300">
+                    Arena tantangan
+                  </span>
+                </div>
+                <h3 className="mt-3 text-sm font-bold text-[var(--text-primary)]">
+                  Boss Bab
+                </h3>
+                <p className="mt-1 text-xs leading-relaxed text-[var(--text-secondary)]">
+                  Tantangan fokus konsep terlemah untuk raih Rank S/A/B.
+                </p>
+              </div>
+              <div className="mt-4 inline-flex items-center gap-1 text-xs font-semibold text-amber-300">
+                <span>Tantang Boss</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </div>
+            </button>
+          </div>
+
+          {generating && (
+            <div className="flex items-center gap-2.5 rounded-xl bg-[var(--surface-bg)] px-4 py-3 text-xs font-semibold text-[var(--text-primary)]">
+              <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[var(--highlight)]" />
+              <span>{generatingLabel || "Menyiapkan sesi kuis..."}</span>
+            </div>
+          )}
+
+          {genError && (
+            <div className="flex items-start gap-2 rounded-xl border border-[#ef4444]/60 bg-[#ef4444]/10 p-3 text-xs text-[var(--text-primary)]">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#ef4444]" />
+              <span>{genError}</span>
+            </div>
+          )}
+
+          {/* Collapsible "Atur Manual" Toggle (default collapsed) */}
+          <div className="border-t border-[var(--border-subtle)]/70 pt-3">
+            <button
+              type="button"
+              data-testid="quiz-manual-toggle"
+              aria-expanded={manualConfigOpen}
+              onClick={() => {
+                playTick();
+                setManualConfigOpen((v) => !v);
+              }}
+              className="flex w-full items-center justify-between gap-2 text-left text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            >
+              <span className="inline-flex items-center gap-1.5">
+                {manualConfigOpen ? (
+                  <ChevronDown className="h-4 w-4 text-[var(--highlight)]" />
+                ) : (
+                  <ChevronRight className="h-4 w-4 text-[var(--highlight)]" />
+                )}
+                <span>Atur Manual</span>
+                <span className="rounded-md bg-[var(--surface-bg)] px-2 py-0.5 font-mono text-[10px] text-[var(--text-secondary)]">
+                  Esai AI · Blitz 60s · Slider 3–30 · Bank Soal ({allQuizzes.length})
+                </span>
+              </span>
+              <span className="font-mono text-[10px] text-[var(--text-muted)]">
+                {manualConfigOpen ? "Lipat" : "Buka"}
+              </span>
+            </button>
+          </div>
+        </section>
+
+        {manualConfigOpen && (
+          <div data-testid="quiz-manual-panel" className="space-y-4">
+            {renderQuickConfigPanel(false)}
+            <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-4 sm:p-5">
+              {renderManualBankManager()}
+            </section>
+          </div>
+        )}
       </div>
     );
   }
@@ -2211,58 +3120,144 @@ export function InterleavedQuiz({
           />
         )}
 
-        {/* Boss Fight Victory Banner */}
-        {isBossSession && (
-          <motion.section
-            data-testid="boss-victory-banner"
-            initial={appearance.reducedMotion ? { opacity: 1 } : { opacity: 0, scale: 0.96 }}
-            animate={{ opacity: 1, scale: 1 }}
-            transition={{ duration: 0.25 }}
-            className="rounded-2xl border-2 bg-[var(--surface-panel)] p-6 shadow-sm"
-            style={{ borderColor: `${bossRank.color}66` }}
-          >
-            <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex items-center gap-4">
-                <div
-                  className="flex h-16 w-16 shrink-0 flex-col items-center justify-center rounded-2xl border-2 font-mono"
-                  style={{
-                    borderColor: bossRank.color,
-                    backgroundColor: `${bossRank.color}18`,
-                    color: bossRank.color,
-                  }}
-                >
-                  <span className="text-[9px] font-bold uppercase tracking-widest opacity-80">
-                    Rank
-                  </span>
-                  <span className="text-3xl font-black leading-none">
-                    {bossRank.grade}
-                  </span>
-                </div>
-                <div>
-                  <div className="inline-flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase tracking-widest text-[var(--highlight)]">
-                    <Trophy className="h-3.5 w-3.5" />
-                    <span>Hasil Boss Fight</span>
+        {/* Boss Fight Victory Loot Screen */}
+        {isBossSession && (() => {
+          const bossName = `Penjaga ${activeModule.title}`;
+          const bossBonusXp = scorePct >= 90 ? 60 : scorePct >= 60 ? 40 : 20;
+          const totalLootXp = sessionXpEarned + bossBonusXp;
+          const lootBadge =
+            scorePct >= 90
+              ? "S-Rank Slayer"
+              : scorePct >= 60
+                ? "Penakluk Bab"
+                : "Penantang Gigih";
+          const weakestWrong = wrongRecords[0]
+            ? nodeMap.get(wrongRecords[0].quiz.nodeId)?.title
+            : null;
+          const makimaDebrief =
+            scorePct >= 90
+              ? `Luar biasa! ${bossName} runtuh sempurna (${scorePct}%). Penguasaanmu di bab ini sudah selevel master — siap lanjut ke pulau berikutnya.`
+              : scorePct >= 75
+                ? `Kerja bagus, ${bossName} berhasil ditaklukkan dengan akurasi ${scorePct}%!${weakestWrong ? ` Poles sedikit lagi topik "${weakestWrong}" agar makin kebal lupa.` : ""}`
+                : scorePct >= 60
+                  ? `${bossName} akhirnya tumbang! Akurasi ${scorePct}% cukup untuk menang, tapi perkuat${weakestWrong ? ` "${weakestWrong}"` : " konsep terlemah"} di Flashcard sebelum tanding ulang.`
+                  : `${bossName} masih bertahan dengan ${bossHp} HP. Jangan menyerah — review dulu${weakestWrong ? ` "${weakestWrong}"` : " soal yang meleset"} lalu kita hajar balik di ronde berikutnya!`;
+
+          return (
+            <motion.section
+              data-testid="boss-victory-banner"
+              initial={appearance.reducedMotion ? { opacity: 1 } : { opacity: 0, scale: 0.96 }}
+              animate={{ opacity: 1, scale: 1 }}
+              transition={{ duration: 0.25 }}
+              className="rounded-2xl border-2 bg-[var(--surface-panel)] p-5 sm:p-6 shadow-sm space-y-4"
+              style={{ borderColor: `${bossRank.color}70` }}
+            >
+              <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex items-center gap-4">
+                  <div
+                    className="flex h-16 w-16 shrink-0 flex-col items-center justify-center rounded-2xl border-2 font-mono"
+                    style={{
+                      borderColor: bossRank.color,
+                      backgroundColor: `${bossRank.color}18`,
+                      color: bossRank.color,
+                    }}
+                  >
+                    <span className="text-[9px] font-bold uppercase tracking-widest opacity-80">
+                      Rank
+                    </span>
+                    <span className="text-3xl font-black leading-none">
+                      {bossRank.grade}
+                    </span>
                   </div>
-                  <h2 className="mt-1 text-xl font-bold text-[var(--text-primary)]">
-                    {bossRank.label}
-                  </h2>
-                  <p className="mt-0.5 font-mono text-xs text-[var(--text-secondary)]">
-                    Sisa HP Boss: {bossHp}/{bossMaxHp} · Akurasi {scorePct}% · Max Combo ×
-                    {Math.max(1, maxCombo)}
+                  <div>
+                    <div className="inline-flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase tracking-widest text-amber-300">
+                      <Crown className="h-3.5 w-3.5" />
+                      <span>Victory Loot · {bossName}</span>
+                    </div>
+                    <h2 className="mt-1 text-xl font-extrabold text-[var(--text-primary)]">
+                      {bossRank.label}
+                    </h2>
+                    <p className="mt-0.5 font-mono text-xs text-[var(--text-secondary)]">
+                      Sisa HP Boss: {bossHp}/{bossMaxHp} · Akurasi {scorePct}% · Max Combo ×
+                      {Math.max(1, maxCombo)}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleStartBossFight()}
+                  className="inline-flex items-center justify-center gap-2 rounded-xl border border-[#2563EB] bg-[#2563EB] px-4 py-2.5 text-xs font-bold text-white transition-colors hover:bg-[#1D4ED8]"
+                >
+                  <Swords className="h-4 w-4" />
+                  <span>Tantang Boss Lagi</span>
+                </button>
+              </div>
+
+              {/* Loot Rewards Strip */}
+              <div
+                data-testid="boss-victory-loot"
+                className="grid grid-cols-1 gap-2.5 sm:grid-cols-3"
+              >
+                <div className="flex items-center gap-2.5 rounded-xl border border-[#38BDF8]/30 bg-[var(--surface-bg)] px-3.5 py-2.5">
+                  <Sparkles className="h-4 w-4 shrink-0 text-[#38BDF8]" />
+                  <div>
+                    <div className="font-mono text-[9px] font-bold uppercase text-[var(--text-muted)]">
+                      XP Didapat
+                    </div>
+                    <div className="font-mono text-sm font-black text-[#38BDF8]">
+                      +{totalLootXp} XP
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2.5 rounded-xl border border-amber-400/35 bg-[var(--surface-bg)] px-3.5 py-2.5">
+                  <Award className="h-4 w-4 shrink-0 text-amber-300" />
+                  <div>
+                    <div className="font-mono text-[9px] font-bold uppercase text-[var(--text-muted)]">
+                      Badge Arena
+                    </div>
+                    <div className="text-xs font-extrabold text-amber-200">
+                      {lootBadge}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2.5 rounded-xl border border-pink-400/30 bg-[var(--surface-bg)] px-3.5 py-2.5">
+                  <Trophy className="h-4 w-4 shrink-0 text-pink-300" />
+                  <div>
+                    <div className="font-mono text-[9px] font-bold uppercase text-[var(--text-muted)]">
+                      Ikatan Party
+                    </div>
+                    <div className="font-mono text-sm font-black text-pink-200">
+                      +{scorePct >= 60 ? 20 : 10} Bond XP
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Makima Debriefing */}
+              <div
+                data-testid="boss-makima-debrief"
+                className="flex items-start gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)]/85 p-3.5"
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src="/companion/makima/idle_open_closed.webp"
+                  alt="Makima"
+                  className="h-10 w-10 shrink-0 rounded-full border border-[#38BDF8]/45 object-cover object-top bg-[#0C1730]"
+                />
+                <div className="min-w-0">
+                  <div className="font-mono text-[10px] font-bold uppercase tracking-wider text-[var(--highlight)]">
+                    Debriefing Makima
+                  </div>
+                  <p className="mt-0.5 text-xs leading-relaxed text-[var(--text-secondary)]">
+                    {makimaDebrief}
                   </p>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => void handleStartBossFight()}
-                className="inline-flex items-center justify-center gap-2 rounded-xl border border-[#2563EB] bg-[#2563EB] px-4 py-2.5 text-xs font-bold text-white transition-colors hover:bg-[#1D4ED8]"
-              >
-                <Swords className="h-4 w-4" />
-                <span>Tantang Boss Lagi</span>
-              </button>
-            </div>
-          </motion.section>
-        )}
+            </motion.section>
+          );
+        })()}
 
         {/* Summary Hero */}
         <section className="rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-panel)] p-6">
@@ -2312,6 +3307,44 @@ export function InterleavedQuiz({
             </div>
           </div>
         </section>
+
+        {/* Guided Next-Step Bar after finishing Quiz */}
+        {wrongRecords.length >= 2 ? (
+          <NextStepBar
+            testId="quiz-next-step-bar"
+            eyebrow={`Perbaikan Cepat · ${wrongRecords.length} Soal Salah`}
+            description="Ada beberapa konsep yang belum mantap. Cicil kartu rawan lupa di Flashcard atau balas langsung di Klinik Salah."
+            actionLabel={onOpenFlashcards ? "Cicil Kartu Rawan Lupa" : "Balas di Klinik Salah"}
+            estimate="~3 mnt"
+            accent="amber"
+            onAction={() => {
+              if (onOpenFlashcards) onOpenFlashcards();
+              else handleRetryWrong();
+            }}
+            secondaryLabel={onOpenFlashcards ? "Balas di Klinik Salah" : undefined}
+            onSecondaryAction={onOpenFlashcards ? handleRetryWrong : undefined}
+          />
+        ) : moduleAvgMasteryPct >= 60 && !isBossSession ? (
+          <NextStepBar
+            testId="quiz-next-step-bar"
+            eyebrow="Penguasaan Modul ≥ 60%"
+            description={`Penguasaan modul mencapai ${moduleAvgMasteryPct}%! Uji pemahaman penuhmu melawan Boss Bab.`}
+            actionLabel="Tantang Boss Bab"
+            estimate="~4 mnt"
+            accent="amber"
+            onAction={() => void handleStartBossFight()}
+          />
+        ) : onOpenFlashcards ? (
+          <NextStepBar
+            testId="quiz-next-step-bar"
+            eyebrow="Kunci Retensi Jangka Panjang"
+            description="Segarkan kartu Flashcard FSRS dari modul ini agar materi tidak cepat terlupa."
+            actionLabel="Segarkan di Flashcard"
+            estimate="~2 mnt"
+            accent="emerald"
+            onAction={onOpenFlashcards}
+          />
+        ) : null}
 
         {/* Quick Config Panel for next round or fresh AI generation */}
         {renderQuickConfigPanel(true)}
@@ -2485,8 +3518,11 @@ export function InterleavedQuiz({
                 ) : (
                   <>
                     <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div className="text-xs font-bold text-[var(--text-primary)] flex-1">
-                        {idx + 1}. {ans.quiz.question}
+                      <div className="text-xs font-bold text-[var(--text-primary)] flex-1 min-w-0">
+                        <span className="mr-1 font-mono text-[var(--highlight)]">
+                          {idx + 1}.
+                        </span>
+                        <RichContent content={ans.quiz.question} />
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                         <DifficultyBadge difficulty={ans.quiz.difficulty} />
@@ -2547,23 +3583,60 @@ export function InterleavedQuiz({
                       </div>
                     </div>
                     <div className="text-xs text-[var(--text-secondary)]">
-                      <strong>Jawaban Anda:</strong> {ans.userAnswer}
+                      <strong>Jawaban Anda:</strong>{" "}
+                      <RichContent content={ans.userAnswer} />
                     </div>
                     <div className="text-xs text-[var(--text-primary)]">
-                      <strong>Kunci Jawaban:</strong> {ans.quiz.correctAnswer}
+                      <strong>Kunci Jawaban:</strong>{" "}
+                      <RichContent content={ans.quiz.correctAnswer} />
                     </div>
-                    <p className="border-t border-[var(--border-subtle)] pt-2 text-xs leading-relaxed text-[var(--text-secondary)]">
-                      {ans.quiz.explanation}
-                    </p>
+                    <div className="border-t border-[var(--border-subtle)] pt-2 text-xs leading-relaxed text-[var(--text-secondary)]">
+                      <RichContent content={ans.quiz.explanation} />
+                    </div>
                     {!ans.isCorrect && (
-                      <ContextualExplain
-                        key={`review_explain_${ans.quiz.id}_${idx}`}
-                        topicTitle={quizNode?.title ?? activeModule.title}
-                        content={`Soal: ${ans.quiz.question}\nKunci Jawaban: ${ans.quiz.correctAnswer}\nPembahasan: ${ans.quiz.explanation}`}
-                        subjectDomain={activeModule.subjectDomain}
-                        language={activeModule.language}
-                        compact
-                      />
+                      <div className="space-y-2 pt-1">
+                        <ContextualExplain
+                          key={`review_explain_${ans.quiz.id}_${idx}`}
+                          topicTitle={quizNode?.title ?? activeModule.title}
+                          content={`Soal: ${ans.quiz.question}\nKunci Jawaban: ${ans.quiz.correctAnswer}\nPembahasan: ${ans.quiz.explanation}`}
+                          subjectDomain={activeModule.subjectDomain}
+                          language={activeModule.language}
+                          compact
+                        />
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            data-testid={`review-save-flashcard-${idx}`}
+                            disabled={savedMistakeCardIds.has(ans.quiz.id)}
+                            onClick={() =>
+                              void handleSaveQuizToFlashcard(ans.quiz)
+                            }
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/50 bg-emerald-500/12 px-2.5 py-1.5 text-[11px] font-bold text-emerald-300 transition-colors hover:bg-emerald-500/20 disabled:opacity-60"
+                          >
+                            <Layers className="h-3 w-3" />
+                            <span>
+                              {savedMistakeCardIds.has(ans.quiz.id)
+                                ? "Tersimpan ke Flashcard ✓"
+                                : "+ Flashcard Pengingat"}
+                            </span>
+                          </button>
+                          {onAskTutor && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                playTick();
+                                onAskTutor(
+                                  `Saya salah di soal kuis berikut:\nSoal: ${ans.quiz.question}\nJawaban saya: ${ans.userAnswer}\nKunci benar: ${ans.quiz.correctAnswer}\n\nTolong jelaskan kenapa jawaban saya meleset dan kasih trik cepat agar tidak terkecoh lagi!`
+                                );
+                              }}
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-[#38BDF8]/45 bg-[#2563EB]/15 px-2.5 py-1.5 text-[11px] font-bold text-[#38BDF8] transition-colors hover:bg-[#2563EB]/25"
+                            >
+                              <MessageSquare className="h-3 w-3" />
+                              <span>Tanya Tutor Kenapa Salah</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
                     )}
                   </>
                 )}
@@ -2579,8 +3652,9 @@ export function InterleavedQuiz({
   if (!currentQuiz) return null;
 
   const bossHpPct = bossMaxHp > 0 ? Math.round((bossHp / bossMaxHp) * 100) : 0;
-  const bossBarColor =
-    bossHpPct > 55 ? "#38BDF8" : bossHpPct > 25 ? "#F59E0B" : "#EF4444";
+  const isBossEnraged = bossHpPct < 40;
+  const bossBarColor = isBossEnraged ? "#EF4444" : "#38BDF8";
+  const dynamicBossName = `Penjaga ${activeModule.title}`;
 
   return (
     <div className="mx-auto w-full max-w-3xl space-y-4">
@@ -2646,40 +3720,99 @@ export function InterleavedQuiz({
 
       {/* Boss Fight Encounter HUD Frame */}
       {isBossSession && (
-        <div
+        <motion.div
           data-testid="boss-hp-bar"
-          className="game-hud-card rounded-2xl border-2 border-[#38BDF8]/50 bg-[var(--surface-panel)] px-4 py-4 space-y-2.5"
+          animate={
+            appearance.reducedMotion
+              ? undefined
+              : bossHitFlash
+                ? { x: [0, -5, 5, -3, 3, 0] }
+                : { x: 0 }
+          }
+          transition={{ duration: 0.3 }}
+          className={`game-hud-card relative overflow-hidden rounded-2xl border-2 px-4 py-4 space-y-2.5 transition-colors ${
+            bossHitFlash
+              ? "border-amber-400 bg-amber-500/12"
+              : isBossEnraged
+                ? "border-[#EF4444]/75 bg-[var(--surface-panel)] shadow-[0_0_24px_rgba(239,68,68,0.18)]"
+                : "border-[#38BDF8]/50 bg-[var(--surface-panel)]"
+          }`}
         >
+          {/* Floating Damage / Crit Callout */}
+          {bossDamageFloater && (
+            <motion.div
+              key={bossDamageFloater.id}
+              data-testid="boss-damage-floater"
+              initial={
+                appearance.reducedMotion
+                  ? { opacity: 1 }
+                  : { opacity: 0, y: 8, scale: 0.9 }
+              }
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              className={`pointer-events-none absolute right-4 top-2 z-10 rounded-lg border px-2 py-0.5 font-mono text-[11px] font-black shadow ${
+                bossDamageFloater.isCrit
+                  ? "border-amber-400 bg-amber-500/25 text-amber-200"
+                  : "border-[#38BDF8]/60 bg-[#2563EB]/25 text-[#7dd3fc]"
+              }`}
+            >
+              {bossDamageFloater.label}
+            </motion.div>
+          )}
+
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="inline-flex items-center gap-2.5">
-              <span className="game-boss-emblem flex h-9 w-9 items-center justify-center rounded-xl border border-[#38BDF8]/50 bg-gradient-to-br from-[#2563EB]/30 to-[#0EA5E9]/20 text-[#38BDF8]">
-                <Swords className="h-4 w-4" />
+            <div className="inline-flex items-center gap-2.5 min-w-0">
+              <span
+                className={`game-boss-emblem flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border ${
+                  isBossEnraged
+                    ? "border-[#EF4444]/70 bg-gradient-to-br from-[#EF4444]/30 to-[#F59E0B]/25 text-[#FCA5A5]"
+                    : "border-[#38BDF8]/50 bg-gradient-to-br from-[#2563EB]/30 to-[#0EA5E9]/20 text-[#38BDF8]"
+                }`}
+              >
+                {isBossEnraged ? (
+                  <Flame className="h-4 w-4" />
+                ) : (
+                  <Crown className="h-4 w-4" />
+                )}
               </span>
-              <div>
-                <div className="flex items-center gap-2">
-                  <span className="font-mono text-[10px] font-extrabold uppercase tracking-wider text-[#38BDF8]">
-                    Boss Encounter
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span
+                    className={`font-mono text-[10px] font-extrabold uppercase tracking-wider ${
+                      isBossEnraged ? "text-[#FCA5A5]" : "text-[#38BDF8]"
+                    }`}
+                  >
+                    Arena Boss Bab
                   </span>
                   <span
-                    className="rounded px-1.5 py-0.5 font-mono text-[9px] font-black uppercase"
+                    data-testid={isBossEnraged ? "boss-enraged-badge" : "boss-normal-badge"}
+                    className={`rounded px-1.5 py-0.5 font-mono text-[9px] font-black uppercase ${
+                      isBossEnraged && !appearance.reducedMotion ? "animate-pulse" : ""
+                    }`}
                     style={{
-                      backgroundColor: `${bossBarColor}22`,
-                      color: bossBarColor,
+                      backgroundColor: isBossEnraged
+                        ? "rgba(239, 68, 68, 0.22)"
+                        : "rgba(56, 189, 248, 0.16)",
+                      color: isBossEnraged ? "#FCA5A5" : "#38BDF8",
                     }}
                   >
-                    {bossHpPct > 55
-                      ? "Fase 1 · Penuh"
-                      : bossHpPct > 25
-                        ? "Fase 2 · Terluka"
-                        : "Fase 3 · Kritis!"}
+                    {isBossEnraged ? "Fase Marah!" : "Fase Normal"}
                   </span>
                 </div>
                 <div className="text-xs font-extrabold text-[var(--text-primary)] line-clamp-1">
-                  {activeModule.title}
+                  {dynamicBossName}
                 </div>
               </div>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {combo >= 3 && (
+                <span
+                  data-testid="boss-combo-shield"
+                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/50 bg-emerald-500/15 px-2 py-0.5 font-mono text-[10px] font-extrabold text-emerald-300"
+                >
+                  <Shield className="h-3 w-3" />
+                  <span>Perisai ×{combo}</span>
+                </span>
+              )}
               <ComboBadge combo={combo} />
               <span className="rounded-lg border border-[var(--border-strong)] bg-[var(--surface-bg)] px-2.5 py-1 font-mono text-xs font-black text-[var(--text-primary)]">
                 {bossHp} / {bossMaxHp} HP
@@ -2692,7 +3825,7 @@ export function InterleavedQuiz({
             heightClass="h-3"
             shakeKey={bossHitKey}
           />
-        </div>
+        </motion.div>
       )}
 
       {/* Clean Progress & Timer Strip */}
@@ -2923,7 +4056,9 @@ export function InterleavedQuiz({
                   <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-current/30 bg-black/10 font-mono text-xs font-black">
                     {String.fromCharCode(65 + idx)}
                   </span>
-                  <span className="flex-1">{option}</span>
+                  <span className="min-w-0 flex-1">
+                    <RichContent content={option} />
+                  </span>
                 </button>
               );
             })}
@@ -3014,13 +4149,13 @@ export function InterleavedQuiz({
                   <div className="font-mono text-[10px] font-bold uppercase text-[var(--text-muted)]">
                     Kunci Jawaban / Rubrik Inti
                   </div>
-                  <p className="mt-1 text-sm font-semibold text-[var(--text-primary)]">
-                    {currentQuiz.correctAnswer}
-                  </p>
+                  <div className="mt-1 text-sm font-semibold text-[var(--text-primary)]">
+                    <RichContent content={currentQuiz.correctAnswer} />
+                  </div>
                 </div>
-                <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
-                  {currentQuiz.explanation}
-                </p>
+                <div className="text-xs leading-relaxed text-[var(--text-secondary)]">
+                  <RichContent content={currentQuiz.explanation} />
+                </div>
                 <div className="grid grid-cols-2 gap-2 pt-1">
                   <button
                     type="button"
@@ -3182,6 +4317,40 @@ export function InterleavedQuiz({
                   Enter
                 </kbd>
               </button>
+              {!instantFeedback.isCorrect && (
+                <>
+                  <button
+                    type="button"
+                    data-testid="quiz-save-mistake-flashcard-btn"
+                    disabled={savedMistakeCardIds.has(currentQuiz.id)}
+                    onClick={() => void handleSaveQuizToFlashcard(currentQuiz)}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-400/50 bg-emerald-500/12 px-3 py-2 text-xs font-bold text-emerald-300 transition-colors hover:bg-emerald-500/20 disabled:opacity-60"
+                  >
+                    <Layers className="h-3.5 w-3.5" />
+                    <span>
+                      {savedMistakeCardIds.has(currentQuiz.id)
+                        ? "Tersimpan ke Flashcard ✓"
+                        : "+ Flashcard"}
+                    </span>
+                  </button>
+                  {onAskTutor && (
+                    <button
+                      type="button"
+                      data-testid="quiz-ask-tutor-wrong-btn"
+                      onClick={() => {
+                        playTick();
+                        onAskTutor(
+                          `Saya baru saja salah di soal ini:\nSoal: ${currentQuiz.question}\nJawaban saya: ${instantFeedback.userAnswer}\nJawaban benar: ${currentQuiz.correctAnswer}\n\nKenapa jawaban saya salah, dan bagaimana cara cepat membedakannya?`
+                        );
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-[#38BDF8]/45 bg-[#2563EB]/15 px-3 py-2 text-xs font-bold text-[#38BDF8] transition-colors hover:bg-[#2563EB]/25"
+                    >
+                      <MessageSquare className="h-3.5 w-3.5" />
+                      <span>Tanya Tutor</span>
+                    </button>
+                  )}
+                </>
+              )}
               {onVerifyInSource && (
                 <button
                   type="button"

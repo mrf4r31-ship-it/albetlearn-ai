@@ -150,10 +150,15 @@ export function AuthProvider({ children, onCloudPulled }: AuthProviderProps) {
   );
 
   const pushTimerRef = useRef<number | null>(null);
+  const currentUserIdRef = useRef<string | null>(null);
+  const syncChainRef = useRef<Promise<CloudSyncResult> | null>(null);
   const onCloudPulledRef = useRef(onCloudPulled);
   useEffect(() => {
     onCloudPulledRef.current = onCloudPulled;
   }, [onCloudPulled]);
+  useEffect(() => {
+    currentUserIdRef.current = user?.id ?? null;
+  }, [user]);
 
   // Capture friendly auth callback error from URL query param once on mount
   useEffect(() => {
@@ -172,27 +177,53 @@ export function AuthProvider({ children, onCloudPulled }: AuthProviderProps) {
       userId: string,
       direction: "auto" | "push" | "pull" = "auto"
     ): Promise<CloudSyncResult> => {
-      setSyncState("syncing");
-      const result = await syncWithCloud(userId, { forceDirection: direction });
-      if (result.status === "pulled") {
-        setSyncState("synced");
-        setLastSyncedAt(result.updatedAt ?? new Date().toISOString());
-        setSyncMessage(result.message ?? null);
-        if (onCloudPulledRef.current) {
-          await onCloudPulledRef.current();
+      // Serialize concurrent sync runs to prevent mid-import snapshot races wiping cloud data
+      const prev = syncChainRef.current;
+      const task = (async (): Promise<CloudSyncResult> => {
+        if (prev) {
+          try {
+            await prev;
+          } catch {
+            // Continue after previous sync completes
+          }
         }
-      } else if (result.status === "pushed" || result.status === "up_to_date") {
-        setSyncState("synced");
-        setLastSyncedAt(result.updatedAt ?? new Date().toISOString());
-        setSyncMessage(result.message ?? null);
-      } else if (result.status === "skipped") {
-        setSyncState("offline");
-        setSyncMessage(result.message ?? null);
-      } else {
-        setSyncState("error");
-        setSyncMessage(result.message ?? null);
+        if (currentUserIdRef.current && currentUserIdRef.current !== userId) {
+          return {
+            status: "skipped",
+            message: "Sesi akun berubah; sinkronisasi dibatalkan.",
+          };
+        }
+        setSyncState("syncing");
+        const result = await syncWithCloud(userId, { forceDirection: direction });
+        if (result.status === "pulled") {
+          setSyncState("synced");
+          setLastSyncedAt(result.updatedAt ?? new Date().toISOString());
+          setSyncMessage(result.message ?? null);
+          if (onCloudPulledRef.current) {
+            await onCloudPulledRef.current();
+          }
+        } else if (result.status === "pushed" || result.status === "up_to_date") {
+          setSyncState("synced");
+          setLastSyncedAt(result.updatedAt ?? new Date().toISOString());
+          setSyncMessage(result.message ?? null);
+        } else if (result.status === "skipped") {
+          setSyncState("offline");
+          setSyncMessage(result.message ?? null);
+        } else {
+          setSyncState("error");
+          setSyncMessage(result.message ?? null);
+        }
+        return result;
+      })();
+
+      syncChainRef.current = task;
+      try {
+        return await task;
+      } finally {
+        if (syncChainRef.current === task) {
+          syncChainRef.current = null;
+        }
       }
-      return result;
     },
     []
   );
@@ -382,6 +413,11 @@ export function AuthProvider({ children, onCloudPulled }: AuthProviderProps) {
   }, []);
 
   const signOut = useCallback(async () => {
+    if (pushTimerRef.current) {
+      window.clearTimeout(pushTimerRef.current);
+      pushTimerRef.current = null;
+    }
+    currentUserIdRef.current = null;
     const supabase = createSupabaseBrowserClient();
     if (!supabase) return;
     await supabase.auth.signOut();
@@ -404,12 +440,16 @@ export function AuthProvider({ children, onCloudPulled }: AuthProviderProps) {
 
   const notifyLocalChange = useCallback(() => {
     touchLocalUpdatedAt();
-    if (!user) return;
+    const uid = user?.id;
+    if (!uid) return;
     if (pushTimerRef.current) {
       window.clearTimeout(pushTimerRef.current);
     }
     pushTimerRef.current = window.setTimeout(() => {
-      void runSync(user.id, "push");
+      pushTimerRef.current = null;
+      if (currentUserIdRef.current === uid) {
+        void runSync(uid, "push");
+      }
     }, 1800);
   }, [user, runSync]);
 

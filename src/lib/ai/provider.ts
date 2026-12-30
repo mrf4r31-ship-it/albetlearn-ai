@@ -725,3 +725,73 @@ export async function getAIProviderStatus(): Promise<AIProviderStatus> {
     supportsVision: true,
   };
 }
+
+/**
+ * Returns ALL configured Gemini API keys (comma-separated env keys + Tier-1
+ * Supabase pool keys) for seamless multi-key rotation on 429 rate limits.
+ */
+export async function getAllGeminiApiKeys(): Promise<string[]> {
+  const keys = new Set<string>(
+    splitEnvKeys(
+      readRuntimeEnv("GOOGLE_GENERATIVE_AI_API_KEYS"),
+      readRuntimeEnv("GOOGLE_GENERATIVE_AI_API_KEY"),
+      readRuntimeEnv("GEMINI_API_KEY"),
+      readRuntimeEnv("GOOGLE_API_KEY")
+    )
+  );
+
+  try {
+    const supabase = createSupabaseAdminClient();
+    if (supabase) {
+      const nowIso = new Date().toISOString();
+      const { data } = await supabase
+        .from("ai_provider_keys")
+        .select("api_key, provider, is_active, cooldown_until, priority")
+        .in("provider", ["gemini", "google"])
+        .eq("is_active", true)
+        .order("priority", { ascending: true })
+        .limit(10);
+      for (const row of (data ?? []) as {
+        api_key?: string;
+        cooldown_until?: string | null;
+      }[]) {
+        if (row.cooldown_until && row.cooldown_until > nowIso) continue;
+        const k = cleanEnv(row.api_key);
+        if (k) keys.add(k);
+      }
+    }
+  } catch {
+    // Ignore Supabase lookup failure; env keys still work
+  }
+
+  return Array.from(keys);
+}
+
+/**
+ * Fast Gemini API key resolver (checks runtime env immediately in 0ms,
+ * falls back to Tier-1 Supabase pool only if env is absent).
+ */
+export async function getPrimaryGeminiApiKey(): Promise<string | null> {
+  const envKeys = splitEnvKeys(
+    readRuntimeEnv("GOOGLE_GENERATIVE_AI_API_KEYS"),
+    readRuntimeEnv("GOOGLE_GENERATIVE_AI_API_KEY"),
+    readRuntimeEnv("GEMINI_API_KEY"),
+    readRuntimeEnv("GOOGLE_API_KEY")
+  );
+  if (envKeys.length > 0) return envKeys[0];
+
+  const all = await getAllGeminiApiKeys();
+  return all[0] ?? null;
+}
+
+/**
+ * Resolves the single fastest streaming model candidate with zero blocking
+ * overhead when env keys are configured (ideal for <500ms voice chat TTFT).
+ */
+export async function getFastStreamingCandidate(): Promise<ResolvedCandidate | null> {
+  const tier2 = loadTier2EnvCandidates(false);
+  if (tier2.length > 0) return tier2[0];
+  const tier1 = await loadTier1PoolCandidates(false);
+  if (tier1.length > 0) return tier1[0];
+  return probeTier3OllamaCandidate();
+}

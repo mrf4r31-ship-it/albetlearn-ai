@@ -262,11 +262,12 @@ export async function POST(req: Request) {
     const routed = await executeWithAutoConnectAI<OfflineQuizItem[]>({
       hasImage: false,
       quotaAllowed: actor.allowed,
-      task: async (candidate) => {
+      task: async (candidate, abortSignal) => {
         const accumulated: OfflineQuizItem[] = [];
         const seenQuestions = new Set(
           existingQuestions.map((q) => q.trim().toLowerCase())
         );
+        const seenIds = new Set<string>();
 
         for (let bIdx = 0; bIdx < batchSizes.length; bIdx++) {
           const batchCount = batchSizes[bIdx];
@@ -289,7 +290,7 @@ export async function POST(req: Request) {
           const { object } = await generateObject({
             model: candidate.model,
             maxRetries: 0,
-            abortSignal: AbortSignal.timeout(20_000),
+            abortSignal,
             schema: QuizBatchOutputSchema,
             schemaName: "AlbetLearnQuizBatch",
             schemaDescription: `Tepat ${batchCount} soal diagnosis baru dengan field difficulty ('easy' | 'medium' | 'hard').`,
@@ -310,8 +311,17 @@ export async function POST(req: Request) {
               rawQ.difficulty ??
               defaultDifficultyForNode(difficulty, matchedNode.masteryScore);
 
+            const baseId =
+              rawQ.id.trim() || `ai-quiz-${Date.now()}-${accumulated.length + 1}`;
+            let uniqueId = baseId;
+            let suffix = 2;
+            while (seenIds.has(uniqueId)) {
+              uniqueId = `${baseId}-b${bIdx + 1}-${suffix++}`;
+            }
+            seenIds.add(uniqueId);
+
             accumulated.push({
-              id: rawQ.id.trim() || `ai-quiz-${Date.now()}-${accumulated.length + 1}`,
+              id: uniqueId,
               nodeId: matchedNode.id,
               type: rawQ.type,
               difficulty: resolvedDiff,

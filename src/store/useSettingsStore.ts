@@ -27,8 +27,9 @@ export type QuizOrder = "interleaved" | "berurutan";
 export type FeedbackTiming = "instan" | "akhir_sesi";
 export type FeynmanVoiceLang = "id-ID" | "en-US";
 export type RubricStrictness = "longgar" | "standar" | "ketat";
-export type ThemeMode = "dark" | "amoled" | "light";
+export type ThemeMode = "dark" | "light" | "system" | "amoled";
 export type TextSize = "sm" | "md" | "lg";
+export type DailyGoalMinutes = 5 | 15 | 30;
 
 export interface LearningModesSettings {
   graph: boolean;
@@ -75,6 +76,7 @@ export interface SessionSettings {
 export interface AppearanceSettings {
   theme: ThemeMode;
   textSize: TextSize;
+  dailyGoalMinutes: DailyGoalMinutes;
   zenMode: boolean;
   reducedMotion: boolean;
   soundEnabled: boolean;
@@ -185,6 +187,7 @@ export interface PresetDefinition {
 export const DEFAULT_APPEARANCE: AppearanceSettings = {
   theme: "dark",
   textSize: "md",
+  dailyGoalMinutes: 15,
   zenMode: false,
   reducedMotion: false,
   soundEnabled: true,

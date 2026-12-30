@@ -32,6 +32,9 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { useSettingsStore } from "@/store/useSettingsStore";
+import { APP_INFO } from "@/lib/appInfo";
+import { InstagramIcon } from "@/components/common/InstagramIcon";
+import { TikTokIcon } from "@/components/common/TikTokIcon";
 import { LiveWorkspacePreview } from "@/components/landing/LiveWorkspacePreview";
 
 interface DemoTutorMessage {
@@ -223,13 +226,19 @@ export function LandingShowcase({
     if (!q) return;
     msgSeqRef.current += 1;
     const seq = msgSeqRef.current;
+    const isCreatorQ =
+      /(siapa.*(buat|bikin|cipta|develop|pengembang|pembuat|pencipta|founder|owner)|yang (nyiptain|menciptakan|bikin|buat)|creator|developer|instagram|\big\b|tiktok|sosmed|sosial media)/i.test(
+        q
+      );
     setTutorMessages((prev) => [
       ...prev.slice(-2),
       { id: `u_${seq}`, role: "user", text: q },
       {
         id: `a_${seq}`,
         role: "assistant",
-        text: `Inti jawaban untuk "${q}": Hubungkan definisi dasarnya dengan 1 contoh kasus, lalu uji lewat Active Recall agar tersimpan permanen di memori jangka panjang.`,
+        text: isCreatorQ
+          ? `AlbetLearn.ai diciptakan dan dikembangkan oleh ${APP_INFO.developer} (${APP_INFO.role}). Ikuti sosmed resmi developer di Instagram ${APP_INFO.instagram.handle} (${APP_INFO.instagram.url}) & TikTok ${APP_INFO.tiktok.handle} (${APP_INFO.tiktok.url}).`
+          : `Inti jawaban untuk "${q}": Hubungkan definisi dasarnya dengan 1 contoh kasus, lalu uji lewat Active Recall agar tersimpan permanen di memori jangka panjang.`,
       },
     ]);
     setTutorInput("");
@@ -255,7 +264,7 @@ export function LandingShowcase({
     <div className="min-h-dvh w-full bg-[var(--surface-bg)] text-[var(--text-primary)]">
       {/* Floating Pill Navbar */}
       <header className="sticky top-0 z-40 px-4 pt-3 pb-2 sm:px-6">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)]/90 px-4 py-2.5 shadow-lg shadow-black/20 backdrop-blur-md">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 sm:gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)]/90 px-3 py-2.5 sm:px-4 shadow-lg shadow-black/20 backdrop-blur-md">
           <a
             href="#top"
             className="flex items-center gap-2.5 min-w-0 text-left"
@@ -326,9 +335,12 @@ export function LandingShowcase({
             <button
               type="button"
               onClick={onStartLearning}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--accent-bg)] bg-[var(--accent-bg)] px-3.5 py-2 text-xs font-bold text-[var(--accent-fg)] shadow-sm transition-opacity hover:opacity-90"
+              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-[var(--accent-bg)] bg-[var(--accent-bg)] px-3 py-2 sm:px-3.5 text-xs font-bold text-[var(--accent-fg)] shadow-sm transition-opacity hover:opacity-90"
             >
-              <span>
+              <span className="sm:hidden">
+                {moduleCount > 0 ? "Lanjut" : "Mulai"}
+              </span>
+              <span className="hidden sm:inline">
                 {moduleCount > 0 ? "Lanjut Belajar" : "Mulai Belajar Gratis"}
               </span>
               <ArrowRight className="h-3.5 w-3.5" />
@@ -361,6 +373,35 @@ export function LandingShowcase({
             langsung memecahnya menjadi Peta Konsep FIRe, Active Recall FSRS,
             Kuis Adaptif HOTS, Tutor Feynman, dan Drill Cram H-1.
           </p>
+
+          <div className="mt-3 flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1.5 text-xs font-medium text-[var(--text-secondary)]">
+            <span>
+              Developer:{" "}
+              <strong className="font-extrabold text-[var(--text-primary)] underline decoration-[#38BDF8] decoration-2 underline-offset-4">
+                {APP_INFO.developer}
+              </strong>
+            </span>
+            <a
+              href={APP_INFO.instagram.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label={`Instagram ${APP_INFO.developer} (${APP_INFO.instagram.handle})`}
+              className="inline-flex items-center gap-1.5 rounded-full border border-pink-400/40 bg-[var(--surface-panel)]/90 px-2.5 py-0.5 text-[11px] font-semibold text-[var(--text-primary)] transition-colors hover:border-pink-400 hover:text-pink-300"
+            >
+              <InstagramIcon className="h-3 w-3 text-pink-400" />
+              <span>{APP_INFO.instagram.handle}</span>
+            </a>
+            <a
+              href={APP_INFO.tiktok.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label={`TikTok ${APP_INFO.developer} (${APP_INFO.tiktok.handle})`}
+              className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-strong)] bg-[var(--surface-panel)]/90 px-2.5 py-0.5 text-[11px] font-semibold text-[var(--text-primary)] transition-colors hover:border-[#38BDF8] hover:text-[#38BDF8]"
+            >
+              <TikTokIcon className="h-3 w-3" />
+              <span>{APP_INFO.tiktok.handle}</span>
+            </a>
+          </div>
 
           <div className="mt-8 flex flex-col items-center justify-center gap-3 sm:flex-row">
             <button
@@ -1021,14 +1062,41 @@ export function LandingShowcase({
         </div>
 
         <footer className="mx-auto mt-10 flex max-w-6xl flex-col items-center justify-between gap-3 border-t border-[var(--border-subtle)] pt-6 text-xs text-[var(--text-muted)] sm:flex-row">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-center sm:justify-start sm:text-left">
             <BrainCircuit className="h-4 w-4 text-[var(--highlight)]" />
             <span className="font-bold text-[var(--text-primary)]">
-              AlbetLearn.ai
+              {APP_INFO.name}
             </span>
-            <span>· Adaptive Offline-First AI Learning</span>
+            <span>· {APP_INFO.tagline}</span>
+            <span className="hidden sm:inline">·</span>
+            <span>
+              Diciptakan &amp; dikembangkan oleh{" "}
+              <strong className="font-extrabold text-[var(--text-primary)] underline decoration-[#38BDF8] decoration-2 underline-offset-4">
+                {APP_INFO.developer}
+              </strong>
+            </span>
           </div>
-          <div className="flex items-center gap-4">
+          <div className="flex flex-wrap items-center justify-center gap-3">
+            <a
+              href={APP_INFO.instagram.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label={`Instagram ${APP_INFO.developer} (${APP_INFO.instagram.handle})`}
+              className="inline-flex items-center gap-1.5 rounded-full border border-pink-400/35 bg-[var(--surface-panel)] px-2.5 py-1 font-semibold text-[var(--text-secondary)] transition-colors hover:border-pink-400 hover:text-[var(--text-primary)]"
+            >
+              <InstagramIcon className="h-3.5 w-3.5 text-pink-400" />
+              <span>{APP_INFO.instagram.handle}</span>
+            </a>
+            <a
+              href={APP_INFO.tiktok.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label={`TikTok ${APP_INFO.developer} (${APP_INFO.tiktok.handle})`}
+              className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2.5 py-1 font-semibold text-[var(--text-secondary)] transition-colors hover:border-[#38BDF8]/60 hover:text-[var(--text-primary)]"
+            >
+              <TikTokIcon className="h-3.5 w-3.5" />
+              <span>{APP_INFO.tiktok.handle}</span>
+            </a>
             <a href="#fitur" className="hover:text-[var(--text-primary)]">
               Fitur
             </a>

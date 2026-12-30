@@ -1,8 +1,15 @@
 import type { Metadata, Viewport } from "next";
+import { APP_INFO } from "@/lib/appInfo";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  applicationName: "AlbetLearn.ai",
+  applicationName: APP_INFO.name,
+  authors: [
+    { name: APP_INFO.developer, url: APP_INFO.instagram.url },
+    { name: APP_INFO.developer, url: APP_INFO.tiktok.url },
+  ],
+  creator: APP_INFO.developer,
+  publisher: APP_INFO.developer,
   title: {
     default: "AlbetLearn.ai — Adaptive Offline-First Learning",
     template: "%s · AlbetLearn.ai",

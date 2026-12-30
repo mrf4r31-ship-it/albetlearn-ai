@@ -7,11 +7,12 @@ html[data-theme="dark"] {
   --surface-panel: #0c1730;
   --surface-elevated: #132347;
   --surface-hover: #1b3160;
-  --border-subtle: #1e3460;
-  --border-strong: #2e4d8a;
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(148, 163, 184, 0.22);
+  --divider-subtle: rgba(255, 255, 255, 0.06);
   --text-primary: #f1f5f9;
-  --text-secondary: #94a3b8;
-  --text-muted: #7b91b0;
+  --text-secondary: #cbd5e1;
+  --text-muted: #94a3b8;
   --accent-bg: #2563eb;
   --accent-fg: #f8fafc;
   --accent-hover: #1d4ed8;
@@ -28,11 +29,12 @@ html[data-theme="amoled"] {
   --surface-panel: #070e20;
   --surface-elevated: #0d1936;
   --surface-hover: #14264f;
-  --border-subtle: #172a50;
-  --border-strong: #27437a;
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(148, 163, 184, 0.2);
+  --divider-subtle: rgba(255, 255, 255, 0.06);
   --text-primary: #f8fafc;
-  --text-secondary: #a5b4ce;
-  --text-muted: #7c90b2;
+  --text-secondary: #cbd5e1;
+  --text-muted: #94a3b8;
   --accent-bg: #2563eb;
   --accent-fg: #ffffff;
   --accent-hover: #1d4ed8;
@@ -47,19 +49,20 @@ html[data-theme="amoled"] {
 html[data-theme="light"] {
   --surface-bg: #f4f8ff;
   --surface-panel: #ffffff;
-  --surface-elevated: #e8f0fe;
-  --surface-hover: #dce8fc;
-  --border-subtle: #cbd9f2;
-  --border-strong: #0f2a6b;
+  --surface-elevated: #edf3fe;
+  --surface-hover: #e1ebfc;
+  --border-subtle: rgba(15, 42, 107, 0.1);
+  --border-strong: rgba(15, 42, 107, 0.22);
+  --divider-subtle: rgba(15, 42, 107, 0.08);
   --text-primary: #0b1733;
   --text-secondary: #334a75;
   --text-muted: #4b638f;
-  --accent-bg: #0f2a6b;
+  --accent-bg: #2563eb;
   --accent-fg: #ffffff;
-  --accent-hover: #173a8a;
+  --accent-hover: #1d4ed8;
   --highlight: #2563eb;
   --highlight-soft: rgba(37, 99, 235, 0.1);
-  --accent-soft: rgba(15, 42, 107, 0.1);
+  --accent-soft: rgba(37, 99, 235, 0.1);
   --status-ok: #15803d;
   --status-warn: #b45309;
   color-scheme: light;
@@ -79,6 +82,7 @@ html[data-text-size="lg"] {
 
 html {
   scroll-behavior: smooth;
+  overflow-x: clip;
 }
 
 html[data-reduced-motion="true"] *,
@@ -100,6 +104,16 @@ html[data-reduced-motion="true"] *::after {
 body {
   background-color: var(--surface-bg);
   color: var(--text-primary);
+  overflow-x: clip;
+}
+
+.albet-no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.albet-no-scrollbar::-webkit-scrollbar {
+  display: none;
 }
 
 /* Custom high-contrast Deep Navy range slider */
@@ -162,9 +176,24 @@ input[type="range"].albet-slider::-moz-range-thumb {
 }
 
 /* Deep Navy high-contrast syntax highlighting & KaTeX tweaks */
+.albet-markdown {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
 .albet-markdown .katex-display {
   overflow-x: auto;
+  overflow-y: hidden;
+  max-width: 100%;
   padding: 0.5rem 0;
+}
+
+.albet-markdown .katex {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  vertical-align: middle;
 }
 
 .albet-markdown .hljs-keyword,
@@ -216,45 +245,173 @@ html[data-theme="light"] .navy-hero-glow {
 }
 
 /* ============================================================
-   AlbetLearn.ai Clean Game UI System (Tactile RPG / Arcade HUD)
+   AlbetLearn.ai Clean Game UI System (Anime-RPG / Tactical HUD)
    ============================================================ */
 
 .game-stage-bg {
   background-image:
-    radial-gradient(60% 38% at 50% -8%, rgba(37, 99, 235, 0.12), transparent 70%),
-    radial-gradient(35% 28% at 92% 10%, rgba(56, 189, 248, 0.06), transparent 68%),
-    radial-gradient(rgba(56, 189, 248, 0.045) 1px, transparent 1px);
-  background-size: 100% 100%, 100% 100%, 28px 28px;
+    radial-gradient(68% 42% at 50% -10%, rgba(37, 99, 235, 0.16), transparent 72%),
+    radial-gradient(38% 30% at 92% 8%, rgba(56, 189, 248, 0.085), transparent 68%),
+    radial-gradient(32% 26% at 8% 88%, rgba(37, 99, 235, 0.07), transparent 70%),
+    radial-gradient(rgba(56, 189, 248, 0.05) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 100% 100%, 26px 26px;
 }
 
 html[data-theme="light"] .game-stage-bg {
   background-image:
-    radial-gradient(60% 38% at 50% -8%, rgba(37, 99, 235, 0.06), transparent 70%),
-    radial-gradient(rgba(15, 42, 107, 0.04) 1px, transparent 1px);
-  background-size: 100% 100%, 28px 28px;
+    radial-gradient(65% 40% at 50% -10%, rgba(37, 99, 235, 0.08), transparent 70%),
+    radial-gradient(rgba(15, 42, 107, 0.045) 1px, transparent 1px);
+  background-size: 100% 100%, 26px 26px;
+}
+
+/* Sleek Beveled Game HUD Panel (clean glass-navy feel, zero clutter) */
+.game-hud-panel {
+  position: relative;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--surface-elevated) 55%, var(--surface-panel)) 0%,
+    var(--surface-panel) 100%
+  );
+  border: 1px solid var(--border-subtle);
+  box-shadow:
+    inset 0 1px 0 rgba(186, 230, 253, 0.11),
+    0 10px 26px -16px rgba(2, 6, 23, 0.72);
+}
+
+html[data-theme="light"] .game-hud-panel {
+  background: linear-gradient(180deg, #ffffff 0%, #f8fbff 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 8px 22px -14px rgba(15, 42, 107, 0.14);
+}
+
+/* Hero Mission Banner with subtle RPG horizon sheen & crisp corner ticks */
+.game-hero-banner {
+  position: relative;
+  overflow: hidden;
+  background:
+    radial-gradient(75% 110% at 92% 0%, rgba(56, 189, 248, 0.16), transparent 62%),
+    radial-gradient(55% 95% at 8% 100%, rgba(37, 99, 235, 0.16), transparent 65%),
+    linear-gradient(160deg, var(--surface-elevated) 0%, var(--surface-panel) 65%);
+  border: 1px solid rgba(56, 189, 248, 0.24);
+  box-shadow:
+    inset 0 1px 0 rgba(186, 230, 253, 0.2),
+    0 16px 36px -18px rgba(2, 6, 23, 0.85);
+}
+
+.game-hero-banner::before,
+.game-hero-banner::after {
+  content: "";
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  pointer-events: none;
+  border-color: rgba(56, 189, 248, 0.55);
+}
+
+.game-hero-banner::before {
+  top: 10px;
+  left: 10px;
+  border-top: 2px solid rgba(56, 189, 248, 0.5);
+  border-left: 2px solid rgba(56, 189, 248, 0.5);
+  border-top-left-radius: 4px;
+}
+
+.game-hero-banner::after {
+  bottom: 10px;
+  right: 10px;
+  border-bottom: 2px solid rgba(56, 189, 248, 0.4);
+  border-right: 2px solid rgba(56, 189, 248, 0.4);
+  border-bottom-right-radius: 4px;
+}
+
+html[data-theme="light"] .game-hero-banner {
+  background:
+    radial-gradient(75% 110% at 92% 0%, rgba(56, 189, 248, 0.14), transparent 62%),
+    radial-gradient(55% 95% at 8% 100%, rgba(37, 99, 235, 0.1), transparent 65%),
+    linear-gradient(160deg, #ffffff 0%, #eff5ff 70%);
+  border-color: rgba(37, 99, 235, 0.24);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 12px 28px -14px rgba(15, 42, 107, 0.16);
+}
+
+/* Interactive Game Stage / Quest Card */
+.game-stage-card {
+  position: relative;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--surface-elevated) 42%, var(--surface-bg)) 0%,
+    color-mix(in srgb, var(--surface-panel) 88%, var(--surface-bg)) 100%
+  );
+  border: 1px solid var(--border-subtle);
+  box-shadow:
+    inset 0 1px 0 rgba(186, 230, 253, 0.08),
+    0 4px 14px -10px rgba(2, 6, 23, 0.6);
+  transition: transform 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.game-stage-card:hover {
+  transform: translateY(-2px);
+  border-color: rgba(56, 189, 248, 0.42);
+  box-shadow:
+    inset 0 1px 0 rgba(186, 230, 253, 0.18),
+    0 10px 24px -12px rgba(37, 99, 235, 0.35);
+}
+
+html[data-theme="light"] .game-stage-card {
+  background: linear-gradient(180deg, #ffffff 0%, #f5f9ff 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 4px 12px -8px rgba(15, 42, 107, 0.12);
+}
+
+/* Recessed Game HUD Tab Tray */
+.game-tab-tray {
+  background: color-mix(in srgb, var(--surface-bg) 78%, var(--surface-panel));
+  border: 1px solid var(--border-subtle);
+  box-shadow: inset 0 2px 6px rgba(2, 6, 23, 0.32);
+}
+
+html[data-theme="light"] .game-tab-tray {
+  background: #eaf1fd;
+  box-shadow: inset 0 1px 3px rgba(15, 42, 107, 0.08);
+}
+
+.game-tab-active {
+  background: linear-gradient(180deg, #3b82f6 0%, #2563eb 100%);
+  color: #ffffff;
+  border: 1px solid rgba(147, 197, 253, 0.45);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    0 4px 12px -4px rgba(37, 99, 235, 0.55);
+}
+
+/* Compact Game Resource Pill (Top HUD) */
+.game-hud-pill {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--surface-elevated) 70%, var(--surface-panel)) 0%,
+    var(--surface-panel) 100%
+  );
+  border: 1px solid var(--border-subtle);
+  box-shadow: inset 0 1px 0 rgba(186, 230, 253, 0.1);
+}
+
+/* Glowing RPG Progress Gauge */
+.game-progress-track {
+  background: color-mix(in srgb, var(--surface-bg) 82%, transparent);
+  border: 1px solid var(--border-subtle);
+  box-shadow: inset 0 1px 3px rgba(2, 6, 23, 0.45);
 }
 
 .game-hud-card {
   position: relative;
-  background-image: linear-gradient(
-    180deg,
-    rgba(255, 255, 255, 0.025) 0%,
-    rgba(255, 255, 255, 0) 45%
-  );
-  box-shadow:
-    inset 0 1px 0 rgba(148, 163, 184, 0.1),
-    0 8px 22px -12px rgba(2, 6, 23, 0.45);
+  box-shadow: 0 8px 24px -16px rgba(2, 6, 23, 0.5);
 }
 
 html[data-theme="light"] .game-hud-card {
-  background-image: linear-gradient(
-    180deg,
-    rgba(255, 255, 255, 0.9) 0%,
-    rgba(244, 248, 255, 0.45) 100%
-  );
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.9),
-    0 8px 22px -10px rgba(15, 42, 107, 0.16);
+  box-shadow: 0 6px 20px -14px rgba(15, 42, 107, 0.14);
 }
 
 /* Tactile 3D Pushable Game Buttons */

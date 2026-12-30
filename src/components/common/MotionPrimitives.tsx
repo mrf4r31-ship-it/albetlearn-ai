@@ -158,67 +158,6 @@ export function AnimatedProgressBar({
 }
 
 /**
- * Compact SVG elastic progress ring for Daily Quests & Mastery displays.
- */
-export function AnimatedProgressRing({
-  percent,
-  size = 44,
-  strokeWidth = 4,
-  label,
-}: {
-  percent: number;
-  size?: number;
-  strokeWidth?: number;
-  label?: string;
-}) {
-  const reducedMotion = useSettingsStore((s) => s.appearance.reducedMotion);
-  const clamped = Math.max(0, Math.min(100, percent));
-  const radius = (size - strokeWidth) / 2;
-  const circumference = 2 * Math.PI * radius;
-  const dashOffset = circumference - (clamped / 100) * circumference;
-
-  return (
-    <div
-      className="relative inline-flex items-center justify-center shrink-0"
-      style={{ width: size, height: size }}
-    >
-      <svg width={size} height={size} className="-rotate-90">
-        <circle
-          cx={size / 2}
-          cy={size / 2}
-          r={radius}
-          fill="none"
-          stroke="var(--border-subtle)"
-          strokeWidth={strokeWidth}
-        />
-        <motion.circle
-          cx={size / 2}
-          cy={size / 2}
-          r={radius}
-          fill="none"
-          stroke="#38BDF8"
-          strokeWidth={strokeWidth}
-          strokeLinecap="round"
-          strokeDasharray={circumference}
-          initial={false}
-          animate={{ strokeDashoffset: dashOffset }}
-          transition={
-            reducedMotion
-              ? { duration: 0.05 }
-              : { type: "spring", stiffness: 180, damping: 22 }
-          }
-        />
-      </svg>
-      {label && (
-        <span className="absolute font-mono text-[10px] font-extrabold text-[var(--text-primary)]">
-          {label}
-        </span>
-      )}
-    </div>
-  );
-}
-
-/**
  * Clean cyan-glowing Combo Multiplier badge (x1 to x4) with subtle pulse on combo gain.
  */
 export function ComboBadge({

@@ -89,7 +89,8 @@ function smartTruncateDocumentText(
 
 function buildSystemPrompt(
   settings: IngestSettings,
-  subjectInstruction?: string
+  subjectInstruction?: string,
+  isTopicGenerator?: boolean
 ): string {
   const { extraction, learningModes, cognitive } = settings;
 
@@ -164,7 +165,9 @@ function buildSystemPrompt(
       : "- Mode Interleaved Quiz sedang nonaktif: kembalikan quizzes sebagai array kosong [].",
     "- Selalu sertakan cramSummary (ringkasan kilat H-1 berupa poin-poin padat siap hafal) dan minimal 2 mnemonics yang benar-benar membantu daya ingat.",
     "- Pastikan semua nodeId di flashcards dan quizzes, serta source/target di edges, merujuk persis pada id yang ada di nodes.",
-    "- Jangan pernah mengarang fakta di luar konteks materi jika materi sudah spesifik; tetap setia pada sumber.",
+    isTopicGenerator
+      ? "- MODE KURIKULUM DARI TOPIK: Pengguna ingin mempelajari topik dari awal tanpa dokumen sumber. Susun materi kurikulum yang akurat secara ilmiah, runtut dari dasar ke lanjutan, lengkap dengan rumus/contoh konkret, miskonsepsi umum, flashcard atomik, soal kuis bertingkat, lembar cram H-1, dan mnemonik yang kuat."
+      : "- Jangan pernah mengarang fakta di luar konteks materi jika materi sudah spesifik; tetap setia pada sumber.",
   ]
     .filter(Boolean)
     .join("\n");
@@ -216,6 +219,7 @@ export async function POST(req: Request) {
       imageDataUrls,
       imageMimeType,
       pageRangeLabel,
+      isTopicGenerator,
       settings,
     } = parsedReq.data;
 
@@ -243,16 +247,23 @@ export async function POST(req: Request) {
       ? smartTruncateDocumentText(textContent, MAX_INPUT_CHARS)
       : { text: "", truncated: false };
 
+    const imageFingerprint = allImages
+      .map((img) => {
+        const len = img.length;
+        const mid = Math.max(0, Math.floor(len / 2) - 512);
+        return `${len}:${img.slice(0, 512)}:${img.slice(mid, mid + 512)}:${img.slice(-512)}`;
+      })
+      .join("|");
+
     const cacheKey = computeAiCacheKey([
       actor.userId || "guest",
-      clippedText ||
-        allImages.map((img) => img.slice(0, 2000)).join("|") ||
-        sourceName ||
-        "",
+      clippedText || sourceName || "",
+      imageFingerprint,
       JSON.stringify(settings.extraction),
       JSON.stringify(settings.learningModes),
       JSON.stringify(settings.session ?? {}),
       subjectDomain,
+      isTopicGenerator ? "topic" : "doc",
     ]);
 
     // Check cache first: hit does not call LLM and does not deduct quota
@@ -274,7 +285,11 @@ export async function POST(req: Request) {
       }
     }
 
-    const systemPrompt = buildSystemPrompt(settings, subjectInstruction);
+    const systemPrompt = buildSystemPrompt(
+      settings,
+      subjectInstruction,
+      isTopicGenerator
+    );
     const headerNote = [
       sourceName
         ? `Sumber file: ${sourceName} (${sourceType.toUpperCase()})`
@@ -316,6 +331,11 @@ export async function POST(req: Request) {
           mediaType: inferredMime,
         });
       }
+    } else if (isTopicGenerator) {
+      userContentParts.push({
+        type: "text",
+        text: `${headerNote}\n\nRancang dan susun modul pembelajaran lengkap dari awal secara akurat dan terstruktur berdasarkan permintaan topik berikut:\n\n---\n${clippedText}\n---`,
+      });
     } else {
       userContentParts.push({
         type: "text",

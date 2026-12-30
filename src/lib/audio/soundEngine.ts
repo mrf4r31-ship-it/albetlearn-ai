@@ -235,3 +235,30 @@ export function playTimerTick(): void {
     { freq: 1120, endFreq: 860, type: "sine", duration: 0.025, gain: 0.3 },
   ]);
 }
+
+/** Golden critical strike chime for Yakin Critical Hit / Boss Critical */
+export function playCriticalHit(): void {
+  playToneSteps([
+    { freq: 587.33, endFreq: 880, type: "triangle", startOffset: 0, duration: 0.09, gain: 0.72 },
+    { freq: 880, type: "sine", startOffset: 0.04, duration: 0.14, gain: 0.68 },
+    { freq: 1174.66, type: "triangle", startOffset: 0.09, duration: 0.18, gain: 0.52 },
+  ]);
+}
+
+/** Resonant shield crack sound for Yakin Recoil (-1 Focus Shield) */
+export function playShieldRecoil(): void {
+  playToneSteps([
+    { freq: 240, endFreq: 110, type: "sawtooth", startOffset: 0, duration: 0.14, gain: 0.42 },
+    { freq: 160, endFreq: 92, type: "triangle", startOffset: 0.05, duration: 0.16, gain: 0.5 },
+  ]);
+}
+
+/** Delicate rising crystal chime as Blurting concept crystals ignite live */
+export function playCrystalChime(crystalIndex = 0): void {
+  const idx = Math.max(0, crystalIndex) % PENTATONIC_HZ.length;
+  const freq = PENTATONIC_HZ[idx] * 1.25;
+  playToneSteps([
+    { freq, type: "sine", duration: 0.11, gain: 0.42 },
+    { freq: freq * 1.5, type: "triangle", startOffset: 0.025, duration: 0.1, gain: 0.22 },
+  ]);
+}

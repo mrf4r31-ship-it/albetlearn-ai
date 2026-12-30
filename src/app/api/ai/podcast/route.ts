@@ -20,18 +20,18 @@ import {
 export const maxDuration = 60;
 
 const PodcastRequestSchema = z.object({
-  moduleTitle: z.string().min(1).max(200),
-  moduleSummary: z.string().max(4000).default(""),
+  moduleTitle: z.string().min(1).max(240),
+  moduleSummary: z.string().max(6000).default(""),
   nodes: z
     .array(
       z.object({
-        title: z.string().min(1).max(160),
-        microLesson: z.string().max(1000),
-        workedExample: z.string().max(1000).optional(),
+        title: z.string().min(1).max(240),
+        microLesson: z.string().max(2500),
+        workedExample: z.string().max(2500).optional(),
       })
     )
     .min(1)
-    .max(12),
+    .max(50),
   language: z.enum(["id", "en", "bilingual"]).optional(),
 });
 
@@ -139,10 +139,11 @@ export async function POST(req: Request) {
     const routed = await executeWithAutoConnectAI<OfflinePodcastResult>({
       hasImage: false,
       quotaAllowed: actor.allowed,
-      task: async (candidate) => {
+      task: async (candidate, abortSignal) => {
         const { object } = await generateObject({
           model: candidate.model,
           maxRetries: 0,
+          abortSignal,
           schema: PodcastOutputSchema,
           schemaName: "AlbetLearnPodcastScript",
           schemaDescription:

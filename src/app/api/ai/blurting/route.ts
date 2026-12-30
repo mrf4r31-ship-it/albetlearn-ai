@@ -17,17 +17,17 @@ import {
 export const maxDuration = 60;
 
 const BlurtingRequestSchema = z.object({
-  topicTitle: z.string().min(1).max(200),
+  topicTitle: z.string().min(1).max(240),
   targetNodes: z
     .array(
       z.object({
-        title: z.string().min(1).max(160),
-        microLesson: z.string().max(1000),
-        workedExample: z.string().max(1000).optional(),
+        title: z.string().min(1).max(240),
+        microLesson: z.string().max(2500),
+        workedExample: z.string().max(2500).optional(),
       })
     )
     .min(1)
-    .max(12),
+    .max(50),
   userText: z.string().min(10).max(8000),
   language: z.enum(["id", "en", "bilingual"]).optional(),
 });
@@ -89,10 +89,11 @@ export async function POST(req: Request) {
       `Topik Blurting: ${topicTitle}`,
       "Konsep Referensi:",
       targetNodes
+        .slice(0, 14)
         .map(
           (n, i) =>
-            `${i + 1}. ${n.title}: ${n.microLesson}${
-              n.workedExample ? ` (Contoh: ${n.workedExample})` : ""
+            `${i + 1}. ${n.title}: ${n.microLesson.slice(0, 400)}${
+              n.workedExample ? ` (Contoh: ${n.workedExample.slice(0, 240)})` : ""
             }`
         )
         .join("\n"),
@@ -102,10 +103,11 @@ export async function POST(req: Request) {
     const routed = await executeWithAutoConnectAI<OfflineBlurtingResult>({
       hasImage: false,
       quotaAllowed: actor.allowed,
-      task: async (candidate) => {
+      task: async (candidate, abortSignal) => {
         const { object } = await generateObject({
           model: candidate.model,
           maxRetries: 0,
+          abortSignal,
           schema: BlurtingOutputSchema,
           schemaName: "AlbetLearnBlurtingEvaluation",
           schemaDescription:
