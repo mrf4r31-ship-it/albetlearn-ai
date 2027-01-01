@@ -2,7 +2,24 @@ import type { Metadata, Viewport } from "next";
 import { APP_INFO } from "@/lib/appInfo";
 import "./globals.css";
 
+function resolveMetadataBase(): URL {
+  const siteUrl = process.env.NEXT_PUBLIC_SITE_URL?.trim();
+  if (siteUrl) {
+    try {
+      return new URL(siteUrl.startsWith("http") ? siteUrl : `https://${siteUrl}`);
+    } catch {
+      // fall through
+    }
+  }
+  const prodHost = process.env.VERCEL_PROJECT_PRODUCTION_URL?.trim();
+  if (prodHost) return new URL(`https://${prodHost}`);
+  const vercelHost = process.env.VERCEL_URL?.trim();
+  if (vercelHost) return new URL(`https://${vercelHost}`);
+  return new URL("http://localhost:3000");
+}
+
 export const metadata: Metadata = {
+  metadataBase: resolveMetadataBase(),
   applicationName: APP_INFO.name,
   authors: [
     { name: APP_INFO.developer, url: APP_INFO.instagram.url },

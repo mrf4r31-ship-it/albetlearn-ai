@@ -47,6 +47,6 @@ export async function proxy(request: NextRequest) {
 
 export const config = {
   matcher: [
-    "/((?!_next/static|_next/image|_next/hmr|_next/webpack-hmr|favicon.ico|manifest.json|pdf.worker.min.mjs|icons/|companion/|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
+    "/((?!api/|_next/static|_next/image|_next/hmr|_next/webpack-hmr|favicon.ico|manifest.json|pdf.worker.min.mjs|icons/|companion/|audio/|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|mp3|wav|ogg|m4a|json|mjs|woff|woff2)$).*)",
   ],
 };

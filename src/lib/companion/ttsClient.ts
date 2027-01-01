@@ -19,9 +19,31 @@ let staticAudioMapCache: Record<string, string> | null = null;
 let staticAudioMapPromise: Promise<Record<string, string>> | null = null;
 let clientGeminiCooldownUntil = 0;
 const memoryClipCache = new Map<string, Blob>();
-const MAX_MEMORY_CLIPS = 32;
+const MAX_MEMORY_CLIPS = 36;
+// Pre-decoded AudioBuffer cache bound to Blob lifecycle -> literal 0ms decode lag on prefetched/repeated clips!
+const decodedBufferCache = new WeakMap<Blob, AudioBuffer>();
 // Deduplicate concurrent prefetch + live playback requests for the exact same clip
 const inFlightTtsRequests = new Map<string, Promise<ServerTtsResult>>();
+
+/**
+ * Pre-decodes a fetched audio Blob into a ready-to-play PCM `AudioBuffer` while
+ * the previous sentence is still speaking, eliminating the 30-90ms decode gap between chunks.
+ */
+export async function prewarmDecodedAudioBuffer(
+  ctx: AudioContext | null,
+  blob: Blob | null
+): Promise<void> {
+  if (!ctx || !blob || ctx.state === "closed" || decodedBufferCache.has(blob)) {
+    return;
+  }
+  try {
+    const rawArr = await blob.arrayBuffer();
+    const decoded = await ctx.decodeAudioData(rawArr.slice(0));
+    decodedBufferCache.set(blob, decoded);
+  } catch {
+    // Non-fatal: playback will decode on demand or fall back cleanly
+  }
+}
 
 let globalAudioToken = 0;
 let activeGlobalAudioStop: (() => void) | null = null;
@@ -91,26 +113,51 @@ interface CachedClipRecord {
   lastUsedAt: number;
 }
 
-/** Fast deterministic FNV-1a 64-bit hex hash fallback when WebCrypto is unavailable */
-function fnv1aHex(input: string): string {
+/** Fast deterministic dual-pass 96-bit hex hash (0.01ms sync, zero WebCrypto async stall) */
+function fastTtsHashHex(input: string): string {
   let h1 = 0x811c9dc5;
   let h2 = 0x01000193;
+  let h3 = 0x9e3779b9;
   for (let i = 0; i < input.length; i++) {
     const c = input.charCodeAt(i);
     h1 ^= c;
     h1 = Math.imul(h1, 0x01000193);
     h2 ^= c ^ (i & 0xff);
     h2 = Math.imul(h2, 0x85ebca6b);
+    h3 = Math.imul(h3 ^ (c + i), 0xc2b2ae35);
   }
   return (
     (h1 >>> 0).toString(16).padStart(8, "0") +
-    (h2 >>> 0).toString(16).padStart(8, "0")
+    (h2 >>> 0).toString(16).padStart(8, "0") +
+    (h3 >>> 0).toString(16).padStart(8, "0")
   );
 }
 
 /**
- * Computes a collision-resistant cache key hash from:
- * `(normalizeForSpeech(text) + provider + voice + voiceStyle + speechTone + roundedRate + roundedPitch)`
+ * Synchronous 0.01ms cache key builder for instant RAM lookup & prefetch deduplication.
+ */
+export function computeTtsCacheKeySync(params: {
+  text: string;
+  provider: string;
+  voice: string;
+  voiceStyle?: VoiceStyleMode;
+  speechTone?: SpeechTone;
+  seriousColdAnger?: boolean;
+  rate: number;
+  pitch: number;
+}): string {
+  const normalized = normalizeForSpeech(params.text);
+  const styleTag = params.voiceStyle ?? "anime_cute";
+  const toneTag = params.speechTone ?? "calm";
+  const coldTag = params.seriousColdAnger ? "cold" : "std";
+  const raw = `v15-fast|${normalized}|${params.provider}|${params.voice}|${styleTag}|${toneTag}|${coldTag}|${params.rate.toFixed(
+    2
+  )}|${params.pitch.toFixed(2)}`;
+  return `tts_${fastTtsHashHex(raw)}`;
+}
+
+/**
+ * Computes a collision-resistant cache key hash (async-compatible wrapper over 0.01ms sync hash).
  */
 export async function computeTtsCacheKey(params: {
   text: string;
@@ -122,42 +169,18 @@ export async function computeTtsCacheKey(params: {
   rate: number;
   pitch: number;
 }): Promise<string> {
-  const normalized = normalizeForSpeech(params.text);
-  const styleTag = params.voiceStyle ?? "anime_cute";
-  const toneTag = params.speechTone ?? "calm";
-  const coldTag = params.seriousColdAnger ? "cold" : "std";
-  const raw = `v14-female-only|${normalized}|${params.provider}|${params.voice}|${styleTag}|${toneTag}|${coldTag}|${params.rate.toFixed(
-    2
-  )}|${params.pitch.toFixed(2)}`;
-
-  if (
-    typeof window !== "undefined" &&
-    window.crypto?.subtle &&
-    typeof TextEncoder !== "undefined"
-  ) {
-    try {
-      const digest = await window.crypto.subtle.digest(
-        "SHA-256",
-        new TextEncoder().encode(raw)
-      );
-      const bytes = new Uint8Array(digest);
-      let hex = "";
-      for (let i = 0; i < 16; i++) {
-        hex += bytes[i].toString(16).padStart(2, "0");
-      }
-      return `tts_${hex}`;
-    } catch {
-      // Fall back to FNV-1a below
-    }
-  }
-  return `tts_${fnv1aHex(raw)}`;
+  return computeTtsCacheKeySync(params);
 }
+
+let sharedCacheDbPromise: Promise<IDBDatabase | null> | null = null;
 
 function openCacheDb(): Promise<IDBDatabase | null> {
   if (typeof window === "undefined" || !("indexedDB" in window)) {
     return Promise.resolve(null);
   }
-  return new Promise((resolve) => {
+  if (sharedCacheDbPromise) return sharedCacheDbPromise;
+
+  sharedCacheDbPromise = new Promise((resolve) => {
     try {
       const req = window.indexedDB.open(DB_NAME, 1);
       req.onupgradeneeded = () => {
@@ -167,12 +190,29 @@ function openCacheDb(): Promise<IDBDatabase | null> {
           store.createIndex("lastUsedAt", "lastUsedAt", { unique: false });
         }
       };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => resolve(null);
+      req.onsuccess = () => {
+        const db = req.result;
+        db.onclose = () => {
+          sharedCacheDbPromise = null;
+        };
+        db.onversionchange = () => {
+          try {
+            db.close();
+          } catch {}
+          sharedCacheDbPromise = null;
+        };
+        resolve(db);
+      };
+      req.onerror = () => {
+        sharedCacheDbPromise = null;
+        resolve(null);
+      };
     } catch {
+      sharedCacheDbPromise = null;
       resolve(null);
     }
   });
+  return sharedCacheDbPromise;
 }
 
 export async function readCachedTtsAudio(key: string): Promise<Blob | null> {
@@ -180,24 +220,17 @@ export async function readCachedTtsAudio(key: string): Promise<Blob | null> {
   if (!db) return null;
   try {
     const rec = await new Promise<CachedClipRecord | null>((resolve) => {
-      const tx = db.transaction(STORE_NAME, "readwrite");
+      const tx = db.transaction(STORE_NAME, "readonly");
       const store = tx.objectStore(STORE_NAME);
       const getReq = store.get(key);
       getReq.onsuccess = () => {
-        const found = (getReq.result as CachedClipRecord | undefined) ?? null;
-        if (found) {
-          found.lastUsedAt = Date.now();
-          store.put(found);
-        }
-        resolve(found);
+        resolve((getReq.result as CachedClipRecord | undefined) ?? null);
       };
       getReq.onerror = () => resolve(null);
     });
-    db.close();
     if (!rec || !rec.buffer || rec.buffer.byteLength < 128) return null;
     return new Blob([rec.buffer], { type: rec.mimeType || "audio/mpeg" });
   } catch {
-    db.close();
     return null;
   }
 }
@@ -226,7 +259,7 @@ export async function writeCachedTtsAudio(
       const store = tx.objectStore(STORE_NAME);
       store.put(record);
 
-      // Trim oldest LRU entries when exceeding MAX_CACHED_CLIPS (~140 clips)
+      // Trim oldest LRU entries when exceeding MAX_CACHED_CLIPS (~120 clips)
       const countReq = store.count();
       countReq.onsuccess = () => {
         const excess = countReq.result - MAX_CACHED_CLIPS;
@@ -250,8 +283,6 @@ export async function writeCachedTtsAudio(
     });
   } catch {
     // Ignore IndexedDB quota errors silently
-  } finally {
-    db.close();
   }
 }
 
@@ -275,12 +306,11 @@ export async function getTtsCacheStats(): Promise<{
     };
   } catch {
     return { count: 0, totalKb: 0 };
-  } finally {
-    db.close();
   }
 }
 
 export async function clearTtsAudioCache(): Promise<void> {
+  memoryClipCache.clear();
   const db = await openCacheDb();
   if (!db) return;
   try {
@@ -292,8 +322,6 @@ export async function clearTtsAudioCache(): Promise<void> {
     });
   } catch {
     // Ignore
-  } finally {
-    db.close();
   }
 }
 
@@ -353,6 +381,52 @@ export async function resolveServerTtsAudio(params: {
   const normalized = humanizeIndonesianTTS(text, 640) || normalizeForSpeech(text, 620);
   const resolvedVibe = resolveVoiceVibePreset(preset, tone);
 
+  const cleanLocalUrl = localTtsUrl?.trim();
+  const effectiveProviderKey = cleanLocalUrl ? "local-tts" : provider;
+  const voiceTag = `${preset}:${
+    cleanLocalUrl
+      ? "local-anime-tts"
+      : provider === "gemini"
+      ? `gemini-tts:${geminiVoice}`
+      : provider === "elevenlabs"
+      ? "elevenlabs"
+      : edgeVoice
+  }`;
+
+  const cacheKey = computeTtsCacheKeySync({
+    text: normalized,
+    provider: effectiveProviderKey,
+    voice: voiceTag,
+    voiceStyle,
+    speechTone: tone,
+    seriousColdAnger,
+    rate,
+    pitch,
+  });
+
+  // Layer 0 (0.01ms): Instant RAM hit — bypasses static map & IndexedDB completely!
+  if (!resetGeminiCooldown) {
+    const ramHit = memoryClipCache.get(cacheKey);
+    if (ramHit) {
+      const cachedLabel = cleanLocalUrl
+        ? "Local Anime TTS"
+        : provider === "gemini"
+        ? `Gemini TTS - ${geminiVoice === "auto" ? "Leda" : geminiVoice}`
+        : provider === "elevenlabs"
+        ? "ElevenLabs"
+        : edgeVoice === "ms-MY-YasminNeural"
+        ? "Edge Neural - Yasmin (Lembut)"
+        : "Edge Neural - Gadis (ID)";
+      return {
+        blob: ramHit,
+        fromCache: true,
+        actualProvider: cachedLabel,
+        fallbackReason: null,
+        cooldownUntil: null,
+      };
+    }
+  }
+
   // Layer 1: Optional Static Audio Bank (`public/audio/makima/audio-map.json`)
   try {
     const map = await loadStaticAudioMap();
@@ -362,6 +436,7 @@ export async function resolveServerTtsAudio(params: {
       if (staticRes.ok) {
         const staticBlob = await staticRes.blob();
         if (staticBlob.size > 128) {
+          saveMemoryClip(cacheKey, staticBlob);
           return {
             blob: staticBlob,
             fromCache: true,
@@ -376,35 +451,11 @@ export async function resolveServerTtsAudio(params: {
     // Continue to cache & server
   }
 
-  const cleanLocalUrl = localTtsUrl?.trim();
-  const effectiveProviderKey = cleanLocalUrl ? "local-tts" : provider;
-  const voiceTag = `${preset}:${
-    cleanLocalUrl
-      ? "local-anime-tts"
-      : provider === "gemini"
-      ? `gemini-tts:${geminiVoice}`
-      : provider === "elevenlabs"
-      ? "elevenlabs"
-      : edgeVoice
-  }`;
-
-  const cacheKey = await computeTtsCacheKey({
-    text: normalized,
-    provider: effectiveProviderKey,
-    voice: voiceTag,
-    voiceStyle,
-    speechTone: tone,
-    seriousColdAnger,
-    rate,
-    pitch,
-  });
-
-  // Layer 2: Instant Memory + Persistent IndexedDB Cache (0ms lookup, 0 network request!)
+  // Layer 2: Persistent IndexedDB Cache (reuses single open DB connection!)
   if (resetGeminiCooldown) {
     clientGeminiCooldownUntil = 0;
   } else {
-    const cached =
-      memoryClipCache.get(cacheKey) ?? (await readCachedTtsAudio(cacheKey));
+    const cached = await readCachedTtsAudio(cacheKey);
     if (cached) {
       saveMemoryClip(cacheKey, cached);
       const cachedLabel = cleanLocalUrl
@@ -623,6 +674,7 @@ export interface AnimeEqPlaybackHandle {
   pause: () => void;
   resume: () => void;
   setVolume: (volume: number) => void;
+  setPlaybackSpeed: (speed: number) => void;
   isPaused: () => boolean;
   finished: Promise<void>;
 }
@@ -670,9 +722,13 @@ export async function startAudioBlobWithAnimeEq(params: {
     if (ctx.state !== "running") {
       return null;
     }
-    const rawArr = await blob.arrayBuffer();
-    if (isCancelled?.() || myAudioToken !== globalAudioToken) return null;
-    const audioBuffer = await ctx.decodeAudioData(rawArr.slice(0));
+    let audioBuffer = decodedBufferCache.get(blob);
+    if (!audioBuffer) {
+      const rawArr = await blob.arrayBuffer();
+      if (isCancelled?.() || myAudioToken !== globalAudioToken) return null;
+      audioBuffer = await ctx.decodeAudioData(rawArr.slice(0));
+      decodedBufferCache.set(blob, audioBuffer);
+    }
     if (isCancelled?.() || myAudioToken !== globalAudioToken) return null;
 
     let sourceNode: AudioBufferSourceNode | null = null;
@@ -687,21 +743,43 @@ export async function startAudioBlobWithAnimeEq(params: {
     const clampedSt = Math.max(0, Math.min(2, extraCutePitchSt));
     const pitchMul = clampedSt > 0.01 ? Math.pow(2, clampedSt / 12) : 1.0;
     const speedMul = Math.max(0.75, Math.min(1.5, playbackSpeed));
-    const effectivePlaybackRate = Math.max(0.75, Math.min(1.65, pitchMul * speedMul));
+    let effectivePlaybackRate = Math.max(0.75, Math.min(1.65, pitchMul * speedMul));
 
     const analyser = ctx.createAnalyser();
     analyser.fftSize = 256;
     analyser.smoothingTimeConstant = 0.45;
 
     const gainNode = ctx.createGain();
-    gainNode.gain.setValueAtTime(Math.max(0, Math.min(1, volume)), ctx.currentTime);
+    const targetVolume = Math.max(0, Math.min(1, volume));
+    // Ultra-fast 3ms micro fade-in eliminates speaker pop on start/barge-in
+    gainNode.gain.setValueAtTime(0.0001, ctx.currentTime);
+    gainNode.gain.linearRampToValueAtTime(targetVolume, ctx.currentTime + 0.003);
 
-    // Transparent Studio Audio Path: server audio is already warm-studio mastered
-    // (Gemini Native Human TTS or FFmpeg Warm Condenser Mic), so skip redundant double-EQ
-    // and double-compression that cause metallic/harsh artifacts.
+    // Zero-latency Real-Time Warm Vocal Polish (replaces slow server-side FFmpeg disk re-encode):
+    // Gentle warm low-shelf (+1.6dB @ 220Hz) + subtle anti-cempreng dip (-2.2dB @ 2.4kHz)
     const eqNodes: AudioNode[] = [];
-    const chainInput: AudioNode = analyser;
-    void animeEqEnabled;
+    let chainInput: AudioNode = analyser;
+    if (animeEqEnabled) {
+      try {
+        const warmLow = ctx.createBiquadFilter();
+        warmLow.type = "lowshelf";
+        warmLow.frequency.setValueAtTime(220, ctx.currentTime);
+        warmLow.gain.setValueAtTime(1.6, ctx.currentTime);
+
+        const antiHarsh = ctx.createBiquadFilter();
+        antiHarsh.type = "peaking";
+        antiHarsh.frequency.setValueAtTime(2400, ctx.currentTime);
+        antiHarsh.Q.setValueAtTime(1.2, ctx.currentTime);
+        antiHarsh.gain.setValueAtTime(-2.2, ctx.currentTime);
+
+        warmLow.connect(antiHarsh);
+        antiHarsh.connect(analyser);
+        eqNodes.push(warmLow, antiHarsh);
+        chainInput = warmLow;
+      } catch {
+        chainInput = analyser;
+      }
+    }
 
     analyser.connect(gainNode);
     gainNode.connect(ctx.destination);
@@ -879,6 +957,29 @@ export async function startAudioBlobWithAnimeEq(params: {
           try {
             gainNode.gain.value = clamped;
           } catch {}
+        }
+      },
+      setPlaybackSpeed: (nextSpeed: number) => {
+        if (stopped) return;
+        const clampedSpeed = Math.max(0.75, Math.min(1.5, nextSpeed));
+        const nextRate = Math.max(0.75, Math.min(1.65, pitchMul * clampedSpeed));
+        // Snapshot accumulated playback offset before changing rate so progress & pause stay exact
+        if (!paused) {
+          offsetSec = Math.min(
+            audioBuffer.duration,
+            offsetSec + (ctx.currentTime - startedAtCtxTime) * effectivePlaybackRate
+          );
+          startedAtCtxTime = ctx.currentTime;
+        }
+        effectivePlaybackRate = nextRate;
+        if (sourceNode) {
+          try {
+            sourceNode.playbackRate.setTargetAtTime(nextRate, ctx.currentTime, 0.02);
+          } catch {
+            try {
+              sourceNode.playbackRate.value = nextRate;
+            } catch {}
+          }
         }
       },
       isPaused: () => paused,

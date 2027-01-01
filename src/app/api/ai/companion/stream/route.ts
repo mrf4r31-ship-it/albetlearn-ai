@@ -1,6 +1,6 @@
 import { streamText } from "ai";
 import { z } from "zod";
-import { getFastStreamingCandidate } from "@/lib/ai/provider";
+import { getFastStreamingCandidates } from "@/lib/ai/provider";
 import { recordAiUsage, resolveActorQuota } from "@/lib/ai/supabaseGuard";
 import {
   buildMakimaStateContextInstruction,
@@ -179,8 +179,8 @@ export async function POST(req: Request) {
       return fallbackOfflineStream();
     }
 
-    const candidate = await getFastStreamingCandidate();
-    if (!candidate) {
+    const candidates = await getFastStreamingCandidates(4);
+    if (candidates.length === 0) {
       return fallbackOfflineStream();
     }
 
@@ -272,63 +272,61 @@ export async function POST(req: Request) {
       cleanHistory.pop();
     }
 
-    const result = streamText({
-      model: candidate.model,
-      system: [
-        MAKIMA_SYSTEM_PROMPT,
-        getPersonaToneInstruction(personaTone as PersonaTonePreset),
-        stateRule,
-        STREAM_FORMAT_RULE,
-        `KONTEKS NYATA SAAT INI (GUNAKAN SEBAGAI FAKTA GROUNDING, DILARANG MENGARANG DI LUAR INI):\n${groundedContextBlock}`,
-      ]
-        .filter(Boolean)
-        .join("\n\n"),
-      messages: [
-        ...cleanHistory,
-        {
-          role: "user",
-          content: message,
-        },
-      ],
-      maxOutputTokens: voiceCall ? 420 : 560,
-      temperature: voiceCall ? 0.58 : 0.52,
-      abortSignal: AbortSignal.timeout(18_000),
-    });
+    const systemPrompt = [
+      MAKIMA_SYSTEM_PROMPT,
+      getPersonaToneInstruction(personaTone as PersonaTonePreset),
+      stateRule,
+      STREAM_FORMAT_RULE,
+      `KONTEKS NYATA SAAT INI (GUNAKAN SEBAGAI FAKTA GROUNDING, DILARANG MENGARANG DI LUAR INI):\n${groundedContextBlock}`,
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+
+    const promptMessages = [
+      ...cleanHistory,
+      {
+        role: "user" as const,
+        content: message,
+      },
+    ];
 
     const encoder = new TextEncoder();
     const readable = new ReadableStream({
       async start(controller) {
         let emittedAny = false;
-        try {
-          for await (const delta of result.textStream) {
-            if (delta) {
-              emittedAny = true;
-              controller.enqueue(encoder.encode(delta));
+        let usedEngineLabel = `${candidates[0].provider}:${candidates[0].modelId}`;
+
+        for (const candidate of candidates) {
+          if (emittedAny) break;
+          usedEngineLabel = `${candidate.provider}:${candidate.modelId}`;
+          try {
+            const result = streamText({
+              model: candidate.model,
+              system: systemPrompt,
+              messages: promptMessages,
+              maxOutputTokens: voiceCall ? 420 : 560,
+              temperature: voiceCall ? 0.58 : 0.52,
+              abortSignal: AbortSignal.timeout(16_000),
+            });
+
+            for await (const delta of result.textStream) {
+              if (delta) {
+                emittedAny = true;
+                controller.enqueue(encoder.encode(delta));
+              }
             }
+          } catch {
+            // If nothing was emitted yet, seamlessly fail over to next candidate key/provider
+            if (emittedAny) break;
           }
+        }
+
+        try {
           if (emittedAny) {
             void recordAiUsage({
               actor,
               endpoint: "chat",
-              engineUsed: `${candidate.provider}:${candidate.modelId}`,
-            });
-          } else {
-            const fb = buildOfflineMakimaReply("chat", {
-              ...context,
-              userMessage: message,
-            });
-            controller.enqueue(
-              encoder.encode(
-                `[META:${fb.pose}|${fb.gesture}|${fb.emotion}|${fb.speechTone}|${fb.visualPose ?? "encourage"}]\n${fb.reply}`
-              )
-            );
-          }
-        } catch {
-          if (emittedAny) {
-            void recordAiUsage({
-              actor,
-              endpoint: "chat",
-              engineUsed: `${candidate.provider}:${candidate.modelId}`,
+              engineUsed: usedEngineLabel,
             });
           } else {
             const fb = buildOfflineMakimaReply("chat", {
@@ -352,7 +350,7 @@ export async function POST(req: Request) {
       headers: {
         "Content-Type": "text/plain; charset=utf-8",
         "Cache-Control": "no-store, no-transform",
-        "X-Companion-Engine": `${candidate.provider}:${candidate.modelId}`,
+        "X-Companion-Engine": `${candidates[0].provider}:${candidates[0].modelId}`,
       },
     });
   } catch {

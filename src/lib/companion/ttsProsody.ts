@@ -169,24 +169,27 @@ export function humanizeIndonesianTTS(raw: string, maxLen = 700): string {
 }
 
 function formatPct(val: number): string {
-  const clamped = Math.max(-12, Math.min(8, Math.round(val)));
+  const clamped = Math.max(-22, Math.min(28, Math.round(val)));
   return `${clamped >= 0 ? "+" : ""}${clamped}%`;
 }
 
 function formatHz(val: number): string {
-  const clamped = Math.max(-5, Math.min(3, Math.round(val)));
+  const clamped = Math.max(-6, Math.min(6, Math.round(val)));
   return `${clamped >= 0 ? "+" : ""}${clamped}Hz`;
 }
 
 /**
- * Seamless Prosody Chunker:
- * Keeps normal replies (<= 460 chars) as ONE continuous neural utterance so Edge TTS
- * preserves 100% smooth coarticulation, breath, and cadence with zero harsh splice seams.
+ * Seamless Single-Utterance Prosody Builder:
+ * Always emits ONE continuous neural utterance (up to 640 chars) per request so
+ * Edge TTS returns a single valid MP3 stream, synchronized with the user's
+ * `voicePreset`, `voiceStyle`, `voiceRate`, and `voicePitch` settings.
  */
 export function splitIntoProsodyChunks(
   humanizedText: string,
   baseVibe: VoiceVibePreset,
-  voiceStyle: VoiceStyleMode = "anime_cute"
+  voiceStyle: VoiceStyleMode = "anime_cute",
+  userRate = 1.0,
+  userPitch = 1.0
 ): ProsodySentenceChunk[] {
   const clean = humanizedText.trim();
   if (!clean) return [];
@@ -194,47 +197,20 @@ export function splitIntoProsodyChunks(
   const base = VOICE_VIBE_PRESETS[baseVibe] ?? VOICE_VIBE_PRESETS.manja;
   const stylePitchOffset = voiceStyle === "natural_calm" ? -1 : 0;
   const styleRateOffset = voiceStyle === "natural_calm" ? -2 : 0;
+  // Convert user sliders (rate ~0.75..1.35, pitch ~0.80..1.30) cleanly into natural SSML offsets
+  const userRateOffset = Math.round((userRate - 1.0) * 65);
+  const userPitchOffset = Math.round((userPitch - 1.0) * 16);
+  const ratePct = base.ratePct + styleRateOffset + userRateOffset;
+  const pitchHz = base.pitchHz + stylePitchOffset + userPitchOffset;
 
-  if (clean.length <= 460) {
-    const ratePct = base.ratePct + styleRateOffset;
-    const pitchHz = base.pitchHz + stylePitchOffset;
-    return [
-      {
-        text: clean,
-        ratePct,
-        pitchHz,
-        rateStr: formatPct(ratePct),
-        pitchStr: formatHz(pitchHz),
-        pauseAfterMs: 90,
-      },
-    ];
-  }
-
-  const mid = Math.floor(clean.length / 2);
-  let splitAt = -1;
-  for (const sep of [". ", "? ", "! "]) {
-    const idx = clean.indexOf(sep, Math.max(80, mid - 120));
-    if (idx !== -1 && idx < clean.length - 40) {
-      splitAt = idx + 1;
-      break;
-    }
-  }
-
-  const parts =
-    splitAt > 0
-      ? [clean.slice(0, splitAt).trim(), clean.slice(splitAt).trim()].filter(Boolean)
-      : [clean];
-
-  return parts.map((part) => {
-    const ratePct = base.ratePct + styleRateOffset;
-    const pitchHz = base.pitchHz + stylePitchOffset;
-    return {
-      text: part,
+  return [
+    {
+      text: clean,
       ratePct,
       pitchHz,
       rateStr: formatPct(ratePct),
       pitchStr: formatHz(pitchHz),
-      pauseAfterMs: 95,
-    };
-  });
+      pauseAfterMs: 60,
+    },
+  ];
 }

@@ -1,9 +1,4 @@
 import { NextResponse } from "next/server";
-import { execFile } from "node:child_process";
-import { promises as fs } from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { promisify } from "node:util";
 import { z } from "zod";
 import { getPrimaryGeminiApiKey } from "@/lib/ai/provider";
 import {
@@ -21,46 +16,9 @@ import {
   type VoiceVibePreset,
 } from "@/lib/companion/ttsProsody";
 
-const execFileAsync = promisify(execFile);
-
 export const runtime = "nodejs";
 export const maxDuration = 30;
 export const dynamic = "force-dynamic";
-
-/**
- * Silky-Smooth Warm Studio FFmpeg Polish Chain (Anti-Cempreng):
- * - ZERO pitch-warping, ZERO rubberband/atempo phase-vocoder grain!
- * - Highpass 85Hz + soft lowpass 9.2kHz (eliminates digital MP3 hiss/fizz for ultra-smooth finish)
- * - Warm close-mic body (+2.4dB @ 230Hz) so the voice never sounds thin or tinny
- * - Anti-cempreng nasal cut (-3.8dB @ 2.3kHz) + velvet de-esser (-3.2dB @ 4.6kHz)
- * - Ultra-gentle 1.8:1 dynamics + broadcast loudness norm at 128kbps MP3
- */
-const SILKY_WARM_POLISH_CHAIN =
-  "silenceremove=start_periods=1:start_duration=0.03:start_threshold=-50dB," +
-  "highpass=f=85," +
-  "lowpass=f=9200," +
-  "equalizer=f=230:width_type=q:width=0.9:g=2.4," +
-  "equalizer=f=2300:width_type=q:width=1.1:g=-3.8," +
-  "equalizer=f=4600:width_type=q:width=1.5:g=-3.2," +
-  "acompressor=threshold=-20dB:ratio=1.8:attack=22:release=180," +
-  "loudnorm=I=-16:TP=-1.5:LRA=11";
-
-interface FfmpegCapabilities {
-  available: boolean;
-}
-
-let ffmpegCapsCache: FfmpegCapabilities | null = null;
-
-async function getFfmpegCapabilities(): Promise<FfmpegCapabilities> {
-  if (ffmpegCapsCache !== null) return ffmpegCapsCache;
-  try {
-    await execFileAsync("ffmpeg", ["-version"], { timeout: 3000 });
-    ffmpegCapsCache = { available: true };
-  } catch {
-    ffmpegCapsCache = { available: false };
-  }
-  return ffmpegCapsCache;
-}
 
 const TtsRequestSchema = z.object({
   text: z.string().min(1).max(750),
@@ -112,8 +70,8 @@ interface TtsCacheEntry {
 type GeminiFailureReason = "rate_limit" | "auth_error" | "no_key" | "unavailable";
 
 const TTS_CACHE = new Map<string, TtsCacheEntry>();
-const TTS_CACHE_TTL_MS = 10 * 60 * 1000;
-const TTS_CACHE_MAX = 60;
+const TTS_CACHE_TTL_MS = 30 * 60 * 1000;
+const TTS_CACHE_MAX = 120;
 
 /** Single-project Gemini TTS cooldown state so UI can notify user clearly on limit / token reset */
 let geminiCooldownUntil = 0;
@@ -121,13 +79,19 @@ let geminiLastFailureReason: GeminiFailureReason | null = null;
 const GEMINI_RATE_LIMIT_COOLDOWN_MS = 2 * 60 * 1000; // 2 minutes
 const GEMINI_AUTH_ERROR_COOLDOWN_MS = 5 * 60 * 1000; // 5 minutes (until user resets token / clicks retry)
 
-/** Official Gemini TTS model cascade (single official project key — no multi-account rotation) */
+/** Official Gemini TTS model cascade (fastest lite model first for crisp low-latency voice-over) */
 const GEMINI_TTS_MODELS = [
-  "gemini-3.8-flash-tts",
   "gemini-3.8-flash-lite-tts",
+  "gemini-3.8-flash-tts",
   "gemini-3.1-flash-tts-preview",
   "gemini-2.5-flash-preview-tts",
 ] as const;
+
+/** Remember which model responded fastest and skip 400/404 unsupported models immediately */
+let lastWorkingGeminiModel: string | null = null;
+const unsupportedGeminiModels = new Set<string>();
+const GEMINI_SINGLE_ATTEMPT_TIMEOUT_MS = 4_200;
+const GEMINI_TOTAL_DEADLINE_MS = 5_800;
 
 function ensureWavContainer(raw: Buffer, sampleRate = 24000): Buffer {
   if (
@@ -297,6 +261,7 @@ async function synthesizeGeminiTts(
   if (resetCooldown) {
     geminiCooldownUntil = 0;
     geminiLastFailureReason = null;
+    unsupportedGeminiModels.clear();
   }
 
   const now = Date.now();
@@ -325,8 +290,24 @@ async function synthesizeGeminiTts(
 
   let sawRateLimit = false;
   let sawAuthError = false;
+  const cascadeDeadline = Date.now() + GEMINI_TOTAL_DEADLINE_MS;
 
-  for (const model of GEMINI_TTS_MODELS) {
+  // Try last working model first, skipping models known to return 400/404
+  const orderedModels = [
+    ...(lastWorkingGeminiModel ? [lastWorkingGeminiModel] : []),
+    ...GEMINI_TTS_MODELS.filter((m) => m !== lastWorkingGeminiModel),
+  ].filter((m) => !unsupportedGeminiModels.has(m));
+
+  const modelsToTry =
+    orderedModels.length > 0 ? orderedModels : [...GEMINI_TTS_MODELS];
+
+  for (const model of modelsToTry) {
+    const remainingBudget = cascadeDeadline - Date.now();
+    if (remainingBudget < 1_800) break;
+    const attemptTimeoutMs = Math.min(
+      GEMINI_SINGLE_ATTEMPT_TIMEOUT_MS,
+      remainingBudget
+    );
     const isGemini38 = model.startsWith("gemini-3.8-");
     try {
       let res: Response;
@@ -363,7 +344,7 @@ async function synthesizeGeminiTts(
                 speech_config: [{ voice }],
               },
             }),
-            signal: AbortSignal.timeout(14_000),
+            signal: AbortSignal.timeout(attemptTimeoutMs),
           }
         );
       } else {
@@ -405,7 +386,7 @@ async function synthesizeGeminiTts(
                 },
               },
             }),
-            signal: AbortSignal.timeout(14_000),
+            signal: AbortSignal.timeout(attemptTimeoutMs),
           }
         );
       }
@@ -413,6 +394,10 @@ async function synthesizeGeminiTts(
       if (res.status === 401 || res.status === 403) {
         sawAuthError = true;
         break; // Invalid or reset API key — don't hammer remaining models
+      }
+      if (res.status === 404 || res.status === 400) {
+        unsupportedGeminiModels.add(model);
+        continue;
       }
       if (res.status === 429 || res.status === 503) {
         sawRateLimit = true;
@@ -478,6 +463,7 @@ async function synthesizeGeminiTts(
         if (rawBuf.byteLength > 256) {
           geminiCooldownUntil = 0;
           geminiLastFailureReason = null;
+          lastWorkingGeminiModel = model;
           return {
             ok: true,
             buffer: ensureWavContainer(rawBuf, 24000),
@@ -579,22 +565,40 @@ async function synthesizeElevenLabs(
   }
 }
 
-// Serialize Edge TTS WebSocket calls so concurrent playback + prefetch requests
-// never trigger Microsoft Edge's anti-concurrency `ws.onclose` drop.
-let edgeTtsQueue: Promise<unknown> = Promise.resolve();
+// Bounded 2-slot Edge TTS concurrency (1 active + 1 lookahead prefetch) prevents
+// Microsoft Edge's anti-flood ws.onclose drop during long multi-segment lectures!
+const EDGE_TTS_MAX_CONCURRENT = 2;
+let edgeTtsActiveCount = 0;
+const edgeTtsWaiters: Array<() => void> = [];
+let cachedEdgeTtsModule: typeof import("msedge-tts") | null = null;
 
-function runSerializedEdgeTts<T>(task: () => Promise<T>): Promise<T> {
-  const next = edgeTtsQueue.then(task, task);
-  edgeTtsQueue = next.then(
-    () => undefined,
-    () => undefined
-  );
-  return next;
+async function getEdgeTtsModule(): Promise<typeof import("msedge-tts")> {
+  if (!cachedEdgeTtsModule) {
+    cachedEdgeTtsModule = await import("msedge-tts");
+  }
+  return cachedEdgeTtsModule;
+}
+
+async function runSerializedEdgeTts<T>(task: () => Promise<T>): Promise<T> {
+  if (edgeTtsActiveCount >= EDGE_TTS_MAX_CONCURRENT) {
+    await new Promise<void>((resolve) => {
+      edgeTtsWaiters.push(resolve);
+    });
+  }
+  edgeTtsActiveCount += 1;
+  try {
+    return await task();
+  } finally {
+    edgeTtsActiveCount = Math.max(0, edgeTtsActiveCount - 1);
+    const next = edgeTtsWaiters.shift();
+    if (next) next();
+  }
 }
 
 /**
  * Synthesizes a chunk with Microsoft Edge Neural TTS using a female neural voice
- * (`id-ID-GadisNeural` or `ms-MY-YasminNeural`).
+ * (`id-ID-GadisNeural` or `ms-MY-YasminNeural`) at 24kHz 48kbps mono MP3 for
+ * 2x faster transfer & decode with crisp broadcast speech clarity.
  */
 async function synthesizeEdgeChunk(
   chunk: ProsodySentenceChunk,
@@ -602,16 +606,16 @@ async function synthesizeEdgeChunk(
 ): Promise<Buffer | null> {
   const attemptOnce = async (): Promise<Buffer | null> => {
     try {
-      const { MsEdgeTTS, OUTPUT_FORMAT } = await import("msedge-tts");
+      const { MsEdgeTTS, OUTPUT_FORMAT } = await getEdgeTtsModule();
 
       const tts = new MsEdgeTTS({
-        connectionTimeoutMs: 8500,
-        synthesisTimeoutMs: 14000,
+        connectionTimeoutMs: 5000,
+        synthesisTimeoutMs: 12000,
       });
 
       await tts.setMetadata(
         edgeVoice,
-        OUTPUT_FORMAT.AUDIO_24KHZ_96KBITRATE_MONO_MP3
+        OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3
       );
 
       const safeInput = escapeXmlForSsml(chunk.text);
@@ -631,7 +635,7 @@ async function synthesizeEdgeChunk(
               tts.close();
             } catch {}
             reject(new Error("Edge TTS idle timeout"));
-          }, 11_000);
+          }, 8_000);
         };
         const maxTimer = setTimeout(() => {
           if (idleTimer) clearTimeout(idleTimer);
@@ -640,7 +644,7 @@ async function synthesizeEdgeChunk(
             tts.close();
           } catch {}
           reject(new Error("Edge TTS max duration timeout"));
-        }, 35_000);
+        }, 20_000);
 
         const clearAll = () => {
           if (idleTimer) clearTimeout(idleTimer);
@@ -676,7 +680,7 @@ async function synthesizeEdgeChunk(
     }
   };
 
-  const backoffs = [0, 350];
+  const backoffs = [0, 180, 420];
   for (let i = 0; i < backoffs.length; i++) {
     if (backoffs[i] > 0) {
       await new Promise((r) => setTimeout(r, backoffs[i]));
@@ -688,120 +692,46 @@ async function synthesizeEdgeChunk(
 }
 
 /**
- * Applies the Silky-Smooth Warm Studio FFmpeg polish chain (pure subtractive anti-cempreng EQ,
- * zero pitch-warping) and stitches chunks cleanly at 128kbps MP3.
- */
-async function polishAndStitchWithFfmpeg(
-  segments: { buffer: Buffer; pauseAfterMs: number }[]
-): Promise<{ buffer: Buffer; polished: boolean }> {
-  const rawConcat = Buffer.concat(segments.map((s) => s.buffer));
-  const caps = await getFfmpegCapabilities();
-  if (!caps.available || segments.length === 0) {
-    return { buffer: rawConcat, polished: false };
-  }
-
-  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "makima-tts-"));
-  try {
-    const inputArgs: string[] = [];
-    const filterParts: string[] = [];
-    const concatLabels: string[] = [];
-
-    for (let i = 0; i < segments.length; i++) {
-      const segPath = path.join(tmpDir, `seg_${i}.mp3`);
-      await fs.writeFile(segPath, segments[i].buffer);
-      inputArgs.push("-i", segPath);
-
-      filterParts.push(
-        `[${i}:a]aformat=sample_rates=24000:channel_layouts=mono,` +
-          `silenceremove=start_periods=1:start_duration=0.03:start_threshold=-50dB,` +
-          `afade=t=in:st=0:d=0.014[s${i}]`
-      );
-      concatLabels.push(`[s${i}]`);
-
-      if (i < segments.length - 1) {
-        const pauseSec = Math.max(
-          0.08,
-          Math.min(0.14, segments[i].pauseAfterMs / 1000)
-        ).toFixed(3);
-        filterParts.push(
-          `anullsrc=r=24000:cl=mono,atrim=duration=${pauseSec}[g${i}]`
-        );
-        concatLabels.push(`[g${i}]`);
-      }
-    }
-
-    const totalStreams = concatLabels.length;
-    const filterGraph =
-      totalStreams === 1
-        ? `[0:a]aformat=sample_rates=24000:channel_layouts=mono,${SILKY_WARM_POLISH_CHAIN}[out]`
-        : `${filterParts.join(";")};` +
-          `${concatLabels.join("")}concat=n=${totalStreams}:v=0:a=1[joined];` +
-          `[joined]${SILKY_WARM_POLISH_CHAIN}[out]`;
-
-    const outPath = path.join(tmpDir, "polished.mp3");
-    await execFileAsync(
-      "ffmpeg",
-      [
-        "-y",
-        "-hide_banner",
-        "-loglevel",
-        "error",
-        ...inputArgs,
-        "-filter_complex",
-        filterGraph,
-        "-map",
-        "[out]",
-        "-ar",
-        "24000",
-        "-ac",
-        "1",
-        "-b:a",
-        "128k",
-        outPath,
-      ],
-      { timeout: 15_000 }
-    );
-
-    const polishedBuf = await fs.readFile(outPath);
-    if (polishedBuf.byteLength > 256) {
-      return { buffer: polishedBuf, polished: true };
-    }
-    return { buffer: rawConcat, polished: false };
-  } catch {
-    return { buffer: rawConcat, polished: false };
-  } finally {
-    await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
-  }
-}
-
-/**
- * Primary Rp0 Gratis Server Neural TTS with user-selectable Edge voice model
- * + Silky-Smooth Warm anti-cempreng FFmpeg polish.
+ * Primary Rp0 Gratis Server Neural TTS with user-selectable Edge voice model.
+ * Direct low-latency MP3 delivery (skips slow disk FFmpeg re-encode; warm EQ runs
+ * at 0ms in the browser Web Audio graph instead!).
  */
 async function synthesizeEdgeNeuralExpressive(
   humanizedText: string,
   vibe: VoiceVibePreset,
   edgeVoice: EdgeVoiceChoice,
-  voiceStyle: VoiceStyleMode
+  voiceStyle: VoiceStyleMode,
+  userRate: number,
+  userPitch: number
 ): Promise<{ buffer: Buffer; polished: boolean } | null> {
   return runSerializedEdgeTts(async () => {
     const sentenceChunks = splitIntoProsodyChunks(
       humanizedText,
       vibe,
-      voiceStyle
+      voiceStyle,
+      userRate,
+      userPitch
     );
     if (sentenceChunks.length === 0) return null;
 
-    const synthesized: { buffer: Buffer; pauseAfterMs: number }[] = [];
-    for (const chunk of sentenceChunks) {
-      const buf = await synthesizeEdgeChunk(chunk, edgeVoice);
-      if (buf) {
-        synthesized.push({ buffer: buf, pauseAfterMs: chunk.pauseAfterMs });
-      }
-    }
+    // Synthesize multi-chunk replies in parallel (max 2 chunks) for near-instant output
+    const results = await Promise.all(
+      sentenceChunks.map(async (chunk) => {
+        const buf = await synthesizeEdgeChunk(chunk, edgeVoice);
+        return buf ? { buffer: buf, pauseAfterMs: chunk.pauseAfterMs } : null;
+      })
+    );
 
+    const synthesized = results.filter(
+      (item): item is { buffer: Buffer; pauseAfterMs: number } => item !== null
+    );
     if (synthesized.length === 0) return null;
-    return polishAndStitchWithFfmpeg(synthesized);
+
+    // Return clean raw MP3 immediately (0ms server transcode overhead; client Web Audio applies gentle studio warmth at 0ms!)
+    return {
+      buffer: Buffer.concat(synthesized.map((s) => s.buffer)),
+      polished: false,
+    };
   });
 }
 
@@ -811,10 +741,7 @@ const EDGE_VOICE_LABELS: Record<EdgeVoiceChoice, string> = {
 };
 
 export async function GET() {
-  const [primaryKey, ffmpegCaps] = await Promise.all([
-    getPrimaryGeminiApiKey(),
-    getFfmpegCapabilities(),
-  ]);
+  const primaryKey = await getPrimaryGeminiApiKey();
   const now = Date.now();
   const inCooldown = geminiCooldownUntil > now;
   return NextResponse.json(
@@ -823,7 +750,7 @@ export async function GET() {
       geminiCooldownUntil: inCooldown ? geminiCooldownUntil : null,
       geminiLastReason: inCooldown ? geminiLastFailureReason : null,
       neuralAvailable: true,
-      ffmpegAvailable: ffmpegCaps.available,
+      ffmpegAvailable: false,
       elevenLabsAvailable: Boolean(process.env.ELEVENLABS_API_KEY?.trim()),
     },
     {
@@ -871,12 +798,15 @@ export async function POST(req: Request) {
       edgeVoice,
       vibePreset,
       rate,
+      pitch,
       resetGeminiCooldown,
     } = parsed.data;
     const resolvedVibe = resolveVoiceVibePreset(vibePreset ?? preset, tone);
     const geminiVoiceTag = geminiVoice ?? "auto";
     const requestedProvider = provider === "custom" ? "auto" : provider;
-    const cacheKey = `silky-warm-v8|${requestedProvider}|${geminiVoiceTag}|${edgeVoice}|${voiceStyle}|${resolvedVibe}|${tone}|${humanized}`;
+    const rateTag = rate.toFixed(2);
+    const pitchTag = pitch.toFixed(2);
+    const cacheKey = `silky-warm-v9|${requestedProvider}|${geminiVoiceTag}|${edgeVoice}|${voiceStyle}|${resolvedVibe}|${tone}|r${rateTag}|p${pitchTag}|${humanized}`;
 
     if (!resetGeminiCooldown) {
       const cached = readTtsCache(cacheKey);
@@ -948,12 +878,14 @@ export async function POST(req: Request) {
       }
     }
 
-    // 3. Silky-Smooth Warm Rp0 Gratis Edge Neural TTS (user-selectable voice model + anti-cempreng EQ)
+    // 3. Silky-Smooth Warm Rp0 Gratis Edge Neural TTS (synchronized with user rate, pitch, preset & voice)
     const edgeRes = await synthesizeEdgeNeuralExpressive(
       humanized,
       resolvedVibe,
       edgeVoice,
-      voiceStyle
+      voiceStyle,
+      rate,
+      pitch
     );
     if (edgeRes) {
       const baseLabel = EDGE_VOICE_LABELS[edgeVoice] ?? `Edge - ${edgeVoice}`;
@@ -961,7 +893,7 @@ export async function POST(req: Request) {
         ? `${baseLabel} (Halus)`
         : baseLabel;
       writeTtsCache(
-        `silky-warm-v8|neural|${geminiVoiceTag}|${edgeVoice}|${voiceStyle}|${resolvedVibe}|${tone}|${humanized}`,
+        `silky-warm-v9|neural|${geminiVoiceTag}|${edgeVoice}|${voiceStyle}|${resolvedVibe}|${tone}|r${rateTag}|p${pitchTag}|${humanized}`,
         edgeRes.buffer,
         "audio/mpeg",
         providerTag

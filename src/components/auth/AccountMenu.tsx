@@ -115,7 +115,7 @@ export function AccountMenu({
       {menuOpen && (
         <div
           data-testid="topbar-more-menu"
-          className="absolute right-0 mt-2 z-50 w-68 space-y-2.5 rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-panel)] p-3 shadow-2xl"
+          className="fixed right-3 top-16 z-50 w-[min(17rem,calc(100vw-1.5rem))] space-y-2.5 rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-panel)] p-3 shadow-2xl sm:absolute sm:right-0 sm:top-full sm:mt-2 sm:w-68"
         >
           {/* Account & Sync Summary */}
           <div className="space-y-2 border-b border-[var(--divider-subtle)] pb-2.5">

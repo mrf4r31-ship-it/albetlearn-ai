@@ -397,28 +397,30 @@ export function StudyAnalytics({
   const effectiveStreak = Math.max(streakDays, gamification.streakDays);
 
   return (
-    <div className="mx-auto flex w-full max-w-4xl flex-1 flex-col gap-4 px-4 pt-5 pb-8 sm:px-6">
-      {/* Header */}
-      <div className="pt-1">
-        <div className="font-mono text-[11px] font-medium uppercase tracking-wider text-[var(--highlight)]">
-          Adventurer Log · Study Analytics
+    <div className="mx-auto flex w-full max-w-4xl flex-1 flex-col gap-4 px-3.5 pt-4 pb-8 sm:px-6 sm:pt-5">
+      {/* Minimal Header */}
+      <div className="flex items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl sm:text-[26px] font-bold tracking-tight leading-tight text-[var(--text-primary)]">
+            Progres Belajar
+          </h1>
         </div>
-        <h1 className="mt-0.5 text-[28px] font-bold tracking-tight leading-tight text-[var(--text-primary)]">
-          Progres &amp; Statistik
-        </h1>
+        <span className="font-mono text-xs tabular-nums text-[var(--text-muted)]">
+          {effectiveStreak} hr · {totalSessions} aksi
+        </span>
       </div>
 
       {/* PETI HADIAH JALUR EKSPEDISI (Hari 3 / 7 / 14 / 30) */}
       <section
         data-testid="expedition-chests"
-        className="bento-card rpg-frame p-5 space-y-3.5"
+        className="bento-card p-4 sm:p-5 space-y-3"
       >
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-            Peti Hadiah Jalur Ekspedisi
+            Hadiah Streak
           </h2>
           <span className="font-mono text-xs tabular-nums text-[var(--status-warn)]">
-            Streak {effectiveStreak} / 30 Hari
+            {effectiveStreak}/30 hari
           </span>
         </div>
         <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">

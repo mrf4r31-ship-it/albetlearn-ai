@@ -70,6 +70,15 @@ export function PomodoroPill() {
   }, [focusMinutes]);
 
   useEffect(() => {
+    if (!openMenu) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpenMenu(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [openMenu]);
+
+  useEffect(() => {
     if (!running) return;
     completedTickRef.current = false;
     const id = window.setInterval(() => {
@@ -150,7 +159,7 @@ export function PomodoroPill() {
           />
           <div
             data-testid="pomodoro-popover"
-            className="absolute right-0 top-10 z-50 w-64 rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-panel)] p-4 shadow-2xl space-y-3"
+            className="fixed right-3 top-16 z-50 w-[min(16rem,calc(100vw-1.5rem))] rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-panel)] p-4 shadow-2xl space-y-3 sm:absolute sm:right-0 sm:top-11 sm:w-64"
           >
             <div className="flex items-center justify-between">
               <span className="font-mono text-[10px] font-bold uppercase tracking-widest text-[var(--highlight)]">

@@ -1,13 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import dynamic from "next/dynamic";
 import {
   ArrowRight,
   Award,
   CalendarPlus,
   CheckCircle2,
+  ChevronDown,
   ChevronRight,
-  Compass,
   Download,
   FileUp,
   Flame,
@@ -22,9 +23,6 @@ import {
   ScrollText,
   Share2,
   Shield,
-  ShieldCheck,
-  Skull,
-  SlidersVertical,
   Sparkles,
   Swords,
   Timer,
@@ -59,7 +57,9 @@ import {
   DeleteModuleConfirmModal,
   EditModuleModal,
 } from "@/components/common/ModuleManageModals";
-import { CbtTryoutModal } from "@/components/modes/CbtTryoutModal";
+const CbtTryoutModal = dynamic(() =>
+  import("@/components/modes/CbtTryoutModal").then((m) => m.CbtTryoutModal)
+);
 import { getPlayerRankProgress } from "@/lib/gamification/ranks";
 import {
   computeBacklogRecovery,
@@ -200,7 +200,6 @@ export function FocusHome({
   onStartBlitz,
   onStartRevenge,
   onOpenCampfire,
-  onToggleZen,
   onQuickRefreshModule,
   onSelectModule,
   onModulesChanged,
@@ -250,6 +249,7 @@ export function FocusHome({
 
   // Calendar (.ics) Reminder popover & Guest Safety Banner state
   const [calendarOpen, setCalendarOpen] = useState(false);
+  const [activityOpen, setActivityOpen] = useState(false);
   const [examDateInput, setExamDateInput] = useState("");
   const [calendarNotice, setCalendarNotice] = useState<string | null>(null);
   const [guestBannerDismissed, setGuestBannerDismissed] = useState(false);
@@ -641,236 +641,58 @@ export function FocusHome({
   const priorityMasteryPct = priorityMod
     ? (metrics.masteryByModule[priorityMod.id] ?? 0)
     : 0;
-  const dueRingOffset = Math.max(
-    12,
-    Math.min(144.5, 144.5 - (Math.min(12, metrics.dueCardsToday) / 12) * 144.5)
-  );
-  const stageRingOffset = Math.max(
-    0,
-    Math.min(125.6, 125.6 - (priorityMasteryPct / 100) * 125.6)
-  );
 
   return (
-    <div className="mx-auto flex w-full max-w-4xl flex-1 flex-col gap-4 px-4 pt-5 pb-6 sm:px-6">
-      {/* HEADER: Kamp Petualang + 2 Circular 44x44px Action Buttons (Zen & Tambah Materi) */}
-      <div className="flex items-center justify-between gap-4 pt-1 pb-1">
+    <div className="mx-auto flex w-full max-w-4xl flex-1 flex-col gap-4 sm:gap-5 px-3.5 pt-4 pb-8 sm:px-6 sm:pt-5">
+      {/* HEADER: Clean 3-Second Orientation + Single Action */}
+      <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
-          <div className="flex items-center gap-2 font-mono text-[11px] font-medium uppercase tracking-wider text-[var(--highlight)]">
-            <Compass className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span className="truncate">Kamp Petualang · {playerRank.fullLabel}</span>
+          <div className="text-xs font-medium text-[var(--text-muted)]">
+            Beranda · {playerRank.fullLabel}
           </div>
-          <h1 className="mt-0.5 text-[26px] sm:text-[32px] font-bold tracking-tight leading-tight text-[var(--text-primary)]">
-            {modules.length === 0 ? "Siap Mulai Ekspedisi?" : "Ekspedisi Hari Ini"}
+          <h1 className="mt-0.5 text-xl sm:text-[28px] font-bold tracking-tight leading-tight text-[var(--text-primary)]">
+            {modules.length === 0 ? "Mulai Belajar Hari Ini" : "Fokus Hari Ini"}
           </h1>
         </div>
-        <div className="flex shrink-0 items-center gap-2">
-          {onToggleZen && (
-            <button
-              type="button"
-              onClick={() => {
-                playTick();
-                onToggleZen();
-              }}
-              className="icon-circle-btn"
-              aria-label="Aktifkan Mode Zen (Z)"
-              title="Mode Fokus Zen (Z)"
-            >
-              <SlidersVertical className="h-[18px] w-[18px]" aria-hidden="true" />
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => {
-              playTick();
-              onOpenUploadHub();
-            }}
-            className="icon-circle-btn"
-            aria-label="Tambah materi baru"
-            title="Tambah Materi Baru"
-          >
-            <PlusSquare className="h-[18px] w-[18px]" aria-hidden="true" />
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={() => {
+            playTick();
+            onOpenUploadHub();
+          }}
+          className="btn-secondary min-h-[42px] shrink-0 px-3 sm:px-3.5 text-xs"
+          aria-label="Tambah materi baru"
+        >
+          <PlusSquare className="h-4 w-4 text-[var(--highlight)]" aria-hidden="true" />
+          <span className="hidden sm:inline">Tambah Materi</span>
+        </button>
       </div>
 
-      {/* BARIS 1: Grid 2 Kolom Sejajar di Mobile & Desktop (Monster Lupa & Ketahanan Benteng) */}
-      <section className="grid grid-cols-2 gap-3.5">
-        {/* Kiri: Circular Progress Ring (Kartu Due / Monster Lupa -> Flashcard) */}
-        <button
-          type="button"
-          onClick={() => {
-            playTick();
-            onStartTodaySession();
-          }}
-          className="bento-card rpg-frame bento-card-interactive flex min-h-[168px] sm:min-h-[184px] flex-col justify-between p-4 sm:p-5 text-left"
-        >
-          <div className="flex items-start justify-between gap-2">
-            <div className="relative flex h-14 w-14 items-center justify-center">
-              <svg className="h-14 w-14 -rotate-90" viewBox="0 0 56 56" aria-hidden="true">
-                <circle
-                  cx="28"
-                  cy="28"
-                  r="23"
-                  fill="none"
-                  stroke="var(--ring-track)"
-                  strokeWidth="3.5"
-                />
-                <circle
-                  cx="28"
-                  cy="28"
-                  r="23"
-                  fill="none"
-                  stroke="var(--ring-fill)"
-                  strokeWidth="3.5"
-                  strokeLinecap="round"
-                  strokeDasharray="144.5"
-                  strokeDashoffset={dueRingOffset.toFixed(1)}
-                />
-              </svg>
-              <span className="absolute text-lg font-bold tabular-nums text-[var(--text-primary)]">
-                {metrics.dueCardsToday}
+      {/* SECTION 1: HERO FOKUS UTAMA (1 Primary CTA + 3-Stat Summary Strip + Collapsible 90-Day Trail) */}
+      <section className="bento-card overflow-hidden">
+        <div className="flex flex-col justify-between gap-4 p-4 sm:p-5 sm:flex-row sm:items-center">
+          <div className="min-w-0 space-y-1">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="font-semibold text-[var(--highlight)]">
+                {modules.length === 0 ? "Langkah Pertama" : "Rekomendasi Utama"}
               </span>
-            </div>
-            <span
-              className="flex h-8 w-8 items-center justify-center rounded-xl bg-[var(--status-warn-soft)] text-[var(--status-warn)]"
-              aria-hidden="true"
-            >
-              <Swords className="h-4 w-4" />
-            </span>
-          </div>
-          <div className="mt-4">
-            <div className="text-[15px] font-semibold leading-snug text-[var(--text-primary)]">
-              Monster Lupa
-            </div>
-            <div className="mt-1 truncate text-xs text-[var(--text-muted)]">
-              {priorityMod
-                ? `${priorityMod.title.split(" ")[0]} · Duel FSRS`
-                : "Kartu siap disegarkan"}
-            </div>
-          </div>
-        </button>
-
-        {/* Kanan: Angka Besar Tabular (Ketahanan Benteng / Daya Ingat % -> Progres) */}
-        <button
-          type="button"
-          onClick={() => {
-            playTick();
-            onOpenAnalytics();
-          }}
-          className="bento-card rpg-frame bento-card-interactive flex min-h-[168px] sm:min-h-[184px] flex-col justify-between p-4 sm:p-5 text-left"
-        >
-          <div className="flex items-start justify-between gap-2">
-            <div className="mt-1 flex items-baseline gap-1">
-              <span className="text-[32px] sm:text-[36px] font-bold tracking-tight tabular-nums leading-none text-[var(--text-primary)]">
-                {metrics.overallRetentionPct}
-              </span>
-              <span className="text-sm font-medium text-[var(--text-muted)]">%</span>
-            </div>
-            <span
-              className="flex h-8 w-8 items-center justify-center rounded-xl bg-[var(--status-ok-soft)] text-[var(--status-ok)]"
-              aria-hidden="true"
-            >
-              <ShieldCheck className="h-4 w-4" />
-            </span>
-          </div>
-          <div className="mt-4">
-            <div className="text-[15px] font-semibold leading-snug text-[var(--text-primary)]">
-              Ketahanan Benteng
-            </div>
-            <div className="mt-1 truncate text-xs text-[var(--text-muted)] tabular-nums">
-              {metrics.avgStabilityDays > 0
-                ? `Daya ingat ~${metrics.avgStabilityDays} hr · ${metrics.streakDays} hr streak`
-                : `Daya ingat stabil · ${metrics.streakDays} hr`}
-            </div>
-          </div>
-        </button>
-      </section>
-
-      {/* BARIS 2 (BENTO UTAMA): Dot-Matrix 3 Bulan + Divider + Misi Utama (1 Primary CTA) */}
-      <section className="bento-card rpg-frame p-4 sm:p-5">
-        <div className="mb-3 flex items-center justify-between gap-2">
-          <span className="font-mono text-xs font-medium uppercase tracking-wider text-[var(--text-muted)]">
-            Jejak Ekspedisi 90 Hari
-          </span>
-          <span className="inline-flex items-center gap-1 font-mono text-xs font-medium tabular-nums text-[var(--status-warn)]">
-            <Flame className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Streak {metrics.streakDays} Hari</span>
-          </span>
-        </div>
-
-        {/* 3-Month Dot Matrix */}
-        <div className="grid grid-cols-3 gap-3 sm:gap-6 border-b border-[var(--border-subtle)] pb-5">
-          {metrics.dotMatrixMonths.map((month) => (
-            <div key={month.name} className="flex flex-col items-center gap-2">
-              <span className="text-xs font-medium text-[var(--text-secondary)]">
-                {month.name}
-              </span>
-              <div
-                className="grid grid-cols-7 gap-1.5"
-                role="img"
-                aria-label={`Jejak ekspedisi bulan ${month.name}`}
-              >
-                {month.levels.map((lvl, idx) => (
-                  <span
-                    key={`${month.name}-${idx}`}
-                    className="matrix-dot"
-                    data-level={lvl}
-                  />
-                ))}
-              </div>
-            </div>
-          ))}
-        </div>
-
-        {/* Misi Utama + 1 Primary CTA */}
-        <div className="flex flex-col justify-between gap-4 pt-4 sm:flex-row sm:items-center">
-          <div className="flex min-w-0 items-center gap-3.5">
-            <div className="relative flex h-12 w-12 shrink-0 items-center justify-center">
-              <svg className="h-12 w-12 -rotate-90" viewBox="0 0 48 48" aria-hidden="true">
-                <circle
-                  cx="24"
-                  cy="24"
-                  r="20"
-                  fill="none"
-                  stroke="var(--ring-track)"
-                  strokeWidth="3"
-                />
-                <circle
-                  cx="24"
-                  cy="24"
-                  r="20"
-                  fill="none"
-                  stroke="var(--highlight)"
-                  strokeWidth="3"
-                  strokeLinecap="round"
-                  strokeDasharray="125.6"
-                  strokeDashoffset={stageRingOffset.toFixed(1)}
-                />
-              </svg>
-              <span className="absolute font-mono text-xs font-bold tabular-nums text-[var(--text-primary)]">
-                {modules.length > 0 ? "R1" : "00"}
-              </span>
-            </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <span className="rounded bg-[var(--accent-soft)] px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase text-[var(--highlight)]">
-                  {modules.length === 0 ? "Mulai Cepat" : "Misi Utama"}
-                </span>
-                {modules.length > 0 && (
-                  <span className="font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
-                    {priorityMasteryPct}% ditaklukkan
+              {modules.length > 0 && (
+                <>
+                  <span className="text-[var(--border-strong)]">·</span>
+                  <span className="font-mono tabular-nums text-[var(--text-muted)]">
+                    {priorityMasteryPct}% dikuasai
                   </span>
-                )}
-              </div>
-              <div className="mt-0.5 truncate text-[15px] font-semibold text-[var(--text-primary)]">
-                {priorityMod?.title ?? "Belum ada wilayah belajar"}
-              </div>
-              <p className="mt-0.5 line-clamp-1 text-xs text-[var(--text-muted)]">
-                {modules.length === 0
-                  ? "Muat Modul Demo Instan atau unggah PDF/PPTX/Link YouTube."
-                  : smartPlan.subtitle}
-              </p>
+                </>
+              )}
             </div>
+            <div className="truncate text-base sm:text-lg font-bold text-[var(--text-primary)]">
+              {priorityMod?.title ?? "Belum ada modul belajar"}
+            </div>
+            <p className="max-w-[60ch] text-xs leading-relaxed text-[var(--text-secondary)]">
+              {modules.length === 0
+                ? "Muat Modul Demo Instan atau unggah PDF, PPTX, catatan, maupun link YouTube untuk mulai."
+                : smartPlan.subtitle}
+            </p>
           </div>
 
           <div className="flex shrink-0 flex-wrap items-center gap-2">
@@ -907,62 +729,135 @@ export function FocusHome({
             )}
           </div>
         </div>
+
+        {/* Integrated 3-Metric Strip (No Card Soup: clean 1px dividers) */}
+        <div className="grid grid-cols-3 divide-x divide-[var(--divider-subtle)] border-t border-[var(--divider-subtle)] bg-[var(--surface-bg)]/45">
+          <button
+            type="button"
+            onClick={() => {
+              playTick();
+              onStartTodaySession();
+            }}
+            className="flex flex-col items-start px-4 py-3 text-left transition-colors hover:bg-[var(--surface-hover)]/45"
+          >
+            <span className="text-[11px] font-medium text-[var(--text-muted)]">
+              Kartu Due
+            </span>
+            <span className="mt-0.5 text-lg font-bold tabular-nums text-[var(--text-primary)]">
+              {metrics.dueCardsToday}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              playTick();
+              onOpenAnalytics();
+            }}
+            className="flex flex-col items-start px-4 py-3 text-left transition-colors hover:bg-[var(--surface-hover)]/45"
+          >
+            <span className="text-[11px] font-medium text-[var(--text-muted)]">
+              Daya Ingat
+            </span>
+            <span className="mt-0.5 text-lg font-bold tabular-nums text-[var(--text-primary)]">
+              {metrics.overallRetentionPct}%
+            </span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="home-rank-card"
+            onClick={() => {
+              playTick();
+              onOpenRankLadder?.();
+            }}
+            className="flex items-center justify-between gap-2 px-4 py-3 text-left transition-colors hover:bg-[var(--surface-hover)]/45"
+          >
+            <div className="min-w-0">
+              <span className="flex items-center gap-1 text-[11px] font-medium text-[var(--text-muted)]">
+                <Award className="h-3 w-3 shrink-0 text-[var(--status-warn)]" aria-hidden="true" />
+                <span className="truncate">{playerRank.fullLabel}</span>
+              </span>
+              <span className="mt-0.5 block text-lg font-bold tabular-nums text-[var(--text-primary)]">
+                {gamification.xp.toLocaleString("id-ID")}{" "}
+                <span className="text-[11px] font-medium text-[var(--text-muted)]">XP</span>
+              </span>
+            </div>
+            <ChevronRight className="hidden sm:block h-4 w-4 shrink-0 text-[var(--text-muted)]" aria-hidden="true" />
+          </button>
+        </div>
+
+        {/* Progressive Disclosure: 90-Day Activity Trail (collapsed by default to keep Home calm) */}
+        <div className="border-t border-[var(--divider-subtle)] px-4 py-2">
+          <button
+            type="button"
+            aria-expanded={activityOpen}
+            onClick={() => {
+              playTick();
+              setActivityOpen((v) => !v);
+            }}
+            className="flex w-full items-center justify-between gap-2 py-1 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+          >
+            <span className="inline-flex items-center gap-1.5 font-medium">
+              <Flame className="h-3.5 w-3.5 text-[var(--status-warn)]" aria-hidden="true" />
+              <span>
+                Streak {metrics.streakDays} hari · Freeze {gamification.streakFreezes}/{MAX_STREAK_FREEZES}
+              </span>
+            </span>
+            <span className="inline-flex items-center gap-1 text-[11px] text-[var(--text-muted)]">
+              <span>{activityOpen ? "Tutup jejak" : "Jejak 90 hari"}</span>
+              <ChevronDown
+                className={`h-3.5 w-3.5 transition-transform ${
+                  activityOpen ? "rotate-180" : ""
+                }`}
+                aria-hidden="true"
+              />
+            </span>
+          </button>
+
+          {activityOpen && (
+            <div className="grid grid-cols-3 gap-3 sm:gap-6 pt-3 pb-2">
+              {metrics.dotMatrixMonths.map((month) => (
+                <div key={month.name} className="flex flex-col items-center gap-2">
+                  <span className="text-xs font-medium text-[var(--text-secondary)]">
+                    {month.name}
+                  </span>
+                  <div
+                    className="grid grid-cols-7 gap-1.5"
+                    role="img"
+                    aria-label={`Jejak belajar bulan ${month.name}`}
+                  >
+                    {month.levels.map((lvl, idx) => (
+                      <span
+                        key={`${month.name}-${idx}`}
+                        className="matrix-dot"
+                        data-level={lvl}
+                      />
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       </section>
 
-      {/* BARIS 3 (.volume-fill-card): EXP Petualang & Liga -> RankLadderModal */}
-      <button
-        type="button"
-        data-testid="home-rank-card"
-        onClick={() => {
-          playTick();
-          onOpenRankLadder?.();
-        }}
-        className="bento-card bento-card-interactive volume-fill-card flex w-full items-center justify-between gap-4 px-4 sm:px-5 py-4 text-left"
-      >
-        <div
-          className="volume-fill-bg"
-          style={{ width: `${Math.max(6, playerRank.progressPct)}%` }}
-        />
-        <div className="relative z-10 flex min-w-0 items-center gap-3">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] text-[var(--status-warn)]">
-            <Award className="h-4 w-4" aria-hidden="true" />
-          </div>
-          <div className="min-w-0">
-            <div className="truncate text-[15px] font-semibold text-[var(--text-primary)]">
-              EXP Petualang · {playerRank.fullLabel}
-            </div>
-            <div className="mt-0.5 truncate text-xs text-[var(--text-muted)] tabular-nums">
-              +{playerRank.xpToNext.toLocaleString("id-ID")} XP menuju {playerRank.nextLabel} · Freeze {gamification.streakFreezes}/{MAX_STREAK_FREEZES}
-            </div>
-          </div>
-        </div>
-        <div className="relative z-10 flex shrink-0 items-center gap-2.5">
-          <div className="flex items-baseline gap-1">
-            <span className="text-2xl font-bold tracking-tight tabular-nums text-[var(--text-primary)]">
-              {gamification.xp.toLocaleString("id-ID")}
-            </span>
-            <span className="font-mono text-xs text-[var(--text-muted)]">XP</span>
-          </div>
-          <ChevronRight className="h-4 w-4 text-[var(--text-muted)]" aria-hidden="true" />
-        </div>
-      </button>
-
-      {/* BARIS 4: Papan Misi Hari Ini + 2 Portal Cepat (Boss Bab & Api Unggun) */}
-      <section className="grid grid-cols-1 gap-3.5 sm:grid-cols-12">
-        {/* Papan Misi Hari Ini */}
+      {/* SECTION 2: Misi Hari Ini + Latihan Cepat (Clean 2-Column Bento) */}
+      <section className="grid grid-cols-1 gap-4 sm:grid-cols-12">
+        {/* Misi Hari Ini */}
         <div
           data-testid="daily-quests-card"
-          className="bento-card rpg-frame p-4 sm:p-5 sm:col-span-8 space-y-3"
+          className="bento-card p-4 sm:p-5 sm:col-span-7 space-y-3"
         >
           <div className="flex items-center justify-between gap-2">
             <h2 className="flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)]">
               <ScrollText className="h-4 w-4 text-[var(--highlight)]" aria-hidden="true" />
-              <span>Papan Misi Hari Ini</span>
+              <span>Misi Hari Ini</span>
             </h2>
             <span className="font-mono text-xs tabular-nums text-[var(--text-muted)]">
-              {questsDoneCount} / {questItems.length} ·{" "}
+              {questsDoneCount}/{questItems.length} ·{" "}
               <strong className="text-[var(--status-ok)]">
-                {questsToday.rewardClaimed ? "Diklaim" : "+50 XP"}
+                {questsToday.rewardClaimed ? "Selesai" : "+50 XP"}
               </strong>
             </span>
           </div>
@@ -978,10 +873,10 @@ export function FocusHome({
                   else if (q.id === "quiz") onSmartContinue?.("quiz", priorityMod?.id);
                   else onOpenCampfire?.();
                 }}
-                className={`flex min-h-[44px] w-full items-center justify-between gap-3 rounded-xl border px-3.5 py-2 text-left text-xs transition-colors ${
+                className={`flex min-h-[42px] w-full items-center justify-between gap-3 rounded-xl border px-3 py-2 text-left text-xs transition-colors ${
                   q.done
-                    ? "border-[var(--border-subtle)] bg-[var(--surface-elevated)]/60 text-[var(--text-muted)]"
-                    : "border-[var(--border-subtle)] bg-[var(--surface-elevated)] text-[var(--text-primary)] hover:border-[var(--border-strong)]"
+                    ? "border-[var(--border-subtle)] bg-[var(--surface-bg)]/50 text-[var(--text-muted)]"
+                    : "border-[var(--border-subtle)] bg-[var(--surface-elevated)]/70 text-[var(--text-primary)] hover:border-[var(--border-strong)]"
                 }`}
               >
                 <span className="flex items-center gap-2.5 min-w-0">
@@ -1007,170 +902,148 @@ export function FocusHome({
             ))}
           </div>
 
-          <div className="pt-1">
-            <AnimatedProgressBar
-              percent={Math.max(4, questOverallPct)}
-              heightClass="h-1.5"
-              colorClass={
-                questsToday.rewardClaimed
-                  ? "bg-[var(--status-ok)]"
-                  : "bg-[var(--accent-bg)]"
-              }
-            />
-          </div>
+          <AnimatedProgressBar
+            percent={Math.max(4, questOverallPct)}
+            heightClass="h-1.5"
+            colorClass={
+              questsToday.rewardClaimed
+                ? "bg-[var(--status-ok)]"
+                : "bg-[var(--accent-bg)]"
+            }
+          />
         </div>
 
-        {/* 2 Portal Cepat: Boss Bab & Api Unggun */}
-        <div className="grid grid-cols-2 gap-3 sm:col-span-4 sm:grid-cols-1">
-          <button
-            type="button"
-            onClick={() => {
-              playTick();
-              onStartBossFight?.(metrics.priorityModuleId ?? modules[0]?.id);
-            }}
-            className="bento-card bento-card-interactive flex items-center justify-between gap-3 p-4 text-left"
-          >
-            <div className="min-w-0 space-y-0.5">
-              <div className="font-mono text-[10px] font-medium uppercase text-[var(--status-danger)]">
-                Gerbang Boss
-              </div>
-              <div className="text-sm font-semibold text-[var(--text-primary)]">
-                Boss Bab
-              </div>
-              <div className="text-[11px] text-[var(--text-muted)]">
-                Rank S/A/B · +50 XP
-              </div>
-            </div>
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--status-danger-soft)] text-[var(--status-danger)]">
-              <Skull className="h-5 w-5" aria-hidden="true" />
-            </div>
-          </button>
+        {/* Latihan Cepat (Single Grouped Card — Law of Proximity) */}
+        <div className="bento-card flex flex-col justify-between gap-3 p-4 sm:p-5 sm:col-span-5">
+          <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+            Latihan &amp; Alat Cepat
+          </h2>
 
-          <button
-            type="button"
-            onClick={() => {
-              playTick();
-              if (onOpenCampfire) onOpenCampfire();
-              else onStartBlitz?.(metrics.priorityModuleId ?? modules[0]?.id);
-            }}
-            className="bento-card bento-card-interactive flex items-center justify-between gap-3 p-4 text-left"
-          >
-            <div className="min-w-0 space-y-0.5">
-              <div className="font-mono text-[10px] font-medium uppercase text-[var(--status-warn)]">
-                Perkemahan
-              </div>
-              <div className="text-sm font-semibold text-[var(--text-primary)]">
-                Api Unggun
-              </div>
-              <div className="text-[11px] text-[var(--text-muted)]">
-                Podcast, Blurting, H-1
-              </div>
-            </div>
-            <div className="campfire-flicker flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--status-warn-soft)] text-[var(--status-warn)]">
-              <Flame className="h-5 w-5" aria-hidden="true" />
-            </div>
-          </button>
-        </div>
-      </section>
-
-      {/* Secondary Utility Strip (Blitz 60s · Tryout CBT · Jadwal .ics) */}
-      {modules.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            data-testid="home-blitz-btn"
-            onClick={() => {
-              playTick();
-              onStartBlitz?.(metrics.priorityModuleId ?? modules[0]?.id);
-            }}
-            className="btn-secondary min-h-[38px] px-3 text-xs"
-          >
-            <Timer className="h-3.5 w-3.5 text-[var(--status-warn)]" aria-hidden="true" />
-            <span>Blitz 60s</span>
-          </button>
-          <button
-            type="button"
-            data-testid="open-cbt-tryout-btn"
-            onClick={() => {
-              playTick();
-              setCbtInitialScope(
-                selectedFolder !== "all" && selectedFolder !== "__pinned__"
-                  ? selectedFolder
-                  : "all"
-              );
-              setCbtModalOpen(true);
-            }}
-            className="btn-secondary min-h-[38px] px-3 text-xs"
-          >
-            <Shield className="h-3.5 w-3.5 text-[var(--highlight)]" aria-hidden="true" />
-            <span>Tryout CBT</span>
-          </button>
-          <div className="relative">
+          <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
-              data-testid="calendar-ics-trigger"
-              aria-expanded={calendarOpen}
-              aria-controls="calendar-ics-popover"
               onClick={() => {
                 playTick();
-                setCalendarOpen((o) => !o);
+                onStartBossFight?.(metrics.priorityModuleId ?? modules[0]?.id);
               }}
-              className="btn-secondary min-h-[38px] px-3 text-xs"
+              className="flex min-h-[56px] flex-col justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)]/70 p-3 text-left transition-colors hover:border-[var(--border-strong)]"
             >
-              <CalendarPlus className="h-3.5 w-3.5 text-[var(--highlight)]" aria-hidden="true" />
-              <span>Jadwal .ics</span>
+              <Swords className="h-4 w-4 text-[var(--status-danger)]" aria-hidden="true" />
+              <div>
+                <div className="text-xs font-semibold text-[var(--text-primary)]">Boss Bab</div>
+                <div className="text-[10px] text-[var(--text-muted)]">Uji tuntas +50 XP</div>
+              </div>
             </button>
 
-            {calendarOpen && (
-              <>
-                <div
-                  className="fixed inset-0 z-40"
-                  onClick={() => setCalendarOpen(false)}
-                  aria-hidden="true"
-                />
-                <div
-                  id="calendar-ics-popover"
-                  data-testid="calendar-ics-popover"
-                  className="bento-card fixed inset-x-4 bottom-28 z-50 max-w-[calc(100vw-2rem)] p-4 shadow-2xl space-y-3 sm:absolute sm:inset-auto sm:left-0 sm:top-11 sm:w-72"
-                >
-                  <div>
-                    <div className="text-xs font-semibold text-[var(--text-primary)]">
-                      Jadwal Review ke Kalender (.ics)
-                    </div>
-                    <p className="mt-0.5 text-[11px] leading-relaxed text-[var(--text-muted)]">
-                      Pasang pengingat review (H+2, H+4, H+7) langsung ke kalender HP.
-                    </p>
-                  </div>
-                  <div>
-                    <label
-                      htmlFor="exam-date-ics"
-                      className="text-[11px] font-medium text-[var(--text-secondary)]"
-                    >
-                      Tanggal Ujian (Opsional)
-                    </label>
-                    <input
-                      id="exam-date-ics"
-                      type="date"
-                      value={examDateInput}
-                      onChange={(e) => setExamDateInput(e.target.value)}
-                      className="mt-1 w-full min-h-[40px] rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
-                    />
-                  </div>
-                  <button
-                    type="button"
-                    data-testid="download-ics-btn"
-                    onClick={handleExportCalendarIcs}
-                    className="btn-primary min-h-[40px] w-full text-xs"
-                  >
-                    <CalendarPlus className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Unduh Kalender (.ics)</span>
-                  </button>
+            <button
+              type="button"
+              data-testid="home-blitz-btn"
+              onClick={() => {
+                playTick();
+                onStartBlitz?.(metrics.priorityModuleId ?? modules[0]?.id);
+              }}
+              className="flex min-h-[56px] flex-col justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)]/70 p-3 text-left transition-colors hover:border-[var(--border-strong)]"
+            >
+              <Timer className="h-4 w-4 text-[var(--status-warn)]" aria-hidden="true" />
+              <div>
+                <div className="text-xs font-semibold text-[var(--text-primary)]">Blitz 60s</div>
+                <div className="text-[10px] text-[var(--text-muted)]">Latihan kilat</div>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              data-testid="open-cbt-tryout-btn"
+              disabled={modules.length === 0}
+              onClick={() => {
+                playTick();
+                setCbtInitialScope(
+                  selectedFolder !== "all" && selectedFolder !== "__pinned__"
+                    ? selectedFolder
+                    : "all"
+                );
+                setCbtModalOpen(true);
+              }}
+              className="flex min-h-[56px] flex-col justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)]/70 p-3 text-left transition-colors hover:border-[var(--border-strong)] disabled:opacity-45"
+            >
+              <Shield className="h-4 w-4 text-[var(--highlight)]" aria-hidden="true" />
+              <div>
+                <div className="text-xs font-semibold text-[var(--text-primary)]">Tryout CBT</div>
+                <div className="text-[10px] text-[var(--text-muted)]">Simulasi ujian</div>
+              </div>
+            </button>
+
+            <div className="relative">
+              <button
+                type="button"
+                data-testid="calendar-ics-trigger"
+                aria-expanded={calendarOpen}
+                aria-controls="calendar-ics-popover"
+                disabled={modules.length === 0}
+                onClick={() => {
+                  playTick();
+                  setCalendarOpen((o) => !o);
+                }}
+                className="flex min-h-[56px] w-full flex-col justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)]/70 p-3 text-left transition-colors hover:border-[var(--border-strong)] disabled:opacity-45"
+              >
+                <CalendarPlus className="h-4 w-4 text-[var(--highlight)]" aria-hidden="true" />
+                <div>
+                  <div className="text-xs font-semibold text-[var(--text-primary)]">Jadwal .ics</div>
+                  <div className="text-[10px] text-[var(--text-muted)]">Kalender HP</div>
                 </div>
-              </>
-            )}
+              </button>
+
+              {calendarOpen && (
+                <>
+                  <div
+                    className="fixed inset-0 z-40"
+                    onClick={() => setCalendarOpen(false)}
+                    aria-hidden="true"
+                  />
+                  <div
+                    id="calendar-ics-popover"
+                    data-testid="calendar-ics-popover"
+                    className="bento-card fixed inset-x-4 bottom-28 z-50 max-w-[calc(100vw-2rem)] p-4 shadow-2xl space-y-3 sm:absolute sm:inset-auto sm:right-0 sm:top-16 sm:w-72"
+                  >
+                    <div>
+                      <div className="text-xs font-semibold text-[var(--text-primary)]">
+                        Jadwal Review ke Kalender (.ics)
+                      </div>
+                      <p className="mt-0.5 text-[11px] leading-relaxed text-[var(--text-muted)]">
+                        Pasang pengingat review (H+2, H+4, H+7) langsung ke kalender HP.
+                      </p>
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="exam-date-ics"
+                        className="text-[11px] font-medium text-[var(--text-secondary)]"
+                      >
+                        Tanggal Ujian (Opsional)
+                      </label>
+                      <input
+                        id="exam-date-ics"
+                        type="date"
+                        value={examDateInput}
+                        onChange={(e) => setExamDateInput(e.target.value)}
+                        className="mt-1 w-full min-h-[40px] rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      data-testid="download-ics-btn"
+                      onClick={handleExportCalendarIcs}
+                      className="btn-primary min-h-[40px] w-full text-xs"
+                    >
+                      <CalendarPlus className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Unduh Kalender (.ics)</span>
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
           </div>
         </div>
-      )}
+      </section>
 
       {calendarNotice && (
         <div className="bento-card flex items-center justify-between gap-2 px-4 py-3 text-xs font-medium text-[var(--text-primary)]">
@@ -1190,14 +1063,14 @@ export function FocusHome({
       {metrics.examPlans.length > 0 && (
         <section
           data-testid="exam-countdown-planner"
-          className="game-hud-panel rounded-2xl p-5 space-y-3"
+          className="bento-card p-4 sm:p-5 space-y-3"
         >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-sm font-extrabold text-[var(--text-primary)]">
-              Rencana Menuju Ujian
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+              Rencana Ujian
             </h2>
-            <span className="text-xs text-[var(--text-muted)]">
-              Jadwal ulang dipadatkan otomatis sebelum hari H
+            <span className="text-[11px] text-[var(--text-muted)]">
+              Target harian otomatis
             </span>
           </div>
           <div className="divide-y divide-[var(--divider-subtle)]">
@@ -1208,16 +1081,15 @@ export function FocusHome({
               >
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
-                    <span className="truncate text-sm font-bold text-[var(--text-primary)]">
+                    <span className="truncate text-sm font-semibold text-[var(--text-primary)]">
                       {plan.moduleTitle}
                     </span>
-                    <span className="rounded-md border border-amber-400/35 bg-amber-500/15 px-2 py-0.5 font-mono text-[10px] font-bold text-amber-300">
+                    <span className="rounded-md bg-[var(--status-warn-soft)] px-2 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-[var(--status-warn)]">
                       {plan.daysLeft === 0 ? "HARI H" : `H-${plan.daysLeft}`}
                     </span>
                   </div>
-                  <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-                    Target hari ini: {plan.dailyCardTarget} kartu ·{" "}
-                    {plan.dailyNodeTarget} bab (~{plan.estimatedMinutes} mnt)
+                  <p className="mt-0.5 text-xs tabular-nums text-[var(--text-muted)]">
+                    {plan.dailyCardTarget} kartu · {plan.dailyNodeTarget} bab (~{plan.estimatedMinutes} mnt)
                   </p>
                 </div>
                 <button
@@ -1230,10 +1102,10 @@ export function FocusHome({
                       onSelectModule(plan.moduleId, true);
                     }
                   }}
-                  className="game-btn-surface inline-flex shrink-0 items-center gap-1 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-bg)] px-3 py-1.5 text-xs font-bold text-[var(--text-primary)] hover:border-[#38BDF8]"
+                  className="btn-secondary min-h-[36px] shrink-0 px-3 text-xs"
                 >
-                  <span>Kejar Target</span>
-                  <ArrowRight className="h-3.5 w-3.5" />
+                  <span>Mulai</span>
+                  <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
               </div>
             ))}
@@ -1245,15 +1117,14 @@ export function FocusHome({
       {metrics.backlog.isOverwhelmed && onStartBacklogRecovery && (
         <section
           data-testid="backlog-recovery-banner"
-          className="game-hud-panel flex flex-col gap-3 rounded-2xl p-4 sm:flex-row sm:items-center sm:justify-between"
+          className="bento-card flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between"
         >
           <div className="space-y-0.5">
-            <h2 className="text-sm font-extrabold text-[var(--text-primary)]">
-              Cicil {metrics.backlog.recommendedBatchSize} kartu terpenting dulu (~
-              {metrics.backlog.estimatedMinutes} mnt)
+            <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+              Cicil {metrics.backlog.recommendedBatchSize} kartu prioritas (~{metrics.backlog.estimatedMinutes} mnt)
             </h2>
-            <p className="text-xs text-[var(--text-secondary)]">
-              Ada {metrics.backlog.totalDue} kartu jatuh tempo — mulai dari yang paling rawan lupa.
+            <p className="text-xs text-[var(--text-muted)]">
+              {metrics.backlog.totalDue} kartu jatuh tempo
             </p>
           </div>
           <button
@@ -1263,9 +1134,9 @@ export function FocusHome({
               playTick();
               onStartBacklogRecovery(metrics.backlog.recommendedBatchSize);
             }}
-            className="game-btn-emerald inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold"
+            className="btn-secondary min-h-[38px] shrink-0 px-3.5 text-xs text-[var(--status-ok)]"
           >
-            <RefreshCw className="h-3.5 w-3.5" />
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Cicil {metrics.backlog.recommendedBatchSize} Kartu</span>
           </button>
         </section>
@@ -1275,38 +1146,35 @@ export function FocusHome({
       {showGuestSafetyBanner && (
         <section
           data-testid="guest-safety-banner"
-          className="game-hud-panel flex flex-col gap-3 rounded-2xl px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+          className="bento-card flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
         >
           <div className="flex items-center gap-2.5 text-xs text-[var(--text-secondary)]">
-            <Shield className="h-4 w-4 shrink-0 text-amber-400" />
-            <span>
-              <strong className="text-[var(--text-primary)]">Amankan progresmu:</strong>{" "}
-              Login Google gratis atau unduh Backup JSON agar data tidak hilang.
-            </span>
+            <Shield className="h-4 w-4 shrink-0 text-[var(--status-warn)]" aria-hidden="true" />
+            <span>Masuk akun atau backup JSON agar progres tersimpan aman.</span>
           </div>
           <div className="flex shrink-0 items-center gap-2">
             <button
               type="button"
               onClick={() => openAuthModal("login")}
-              className="rounded-xl border border-[var(--border-strong)] bg-[var(--surface-bg)] px-3 py-1.5 text-xs font-bold text-[var(--text-primary)] hover:border-[#38BDF8]"
+              className="btn-secondary min-h-[34px] px-3 text-xs"
             >
-              Masuk Akun
+              Masuk
             </button>
             <button
               type="button"
               onClick={() => void exportAlbetLearnBackup()}
-              className="inline-flex items-center gap-1 rounded-xl border border-[var(--border-subtle)] px-2.5 py-1.5 text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              className="btn-ghost min-h-[34px] px-2.5 text-xs"
             >
-              <Download className="h-3 w-3" />
+              <Download className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Backup</span>
             </button>
             <button
               type="button"
               onClick={() => setGuestBannerDismissed(true)}
               aria-label="Tutup pengingat backup"
-              className="rounded p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+              className="rounded-lg p-1.5 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
             >
-              <X className="h-3.5 w-3.5" />
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
           </div>
         </section>
@@ -1316,18 +1184,18 @@ export function FocusHome({
       {metrics.revengeQuizCount > 0 && onStartRevenge && (
         <section
           data-testid="revenge-mode-card"
-          className="game-hud-panel flex flex-col gap-3 rounded-2xl border-rose-500/35 p-4 sm:flex-row sm:items-center sm:justify-between"
+          className="bento-card flex flex-col gap-3 border-[var(--status-danger)]/35 p-4 sm:flex-row sm:items-center sm:justify-between"
         >
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-rose-500/15 text-rose-400 ring-1 ring-rose-500/30">
-              <Swords className="h-4 w-4" />
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--status-danger-soft)] text-[var(--status-danger)]">
+              <Swords className="h-4 w-4" aria-hidden="true" />
             </div>
             <div>
-              <h2 className="text-sm font-extrabold text-[var(--text-primary)]">
-                Klinik Salah · {metrics.revengeQuizCount} soal menunggu dibalas
+              <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                Klinik Salah · {metrics.revengeQuizCount} soal
               </h2>
-              <p className="text-xs text-[var(--text-secondary)]">
-                Jawab benar untuk melunasi catatan salah (+15 XP/soal).
+              <p className="text-xs text-[var(--text-muted)]">
+                Ulangi soal yang pernah keliru (+15 XP/soal)
               </p>
             </div>
           </div>
@@ -1338,22 +1206,20 @@ export function FocusHome({
               playTick();
               onStartRevenge(metrics.revengeModuleId ?? modules[0]?.id);
             }}
-            className="game-btn-crimson inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold"
+            className="btn-secondary min-h-[38px] shrink-0 border-[var(--status-danger)]/40 px-3.5 text-xs text-[var(--status-danger)]"
           >
-            <Zap className="h-3.5 w-3.5" />
-            <span>Balas Sekarang</span>
+            <Zap className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Latih Sekarang</span>
           </button>
         </section>
       )}
 
-      {/* BARIS 5: Grid Stage & Modul */}
-      <section className="space-y-3 pt-1">
+      {/* SECTION 3: Modul Belajarmu */}
+      <section className="space-y-3.5 pt-1">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-              Stage &amp; Wilayah Modul ({modules.length})
-            </h2>
-          </div>
+          <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+            Modul Belajarmu ({modules.length})
+          </h2>
           <button
             type="button"
             onClick={onOpenUploadHub}
@@ -1420,14 +1286,14 @@ export function FocusHome({
         {modules.length === 0 ? (
           <div className="bento-card p-8 text-center">
             <p className="text-sm font-semibold text-[var(--text-primary)]">
-              Belum ada stage materi tersimpan
+              Belum ada modul tersimpan
             </p>
             <p className="mt-1 text-xs text-[var(--text-muted)]">
-              Unggah materi baru atau muat Modul Demo di atas untuk mulai bermain &amp; belajar.
+              Unggah materi baru atau muat Modul Demo di atas untuk mulai belajar.
             </p>
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {filteredModules.map((mod, idx) => {
               const masteryPct = metrics.masteryByModule[mod.id] ?? 0;
               const freshnessPct = metrics.freshnessByModule[mod.id] ?? 55;
@@ -1441,7 +1307,7 @@ export function FocusHome({
                 <article
                   key={mod.id}
                   data-testid={`module-card-${mod.id}`}
-                  className="bento-card rpg-frame flex flex-col justify-between gap-3.5 p-4"
+                  className="bento-card flex flex-col justify-between gap-3.5 p-4"
                 >
                   <button
                     type="button"
@@ -1451,7 +1317,7 @@ export function FocusHome({
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5">
                         <span className="font-mono text-[11px] font-medium text-[var(--text-muted)]">
-                          STAGE {String(idx + 1).padStart(2, "0")}
+                          {String(idx + 1).padStart(2, "0")}
                         </span>
                         <span className="rounded bg-[var(--surface-elevated)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-muted)]">
                           {domainMeta.shortLabel}

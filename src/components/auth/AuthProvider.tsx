@@ -309,12 +309,14 @@ export function AuthProvider({ children, onCloudPulled }: AuthProviderProps) {
       process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
       process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
     if (supabaseUrl && supabaseAnonKey) {
+      const precheckCtrl = new AbortController();
+      const precheckTimer = window.setTimeout(() => precheckCtrl.abort(), 4000);
       try {
         const settingsRes = await fetch(
           `${supabaseUrl.replace(/\/$/, "")}/auth/v1/settings`,
           {
             headers: { apikey: supabaseAnonKey },
-            signal: AbortSignal.timeout(4000),
+            signal: precheckCtrl.signal,
           }
         );
         if (settingsRes.ok) {
@@ -330,6 +332,8 @@ export function AuthProvider({ children, onCloudPulled }: AuthProviderProps) {
         }
       } catch {
         // Proceed normally if pre-check is unreachable
+      } finally {
+        window.clearTimeout(precheckTimer);
       }
     }
 

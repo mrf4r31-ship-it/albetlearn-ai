@@ -347,18 +347,11 @@ export function ModuleReadinessBar({
 
           <aside className="relative z-10 flex h-full w-full max-w-xl flex-col border-l border-[var(--border-strong)] bg-[var(--surface-panel)] shadow-2xl">
             {/* Header */}
-            <div className="flex items-start justify-between gap-3 border-b border-[var(--divider-subtle)] px-5 py-4">
+            <div className="flex items-center justify-between gap-3 border-b border-[var(--divider-subtle)] px-5 py-3.5">
               <div className="min-w-0">
-                <div className="inline-flex items-center gap-1.5 font-mono text-[10px] font-extrabold uppercase tracking-widest text-amber-300">
-                  <ShieldAlert className="h-3.5 w-3.5" />
-                  <span>Buku Kesalahan &amp; Kelemahan</span>
-                </div>
-                <h2 className="mt-1 truncate text-base font-extrabold text-[var(--text-primary)]">
-                  Klinik Modul: {activeModule.title}
+                <h2 className="truncate text-sm font-bold text-[var(--text-primary)]">
+                  Klinik Kelemahan · {activeModule.title}
                 </h2>
-                <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-                  Fokus perbaiki topik rawan dan soal yang pernah meleset.
-                </p>
               </div>
               <button
                 type="button"

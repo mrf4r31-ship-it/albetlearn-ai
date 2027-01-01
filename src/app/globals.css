@@ -177,6 +177,8 @@ html[data-text-size="lg"] {
 html {
   scroll-behavior: smooth;
   overflow-x: clip;
+  overscroll-behavior-y: none;
+  -webkit-text-size-adjust: 100%;
 }
 
 html[data-reduced-motion="true"] *,
@@ -252,8 +254,25 @@ body {
   background-color: var(--surface-bg);
   color: var(--text-primary);
   overflow-x: clip;
+  overscroll-behavior-y: none;
   line-height: 1.55;
+  -webkit-tap-highlight-color: transparent;
   transition: background-color 180ms ease-out, color 180ms ease-out;
+}
+
+/* Prevent iOS Safari forced page zoom when focusing inputs/selects on touch screens */
+@media (max-width: 767px) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  textarea,
+  select {
+    font-size: max(16px, 1rem);
+  }
+}
+
+/* Prevent background scroll bleed when scrolling inside dialogs/drawers on mobile */
+[role="dialog"],
+[role="alertdialog"] {
+  overscroll-behavior: contain;
 }
 
 .albet-no-scrollbar {
@@ -270,17 +289,12 @@ body {
    ===================================================================== */
 
 @layer components {
-/* Signature Clean Bento Card (1 Surface Level, 22px Radius, Subtle Top Highlight) */
+/* Signature Clean Bento Card (Calm Flat Layered Surface, 16px Radius) */
 .bento-card {
-  background: linear-gradient(
-    180deg,
-    var(--surface-panel-top) 0%,
-    var(--surface-panel) 100%
-  );
+  background-color: var(--surface-panel);
   border: 1px solid var(--border-subtle);
-  border-radius: 22px;
-  box-shadow: var(--shadow-card);
-  transition: border-color 160ms ease-out, transform 160ms ease-out, background-color 160ms ease-out;
+  border-radius: 16px;
+  transition: border-color 150ms ease-out, background-color 150ms ease-out;
 }
 
 .bento-card-interactive {
@@ -289,48 +303,16 @@ body {
 
 .bento-card-interactive:hover {
   border-color: var(--border-strong);
-  transform: translateY(-1px);
+  background-color: var(--surface-panel-top);
 }
 
 .bento-card-interactive:active {
-  transform: translateY(0) scale(0.992);
+  transform: scale(0.992);
 }
 
-/* Tactical RPG Corner Ticks (10x10px Subtle Non-Neon Adventure Frame) */
+/* Clean Structural Frame (No Decorative Corner Brackets — Anti-AI Slop) */
 .rpg-frame {
   position: relative;
-}
-
-.rpg-frame::before,
-.rpg-frame::after {
-  content: "";
-  position: absolute;
-  width: 10px;
-  height: 10px;
-  pointer-events: none;
-  opacity: 0.45;
-  transition: opacity 180ms ease-out;
-}
-
-.rpg-frame::before {
-  top: 9px;
-  left: 9px;
-  border-top: 1.5px solid var(--border-strong);
-  border-left: 1.5px solid var(--border-strong);
-  border-top-left-radius: 4px;
-}
-
-.rpg-frame::after {
-  bottom: 9px;
-  right: 9px;
-  border-bottom: 1.5px solid var(--border-strong);
-  border-right: 1.5px solid var(--border-strong);
-  border-bottom-right-radius: 4px;
-}
-
-.rpg-frame:hover::before,
-.rpg-frame:hover::after {
-  opacity: 0.9;
 }
 
 /* Horizontal Fill Metric Card (EXP Petualang & Boss HP Bar) */
@@ -533,30 +515,10 @@ body {
   background: var(--dot-high);
 }
 
-/* Collectible Foil Card Sheen */
+/* Clean Card Surface (No Decorative Foil Sheen) */
 .rpg-foil-card {
   position: relative;
   overflow: hidden;
-}
-
-.rpg-foil-card::before {
-  content: "";
-  position: absolute;
-  inset: -40% -20%;
-  background: linear-gradient(
-    115deg,
-    transparent 36%,
-    rgba(255, 255, 255, 0.045) 48%,
-    rgba(96, 165, 250, 0.06) 52%,
-    transparent 64%
-  );
-  transform: translateX(-35%);
-  pointer-events: none;
-  transition: transform 520ms ease-out;
-}
-
-.rpg-foil-card:hover::before {
-  transform: translateX(35%);
 }
 
 /* Functional RPG Animations (Auto-disabled under reduced motion) */
@@ -666,20 +628,8 @@ body {
   animation: ragePulse 1.3s ease-in-out infinite;
 }
 
-@keyframes emberFlicker {
-  0%,
-  100% {
-    opacity: 0.78;
-    transform: scale(1);
-  }
-  50% {
-    opacity: 1;
-    transform: scale(1.05);
-  }
-}
-
 .campfire-flicker {
-  animation: emberFlicker 2.4s ease-in-out infinite;
+  opacity: 0.95;
 }
 
 @keyframes skeletonPulse {
@@ -698,11 +648,39 @@ body {
   animation: skeletonPulse 1.4s ease-in-out infinite;
 }
 
+@keyframes progressShimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(220%);
+  }
+}
+
+.albet-progress-shimmer {
+  position: relative;
+  overflow: hidden;
+}
+
+.albet-progress-shimmer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.28) 50%,
+    transparent 100%
+  );
+  animation: progressShimmer 1.35s ease-in-out infinite;
+  pointer-events: none;
+}
+
 .crystal-lit {
   background: var(--accent-soft) !important;
   border-color: var(--accent-bg) !important;
   color: var(--highlight) !important;
-  box-shadow: 0 0 12px rgba(37, 99, 235, 0.22);
 }
 
 /* Custom high-contrast range slider */
@@ -848,68 +826,27 @@ html[data-theme="light"] .navy-hero-glow {
 
 .game-hud-panel {
   position: relative;
-  background: linear-gradient(
-    180deg,
-    var(--surface-panel-top) 0%,
-    var(--surface-panel) 100%
-  );
+  background-color: var(--surface-panel);
   border: 1px solid var(--border-subtle);
-  box-shadow: var(--shadow-card);
 }
 
 .game-hero-banner {
   position: relative;
   overflow: hidden;
-  background: linear-gradient(
-    180deg,
-    var(--surface-panel-top) 0%,
-    var(--surface-panel) 100%
-  );
+  background-color: var(--surface-panel);
   border: 1px solid var(--border-subtle);
-  box-shadow: var(--shadow-card);
-}
-
-.game-hero-banner::before,
-.game-hero-banner::after {
-  content: "";
-  position: absolute;
-  width: 10px;
-  height: 10px;
-  pointer-events: none;
-  opacity: 0.48;
-}
-
-.game-hero-banner::before {
-  top: 9px;
-  left: 9px;
-  border-top: 1.5px solid var(--border-strong);
-  border-left: 1.5px solid var(--border-strong);
-  border-top-left-radius: 4px;
-}
-
-.game-hero-banner::after {
-  bottom: 9px;
-  right: 9px;
-  border-bottom: 1.5px solid var(--border-strong);
-  border-right: 1.5px solid var(--border-strong);
-  border-bottom-right-radius: 4px;
 }
 
 .game-stage-card {
   position: relative;
-  background: linear-gradient(
-    180deg,
-    var(--surface-panel-top) 0%,
-    var(--surface-panel) 100%
-  );
+  background-color: var(--surface-panel);
   border: 1px solid var(--border-subtle);
-  box-shadow: var(--shadow-card);
-  transition: transform 160ms ease-out, border-color 160ms ease-out;
+  transition: border-color 150ms ease-out, background-color 150ms ease-out;
 }
 
 .game-stage-card:hover {
-  transform: translateY(-1px);
   border-color: var(--border-strong);
+  background-color: var(--surface-panel-top);
 }
 
 .game-tab-tray {

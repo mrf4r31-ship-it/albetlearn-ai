@@ -24,6 +24,7 @@ import {
   type StudyModule,
 } from "@/lib/db/dexie";
 import { RichContent, hasClozeSyntax } from "@/components/common/RichContent";
+import { useVoiceDictation } from "@/lib/audio/useVoiceDictation";
 import { useSettingsStore } from "@/store/useSettingsStore";
 
 interface QuickCaptureTabProps {
@@ -76,17 +77,38 @@ export function QuickCaptureTab({
   const [nodes, setNodes] = useState<ConceptNode[]>([]);
   const [draft, setDraft] = useState("");
   const [feedback, setFeedback] = useState<string | null>(null);
-  const [isDictating, setIsDictating] = useState(false);
-  const speechRef = useRef<{ stop: () => void } | null>(null);
+  const noticeTimerRef = useRef<number | null>(null);
+
+  const showNotice = (msg: string) => {
+    setFeedback(msg);
+    if (noticeTimerRef.current !== null && typeof window !== "undefined") {
+      window.clearTimeout(noticeTimerRef.current);
+    }
+    noticeTimerRef.current = window.setTimeout(() => {
+      noticeTimerRef.current = null;
+      setFeedback(null);
+    }, 3200);
+  };
+
+  const {
+    isListening: isDictating,
+    toggle: handleToggleDictation,
+  } = useVoiceDictation({
+    lang: "id-ID",
+    continuous: true,
+    onFinalText: (text) => {
+      const clean = text.trim();
+      if (!clean) return;
+      setDraft((prev) => (prev.trim() ? `${prev} ${clean}` : clean));
+    },
+    onError: (msg) => showNotice(msg),
+  });
 
   useEffect(() => {
     return () => {
-      try {
-        speechRef.current?.stop();
-      } catch {
-        // Ignore
+      if (noticeTimerRef.current !== null && typeof window !== "undefined") {
+        window.clearTimeout(noticeTimerRef.current);
       }
-      speechRef.current = null;
     };
   }, []);
 
@@ -115,11 +137,6 @@ export function QuickCaptureTab({
       active = false;
     };
   }, [activeModule.id]);
-
-  const showNotice = (msg: string) => {
-    setFeedback(msg);
-    window.setTimeout(() => setFeedback(null), 3200);
-  };
 
   const handleSaveCapture = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -259,78 +276,6 @@ export function QuickCaptureTab({
       setDraft((prev) => (prev.trim() ? `${prev}\n${clip}` : clip));
     } catch {
       showNotice("Gunakan Ctrl+V / Tempel langsung di kotak teks.");
-    }
-  };
-
-  const handleToggleDictation = () => {
-    if (isDictating) {
-      try {
-        speechRef.current?.stop();
-      } catch {
-        // Ignore
-      }
-      speechRef.current = null;
-      setIsDictating(false);
-      return;
-    }
-    const w = window as unknown as {
-      SpeechRecognition?: new () => {
-        lang: string;
-        continuous: boolean;
-        interimResults: boolean;
-        onresult: ((ev: { resultIndex: number; results: ArrayLike<{ isFinal: boolean; 0?: { transcript?: string } }> }) => void) | null;
-        onerror: (() => void) | null;
-        onend: (() => void) | null;
-        start: () => void;
-        stop: () => void;
-      };
-      webkitSpeechRecognition?: new () => {
-        lang: string;
-        continuous: boolean;
-        interimResults: boolean;
-        onresult: ((ev: { resultIndex: number; results: ArrayLike<{ isFinal: boolean; 0?: { transcript?: string } }> }) => void) | null;
-        onerror: (() => void) | null;
-        onend: (() => void) | null;
-        start: () => void;
-        stop: () => void;
-      };
-    };
-    const Ctor = w.SpeechRecognition ?? w.webkitSpeechRecognition;
-    if (!Ctor) {
-      showNotice("Browser belum mendukung dikte suara. Gunakan Chrome/Edge.");
-      return;
-    }
-    try {
-      const rec = new Ctor();
-      rec.lang = "id-ID";
-      rec.continuous = true;
-      rec.interimResults = false;
-      rec.onresult = (ev) => {
-        const parts: string[] = [];
-        for (let i = ev.resultIndex; i < ev.results.length; i++) {
-          const r = ev.results[i];
-          if (r?.isFinal && r[0]?.transcript) {
-            parts.push(r[0].transcript.trim());
-          }
-        }
-        if (parts.length > 0) {
-          setDraft((prev) => (prev.trim() ? `${prev} ${parts.join(" ")}` : parts.join(" ")));
-        }
-      };
-      rec.onerror = () => {
-        setIsDictating(false);
-        speechRef.current = null;
-      };
-      rec.onend = () => {
-        setIsDictating(false);
-        speechRef.current = null;
-      };
-      speechRef.current = rec;
-      rec.start();
-      setIsDictating(true);
-    } catch {
-      setIsDictating(false);
-      showNotice("Gagal mengakses mikrofon.");
     }
   };
 

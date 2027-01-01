@@ -190,14 +190,15 @@ export function CommandPaletteModal({
     const modeItems: CommandPaletteAction[] = (
       [
         ["graph", "Belajar · Peta Konsep (DAG + FIRe)", "peta konsep graph belajar"],
-        ["notes", "Catatan · Cornell Notes & Mermaid", "catatan notes cornell mermaid pdf"],
-        ["quiz", "Kuis · Adaptif, Esai & Boss Fight", "kuis quiz latihan soal esai"],
-        ["recall", "Flashcard · Active Recall FSRS & Uji Jujur", "flashcard kartu recall fsrs"],
-        ["podcast", "Studio · Podcast AI (2 Peran)", "podcast audio dengar"],
-        ["blurting", "Studio · Blurting (Kertas Kosong)", "blurting uji ingatan"],
-        ["cram", "Studio · Mode H-1 (Cram & Mnemonics)", "cram h-1 sks cepat"],
-        ["source", "Studio · Dokumen Sumber Asli", "sumber source verifikasi"],
-        ["capture", "Studio · Ruang Tempel Cepat", "tempel capture catatan cepat"],
+        ["notes", "Belajar · Catatan Cornell & Mermaid", "catatan notes cornell mermaid pdf"],
+        ["recall", "Belajar · Flashcard Active Recall (FSRS)", "flashcard kartu recall fsrs"],
+        ["quiz", "Belajar · Kuis Adaptif, Esai & Boss", "kuis quiz latihan soal esai"],
+        ["podcast", "Latihan · Podcast AI (2 Peran)", "podcast audio dengar"],
+        ["blurting", "Latihan · Blurting (Kertas Kosong)", "blurting uji ingatan"],
+        ["feynman", "Latihan · Feynman Voice & Socratic AI", "feynman tutor suara ajar ulang"],
+        ["cram", "Latihan · Mode H-1 (Cram & Mnemonics)", "cram h-1 sks cepat"],
+        ["source", "Materi · Dokumen Sumber Asli", "sumber source verifikasi"],
+        ["capture", "Materi · Ruang Tempel Cepat", "tempel capture catatan cepat"],
       ] as [WorkspaceTabId, string, string][]
     ).map(([id, title, keywords]) => ({
       id: `mode_${id}`,

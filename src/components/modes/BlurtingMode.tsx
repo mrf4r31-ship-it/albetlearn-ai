@@ -24,9 +24,15 @@ import {
   type ConceptNode,
   type Flashcard,
   type StudyModule,
+  type WorkspaceTabId,
 } from "@/lib/db/dexie";
-import { updateBktMastery } from "@/lib/cognitive/bkt";
+import {
+  computeSmartModuleNextAction,
+  recordBatchLearningOutcomes,
+  type SmartModuleNextAction,
+} from "@/lib/cognitive/learningEngine";
 import type { OfflineBlurtingResult } from "@/lib/ai/offlineFallback";
+import { NextStepBar } from "@/components/common/NextStepBar";
 import {
   playCorrect,
   playCrystalChime,
@@ -93,6 +99,10 @@ function isConceptLitInText(node: ConceptNode, userTextLower: string, userStems:
 
 interface BlurtingModeProps {
   activeModule: StudyModule;
+  focusNodeId?: string | null;
+  onPracticeNode?: (nodeId: string) => void;
+  onSwitchMode?: (mode: WorkspaceTabId) => void;
+  onStartBossFight?: () => void;
   onAskTutor?: (prompt: string) => void;
   onDataUpdated: () => Promise<void>;
 }
@@ -106,15 +116,22 @@ function formatTimer(seconds: number): string {
 
 export function BlurtingMode({
   activeModule,
+  focusNodeId = null,
+  onPracticeNode,
+  onSwitchMode,
+  onStartBossFight,
   onAskTutor,
   onDataUpdated,
 }: BlurtingModeProps) {
   const { extraction } = useSettingsStore();
   const awardXp = useSettingsStore((s) => s.awardXp);
   const litCrystalIdsRef = useRef<Set<string>>(new Set());
+  const [smartNext, setSmartNext] = useState<SmartModuleNextAction | null>(null);
 
   const [nodes, setNodes] = useState<ConceptNode[]>([]);
-  const [selectedScope, setSelectedScope] = useState<string>("all");
+  const [selectedScope, setSelectedScope] = useState<string>(
+    () => focusNodeId ?? "all"
+  );
   const [durationMinutes, setDurationMinutes] = useState<3 | 5>(3);
   const [secondsLeft, setSecondsLeft] = useState<number>(180);
   const [timerRunning, setTimerRunning] = useState<boolean>(false);
@@ -353,8 +370,7 @@ export function BlurtingMode({
       setTimeUpNotice(false);
       setEngineLabel(data.meta?.engineLabel ?? "AI Evaluator");
 
-      // Persist blurting session to studyLogs & update BKT mastery using fresh Dexie rows
-      const nowMs = Date.now();
+      // Persist blurting session via Unified Learning Engine (BKT + FIRe + Mastery Gating + StudyLog)
       const elapsedMs = Math.max(
         5_000,
         (durationMinutes * 60 - secondsLeft) * 1000
@@ -365,42 +381,40 @@ export function BlurtingMode({
       );
 
       try {
-        await db.transaction("rw", [db.nodes, db.studyLogs], async () => {
-          for (const node of targetNodes) {
-            const freshNode = (await db.nodes.get(node.id)) ?? node;
-            const titleLow = freshNode.title.trim().toLowerCase();
+        const batchRes = await recordBatchLearningOutcomes({
+          moduleId: reqModuleId,
+          mode: "recall",
+          outcomes: targetNodes.map((node) => {
+            const titleLow = node.title.trim().toLowerCase();
             const isMissed = Array.from(missedTitles).some(
-              (mt) => mt === titleLow || mt.includes(titleLow) || titleLow.includes(mt)
+              (mt) =>
+                mt === titleLow ||
+                mt.includes(titleLow) ||
+                titleLow.includes(mt)
             );
-            const nextMastery = updateBktMastery(
-              freshNode.masteryScore,
-              !isMissed && passed
-            );
-            await db.nodes.update(freshNode.id, {
-              masteryScore: nextMastery,
-              hasMisconception: isMissed ? true : freshNode.hasMisconception,
-              lastReviewedAt: nowMs,
-              updatedAt: nowMs,
-            });
-          }
-
-          await db.studyLogs.put({
-            id: `log_blurt_${nowMs}`,
-            moduleId: reqModuleId,
-            nodeId: selectedScope !== "all" ? selectedScope : targetNodes[0]?.id,
-            mode: "recall",
-            isCorrect: passed,
-            durationMs: elapsedMs,
-            notes: `Blurting Ronde ${roundNumber}: skor ${evaluation.score}/100`,
-            createdAt: nowMs,
-          });
+            return {
+              nodeId: node.id,
+              isCorrect: !isMissed && passed,
+              flagMisconception: isMissed,
+            };
+          }),
+          overallPassed: passed,
+          durationMs: elapsedMs,
+          primaryNodeId:
+            selectedScope !== "all" ? selectedScope : targetNodes[0]?.id,
+          notes: `Blurting Ronde ${roundNumber}: skor ${evaluation.score}/100`,
+          questType: "session",
         });
-        const refreshedNodes = await db.nodes
-          .where("moduleId")
-          .equals(reqModuleId)
-          .toArray();
+
         if (activeModuleIdRef.current === reqModuleId) {
-          setNodes(refreshedNodes);
+          setNodes(batchRes.updatedNodes);
+          const nextAct = await computeSmartModuleNextAction(
+            reqModuleId,
+            "blurting"
+          );
+          if (activeModuleIdRef.current === reqModuleId) {
+            setSmartNext(nextAct);
+          }
         }
         await onDataUpdated();
       } catch {
@@ -410,7 +424,6 @@ export function BlurtingMode({
       if (activeModuleIdRef.current !== reqModuleId) return;
       playCorrect(2);
       awardXp(15, "Menyelesaikan Sesi Blurting");
-      useSettingsStore.getState().recordQuestProgress("session");
       useCompanionStore.getState().awardBondXp(12, "blurting");
       void useCompanionStore.getState().triggerReaction(
         "blurting_done",
@@ -957,6 +970,63 @@ export function BlurtingMode({
               )}
             </div>
           </div>
+          {/* Smart Cross-Feature Next Step Bar (eliminates dead-end after Blurting) */}
+          {(onSwitchMode || onPracticeNode) && (
+            <NextStepBar
+              testId="blurting-next-step-bar"
+              eyebrow={
+                addedMissedCount !== null
+                  ? "Kartu Tambahan Siap Dilatih"
+                  : smartNext?.eyebrow ?? "Langkah Berikutnya"
+              }
+              description={
+                addedMissedCount !== null
+                  ? `${addedMissedCount} kartu baru dari konsep terlewat sudah masuk Flashcard. Langsung kunci ke memori aktif!`
+                  : smartNext?.description ??
+                    (result.missedConcepts.length > 0
+                      ? "Kunci konsep yang terlewat di Flashcard atau cek progres Pos Penaklukan."
+                      : "Ingatanmu sudah solid — validasi lewat Kuis Adaptif atau Boss Bab.")
+              }
+              actionLabel={
+                addedMissedCount !== null
+                  ? "Latih di Flashcard"
+                  : smartNext?.actionLabel ?? "Lanjut Flashcard"
+              }
+              estimate={smartNext?.estimate ?? "~2 mnt"}
+              accent={
+                addedMissedCount !== null
+                  ? "emerald"
+                  : smartNext?.accent ?? "blue"
+              }
+              onAction={() => {
+                if (addedMissedCount !== null) {
+                  if (focusNodeId && onPracticeNode) {
+                    onPracticeNode(focusNodeId);
+                  } else {
+                    onSwitchMode?.("recall");
+                  }
+                  return;
+                }
+                if (smartNext?.target === "boss" && onStartBossFight) {
+                  onStartBossFight();
+                } else if (
+                  smartNext?.target === "recall" &&
+                  smartNext.focusNodeId &&
+                  onPracticeNode
+                ) {
+                  onPracticeNode(smartNext.focusNodeId);
+                } else if (smartNext?.target && smartNext.target !== "boss") {
+                  onSwitchMode?.(smartNext.target);
+                } else {
+                  onSwitchMode?.("recall");
+                }
+              }}
+              secondaryLabel={onSwitchMode ? "Ke Peta Pos" : undefined}
+              onSecondaryAction={
+                onSwitchMode ? () => onSwitchMode("graph") : undefined
+              }
+            />
+          )}
         </div>
       )}
     </section>

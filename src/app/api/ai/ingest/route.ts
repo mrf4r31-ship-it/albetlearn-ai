@@ -270,6 +270,7 @@ export async function POST(req: Request) {
       imageDataUrl,
       imageDataUrls,
       imageMimeType,
+      pdfDataUrl,
       audioDataUrl,
       audioMimeType,
       pageRangeLabel,
@@ -296,6 +297,9 @@ export async function POST(req: Request) {
       ...(Array.isArray(imageDataUrls) ? imageDataUrls : []),
     ].slice(0, 10);
     const hasImage = allImages.length > 0;
+    const hasPdf = Boolean(
+      pdfDataUrl && pdfDataUrl.startsWith("data:application/pdf")
+    );
     const hasAudio = Boolean(audioDataUrl && audioDataUrl.startsWith("data:audio/"));
 
     const { text: clippedText, truncated: wasTruncated } = textContent
@@ -310,6 +314,10 @@ export async function POST(req: Request) {
       })
       .join("|");
 
+    const pdfFingerprint = pdfDataUrl
+      ? `pdf:${pdfDataUrl.length}:${pdfDataUrl.slice(0, 256)}:${pdfDataUrl.slice(-256)}`
+      : "";
+
     const audioFingerprint = audioDataUrl
       ? `audio:${audioDataUrl.length}:${audioDataUrl.slice(0, 256)}:${audioDataUrl.slice(-256)}`
       : "";
@@ -318,6 +326,7 @@ export async function POST(req: Request) {
       actor.userId || "guest",
       clippedText || sourceName || "",
       imageFingerprint,
+      pdfFingerprint,
       audioFingerprint,
       JSON.stringify(settings.extraction),
       JSON.stringify(settings.learningModes),
@@ -386,6 +395,18 @@ export async function POST(req: Request) {
         data: audioDataUrl,
         mediaType: inferredAudioMime,
       });
+    } else if (hasPdf && pdfDataUrl) {
+      userContentParts.push({
+        type: "text",
+        text: `${headerNote}\n\nBaca dan analisis langsung dokumen PDF berikut (seluruh teks, rumus, tabel, dan diagramnya) secara teliti, lalu ekstrak menjadi modul pembelajaran adaptif lengkap sesuai skema.${
+          clippedText ? `\n\nEkstraksi teks pendamping:\n${clippedText}` : ""
+        }`,
+      });
+      userContentParts.push({
+        type: "file",
+        data: pdfDataUrl,
+        mediaType: "application/pdf",
+      });
     } else if (hasImage) {
       userContentParts.push({
         type: "text",
@@ -421,7 +442,7 @@ export async function POST(req: Request) {
     }
 
     const routed = await executeWithAutoConnectAI<ModuleOutput>({
-      hasImage: hasImage || hasAudio,
+      hasImage: hasImage || hasAudio || hasPdf,
       quotaAllowed: actor.allowed,
       totalBudgetMs: 50_000,
       providerTimeoutsMs: {

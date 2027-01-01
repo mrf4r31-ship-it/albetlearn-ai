@@ -559,13 +559,13 @@ export function KnowledgeGraph({
     return { width, height, nodeCoords, bossCoord };
   }, [orderedNodes.length, onStartBossFight]);
 
-  // Mobile S-Curve Vertical Conquest Trail coordinates (responsive 340px wide SVG)
+  // Mobile S-Curve Vertical Conquest Trail coordinates (centered safe zone inside 340px wide SVG so labels never clip or collide with right edge)
   const mobileMapLayout = useMemo(() => {
     const totalStops = orderedNodes.length + (onStartBossFight ? 1 : 0);
     const width = 340;
-    const stepY = 108;
-    const topY = 64;
-    const patternX = [98, 242, 114, 228];
+    const stepY = 98;
+    const topY = 62;
+    const patternX = [118, 212, 126, 206];
 
     const coords: { x: number; y: number }[] = [];
     for (let i = 0; i < totalStops; i++) {
@@ -575,7 +575,7 @@ export function KnowledgeGraph({
         y: topY + i * stepY,
       });
     }
-    const height = topY + Math.max(0, totalStops - 1) * stepY + 76;
+    const height = topY + Math.max(0, totalStops - 1) * stepY + 74;
     const nodeCoords = coords.slice(0, orderedNodes.length);
     const bossCoord = onStartBossFight ? coords[orderedNodes.length] : null;
     return { width, height, nodeCoords, bossCoord };
@@ -750,6 +750,16 @@ export function KnowledgeGraph({
       const { modNodes, modEdges } = await loadGraphData();
       setNodes(modNodes);
       setEdges(modEdges);
+      // Auto-advance focus to the next unconquered Pos so the conquest trail flows effortlessly!
+      const reordered = orderNodesForConquest(modNodes, modEdges);
+      const curIdx = reordered.findIndex((n) => n.id === node.id);
+      const nextPos =
+        reordered.slice(curIdx + 1).find((n) => n.masteryScore < cognitive.bktThreshold) ??
+        reordered.find((n) => n.id !== node.id && n.masteryScore < cognitive.bktThreshold) ??
+        null;
+      if (nextPos) {
+        setFocusedNodeId(nextPos.id);
+      }
       await onDataUpdated();
 
       playNodeUnlock();
@@ -916,7 +926,7 @@ export function KnowledgeGraph({
           const posCode = `POS ${String(idx + 1).padStart(2, "0")}`;
           const shortTitle = truncateLabel(
             node.title,
-            verticalMode ? 24 : 22
+            verticalMode ? 19 : 22
           );
           const starCount =
             masteryPct >= 85 ? 3 : masteryPct >= 50 ? 2 : masteryPct > 0 ? 1 : 0;
@@ -938,8 +948,13 @@ export function KnowledgeGraph({
               }
               onClick={() => {
                 playTick();
+                const alreadyFocused = activeNodeId === node.id;
                 setFocusedNodeId(node.id);
                 setEditingNodeId(null);
+                // On mobile (or tapping an already-selected Pos on desktop), immediately open the Pos briefing drawer so tapping feels instant & never buried below the map!
+                if (verticalMode || alreadyFocused) {
+                  setDrawerOpen(true);
+                }
               }}
               onKeyDown={(e) => {
                 if (e.key === "Enter" || e.key === " ") {
@@ -947,6 +962,7 @@ export function KnowledgeGraph({
                   playTick();
                   setFocusedNodeId(node.id);
                   setEditingNodeId(null);
+                  setDrawerOpen(true);
                 }
               }}
               style={{ cursor: "pointer", outline: "none" }}
@@ -1224,7 +1240,7 @@ export function KnowledgeGraph({
             </div>
             <div className="min-w-0">
               <div className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--highlight)]">
-                Pos Level Penaklukan · FIRe
+                Peta Pos · FIRe
               </div>
               <h2 className="truncate text-sm font-bold text-[var(--text-primary)]">
                 {activeModule.title}
@@ -1232,7 +1248,7 @@ export function KnowledgeGraph({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center justify-between gap-2 w-full sm:w-auto">
             <div
               role="tablist"
               aria-label="Tampilan Mode Peta"
@@ -1268,28 +1284,31 @@ export function KnowledgeGraph({
               </button>
             </div>
 
-            {onStartBossFight && (
+            <div className="flex items-center gap-1.5">
+              {onStartBossFight && (
+                <button
+                  type="button"
+                  data-testid="archipelago-boss-btn"
+                  onClick={() => {
+                    playTick();
+                    onStartBossFight();
+                  }}
+                  className="btn-secondary min-h-[36px] px-2.5 sm:px-3 text-xs text-[var(--status-warn)]"
+                >
+                  <Crown className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Boss</span>
+                </button>
+              )}
               <button
                 type="button"
-                data-testid="archipelago-boss-btn"
-                onClick={() => {
-                  playTick();
-                  onStartBossFight();
-                }}
-                className="btn-secondary min-h-[36px] px-3 text-xs text-[var(--status-warn)]"
+                onClick={() => setAddModalOpen(true)}
+                aria-label="Tambah Pos Baru"
+                className="btn-secondary min-h-[36px] px-2.5 sm:px-3 text-xs"
               >
-                <Crown className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Boss</span>
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Pos</span>
               </button>
-            )}
-            <button
-              type="button"
-              onClick={() => setAddModalOpen(true)}
-              className="btn-secondary min-h-[36px] px-3 text-xs"
-            >
-              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Pos</span>
-            </button>
+            </div>
           </div>
         </div>
 
@@ -1388,7 +1407,114 @@ export function KnowledgeGraph({
           }}
         />
       ) : (
-        <div className="space-y-3.5">
+        <div className="space-y-3">
+          {/* Active / Selected Pos Quest Card placed ABOVE the map so the next step is immediately visible on mobile & desktop! */}
+          {selectedNode && selectedMeta && (
+            <section
+              data-testid="conquest-pos-briefing"
+              className="bento-card rpg-frame flex flex-col justify-between gap-3.5 p-4 sm:flex-row sm:items-center sm:p-5"
+            >
+              <div className="min-w-0 flex-1 space-y-1.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span
+                    className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wider"
+                    style={{
+                      backgroundColor: STATUS_STYLES[selectedMeta.status].badgeBg,
+                      color: STATUS_STYLES[selectedMeta.status].badgeText,
+                    }}
+                  >
+                    <StatusIcon
+                      status={selectedMeta.status}
+                      className="h-3 w-3"
+                    />
+                    <span>
+                      POS {String(Math.max(0, selectedNodeIndex) + 1).padStart(2, "0")}/
+                      {String(orderedNodes.length).padStart(2, "0")} ·{" "}
+                      {STATUS_STYLES[selectedMeta.status].label}
+                    </span>
+                  </span>
+                  <span className="font-mono text-[11px] font-semibold tabular-nums text-[var(--text-secondary)]">
+                    Mastery {Math.round(selectedNode.masteryScore * 100)}%
+                  </span>
+                  {selectedNode.fireCredit > 0 && (
+                    <span className="inline-flex items-center gap-1 font-mono text-[10px] text-[var(--status-warn)]">
+                      <Flame className="h-3 w-3" aria-hidden="true" />
+                      FIRe +{Math.round(selectedNode.fireCredit * 100)}%
+                    </span>
+                  )}
+                </div>
+
+                <h3 className="text-sm sm:text-base font-bold tracking-tight text-[var(--text-primary)]">
+                  {selectedNode.title}
+                </h3>
+
+                <p className="line-clamp-2 max-w-[60ch] text-xs leading-relaxed text-[var(--text-secondary)]">
+                  {selectedNode.microLesson || selectedNode.summary}
+                </p>
+
+                {selectedMeta.prereqs.prerequisites.length > 0 && (
+                  <div className="text-[11px] text-[var(--text-muted)]">
+                    Prasyarat:{" "}
+                    {selectedMeta.prereqs.prerequisites
+                      .map((p) => p.node.title)
+                      .join(", ")}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={!selectedMeta.unlocked}
+                  onClick={() => {
+                    playTick();
+                    setGuidedNodeId(selectedNode.id);
+                    setViewMode("guided");
+                  }}
+                  className="btn-primary min-h-[40px] flex-1 sm:flex-none px-4 text-xs"
+                >
+                  {selectedMeta.unlocked ? (
+                    <Swords className="h-3.5 w-3.5" aria-hidden="true" />
+                  ) : (
+                    <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
+                  <span>
+                    {!selectedMeta.unlocked
+                      ? "Terkunci"
+                      : selectedNode.hasMisconception
+                        ? "Pertahankan Pos"
+                        : `Taklukkan Pos ${String(Math.max(0, selectedNodeIndex) + 1).padStart(2, "0")}`}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={!selectedMeta.unlocked}
+                  onClick={() => {
+                    playTick();
+                    onPracticeNode(selectedNode.id);
+                  }}
+                  className="btn-secondary min-h-[40px] px-3 text-xs disabled:opacity-45"
+                >
+                  <Layers className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Flashcard</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    playTick();
+                    setDrawerOpen(true);
+                  }}
+                  className="btn-secondary min-h-[40px] px-3 text-xs"
+                >
+                  <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Detail</span>
+                </button>
+              </div>
+            </section>
+          )}
+
           {/* Interactive Conquest Level-Post Map Canvas */}
           <div
             data-testid="conquest-level-map"
@@ -1434,116 +1560,10 @@ export function KnowledgeGraph({
                 })}
               </div>
               <span className="font-mono text-[10px]">
-                Klik pos untuk briefing
+                Ketuk pos untuk buka
               </span>
             </div>
           </div>
-
-          {/* Selected Post Briefing Card (1 Primary CTA + Clean Secondary Controls) */}
-          {selectedNode && selectedMeta && (
-            <section
-              data-testid="conquest-pos-briefing"
-              className="bento-card rpg-frame flex flex-col justify-between gap-4 p-4 sm:flex-row sm:items-center sm:p-5"
-            >
-              <div className="min-w-0 flex-1 space-y-1.5">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span
-                    className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wider"
-                    style={{
-                      backgroundColor: STATUS_STYLES[selectedMeta.status].badgeBg,
-                      color: STATUS_STYLES[selectedMeta.status].badgeText,
-                    }}
-                  >
-                    <StatusIcon
-                      status={selectedMeta.status}
-                      className="h-3 w-3"
-                    />
-                    <span>
-                      POS {String(Math.max(0, selectedNodeIndex) + 1).padStart(2, "0")} ·{" "}
-                      {STATUS_STYLES[selectedMeta.status].label}
-                    </span>
-                  </span>
-                  <span className="font-mono text-[11px] font-semibold tabular-nums text-[var(--text-secondary)]">
-                    Mastery {Math.round(selectedNode.masteryScore * 100)}%
-                  </span>
-                  {selectedNode.fireCredit > 0 && (
-                    <span className="inline-flex items-center gap-1 font-mono text-[10px] text-[var(--status-warn)]">
-                      <Flame className="h-3 w-3" aria-hidden="true" />
-                      FIRe +{Math.round(selectedNode.fireCredit * 100)}%
-                    </span>
-                  )}
-                </div>
-
-                <h3 className="text-base font-bold tracking-tight text-[var(--text-primary)]">
-                  {selectedNode.title}
-                </h3>
-
-                <p className="line-clamp-2 max-w-[60ch] text-xs leading-relaxed text-[var(--text-secondary)]">
-                  {selectedNode.microLesson || selectedNode.summary}
-                </p>
-
-                {selectedMeta.prereqs.prerequisites.length > 0 && (
-                  <div className="text-[11px] text-[var(--text-muted)]">
-                    Prasyarat:{" "}
-                    {selectedMeta.prereqs.prerequisites
-                      .map((p) => p.node.title)
-                      .join(", ")}
-                  </div>
-                )}
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  disabled={!selectedMeta.unlocked}
-                  onClick={() => {
-                    playTick();
-                    setGuidedNodeId(selectedNode.id);
-                    setViewMode("guided");
-                  }}
-                  className="btn-primary min-h-[40px] px-4 text-xs"
-                >
-                  {selectedMeta.unlocked ? (
-                    <Swords className="h-3.5 w-3.5" aria-hidden="true" />
-                  ) : (
-                    <Lock className="h-3.5 w-3.5" aria-hidden="true" />
-                  )}
-                  <span>
-                    {!selectedMeta.unlocked
-                      ? "Terkunci"
-                      : selectedNode.hasMisconception
-                        ? "Pertahankan Pos"
-                        : "Taklukkan Pos"}
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  disabled={!selectedMeta.unlocked}
-                  onClick={() => {
-                    playTick();
-                    onPracticeNode(selectedNode.id);
-                  }}
-                  className="btn-secondary min-h-[40px] px-3 text-xs disabled:opacity-45"
-                >
-                  <Layers className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Flashcard</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    playTick();
-                    setDrawerOpen(true);
-                  }}
-                  className="btn-secondary min-h-[40px] px-3 text-xs"
-                >
-                  <FileText className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Detail</span>
-                </button>
-              </div>
-            </section>
-          )}
         </div>
       )}
 

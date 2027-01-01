@@ -244,6 +244,7 @@ export const IngestRequestSchema = z
     imageDataUrl: z.string().startsWith("data:image/").optional(),
     imageDataUrls: z.array(z.string().startsWith("data:image/")).max(10).optional(),
     imageMimeType: z.string().optional(),
+    pdfDataUrl: z.string().startsWith("data:application/pdf").optional(),
     audioDataUrl: z.string().startsWith("data:audio/").optional(),
     audioMimeType: z.string().optional(),
     pageRangeLabel: z.string().optional(),
@@ -255,10 +256,11 @@ export const IngestRequestSchema = z
       (typeof data.textContent === "string" && data.textContent.trim().length >= 20) ||
       (typeof data.imageDataUrl === "string" && data.imageDataUrl.startsWith("data:image/")) ||
       (Array.isArray(data.imageDataUrls) && data.imageDataUrls.length > 0) ||
+      (typeof data.pdfDataUrl === "string" && data.pdfDataUrl.startsWith("data:application/pdf")) ||
       (typeof data.audioDataUrl === "string" && data.audioDataUrl.startsWith("data:audio/")),
     {
       message:
-        "Masukkan minimal 20 karakter teks materi atau unggah gambar, PDF scan, atau rekaman audio yang valid.",
+        "Masukkan minimal 20 karakter teks materi atau unggah dokumen PDF, gambar, atau rekaman audio yang valid.",
     }
   );
 

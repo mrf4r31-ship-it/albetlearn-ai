@@ -2,6 +2,15 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Volume2, VolumeX } from "lucide-react";
+import {
+  getIndonesianFemaleVoices,
+  unlockCompanionAudioForMobile,
+  useCompanionStore,
+} from "@/store/useCompanionStore";
+import {
+  resolveServerTtsAudio,
+  stopAllGlobalTtsAudio,
+} from "@/lib/companion/ttsClient";
 
 export const TTS_LANGUAGES = [
   { code: "id-ID", label: "ID" },
@@ -77,7 +86,7 @@ export function SpeakButton({
 }: SpeakButtonProps) {
   const supported = useSyncExternalStore(
     () => () => {},
-    () => typeof window !== "undefined" && "speechSynthesis" in window,
+    () => typeof window !== "undefined",
     () => false
   );
 
@@ -86,23 +95,49 @@ export function SpeakButton({
   const speakingRef = useRef(false);
   const tokenRef = useRef(0);
   const watchdogRef = useRef<number | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const audioElRef = useRef<HTMLAudioElement | null>(null);
+  const audioUrlRef = useRef<string | null>(null);
+
+  const cleanupMedia = () => {
+    if (watchdogRef.current) {
+      window.clearTimeout(watchdogRef.current);
+      watchdogRef.current = null;
+    }
+    if (abortRef.current) {
+      abortRef.current.abort();
+      abortRef.current = null;
+    }
+    if (audioElRef.current) {
+      try {
+        audioElRef.current.onended = null;
+        audioElRef.current.onerror = null;
+        audioElRef.current.pause();
+        audioElRef.current.src = "";
+      } catch {}
+      audioElRef.current = null;
+    }
+    if (audioUrlRef.current) {
+      try {
+        URL.revokeObjectURL(audioUrlRef.current);
+      } catch {}
+      audioUrlRef.current = null;
+    }
+    if (
+      speakingRef.current &&
+      typeof window !== "undefined" &&
+      "speechSynthesis" in window
+    ) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {}
+    }
+  };
 
   useEffect(() => {
     return () => {
       tokenRef.current += 1;
-      if (watchdogRef.current) {
-        window.clearTimeout(watchdogRef.current);
-        watchdogRef.current = null;
-      }
-      // Only cancel speechSynthesis if THIS button was actively speaking,
-      // so unmounting idle buttons never kills Makima or Podcast audio.
-      if (
-        speakingRef.current &&
-        typeof window !== "undefined" &&
-        "speechSynthesis" in window
-      ) {
-        window.speechSynthesis.cancel();
-      }
+      cleanupMedia();
       speakingRef.current = false;
     };
   }, []);
@@ -111,36 +146,40 @@ export function SpeakButton({
 
   const stopLocalSpeak = () => {
     tokenRef.current += 1;
-    if (watchdogRef.current) {
-      window.clearTimeout(watchdogRef.current);
-      watchdogRef.current = null;
-    }
-    if (
-      speakingRef.current &&
-      typeof window !== "undefined" &&
-      "speechSynthesis" in window
-    ) {
-      window.speechSynthesis.cancel();
-    }
+    cleanupMedia();
     speakingRef.current = false;
     setSpeaking(false);
   };
 
-  const handleToggleSpeak = () => {
-    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
-    if (speaking) {
-      stopLocalSpeak();
+  const speakWithBrowserFallback = (clean: string, myToken: number) => {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+      speakingRef.current = false;
+      setSpeaking(false);
       return;
     }
 
-    const clean = stripMarkdownForSpeech(text);
-    if (!clean) return;
+    const st = useCompanionStore.getState();
+    const effectiveRate = Math.max(0.75, Math.min(1.4, st.voiceRate || 1.0));
+    const effectivePitch = Math.max(0.8, Math.min(1.3, st.voicePitch || 1.0));
+    // Explicit user click on "Dengar" is always audible even if volume slider was dragged to 0
+    const effectiveVol = st.voiceVolume > 0.05 ? st.voiceVolume : 0.85;
+    const isId = lang.toLowerCase().startsWith("id");
+    const chosenIdVoice = isId
+      ? (() => {
+          const ranked = getIndonesianFemaleVoices();
+          if (st.browserVoiceUri) {
+            return (
+              ranked.find((v) => v.voiceURI === st.browserVoiceUri) ??
+              ranked[0] ??
+              null
+            );
+          }
+          return ranked[0] ?? null;
+        })()
+      : null;
 
-    const myToken = ++tokenRef.current;
     const chunks = splitSpeechClauses(clean, 145);
     window.speechSynthesis.cancel();
-    speakingRef.current = true;
-    setSpeaking(true);
 
     const speakChunk = (idx: number) => {
       if (tokenRef.current !== myToken) return;
@@ -156,7 +195,10 @@ export function SpeakButton({
       const chunkText = chunks[idx];
       const utterance = new SpeechSynthesisUtterance(chunkText);
       utterance.lang = lang;
-      utterance.rate = 0.96;
+      utterance.rate = effectiveRate;
+      utterance.pitch = effectivePitch;
+      utterance.volume = effectiveVol;
+      if (chosenIdVoice) utterance.voice = chosenIdVoice;
 
       let settled = false;
       const advance = () => {
@@ -182,12 +224,143 @@ export function SpeakButton({
         setSpeaking(false);
       };
 
-      const estMs = Math.max(4200, Math.round(chunkText.length * 95) + 3200);
+      const estMs = Math.max(
+        4200,
+        Math.round((chunkText.length * 95) / Math.max(0.75, effectiveRate)) + 3200
+      );
       watchdogRef.current = window.setTimeout(advance, estMs);
       window.speechSynthesis.speak(utterance);
     };
 
     speakChunk(0);
+  };
+
+  const handleToggleSpeak = async () => {
+    if (typeof window === "undefined") return;
+    if (speaking) {
+      stopLocalSpeak();
+      return;
+    }
+
+    const clean = stripMarkdownForSpeech(text);
+    if (!clean) return;
+
+    unlockCompanionAudioForMobile();
+    // Single-voice lock: stop any active Makima voice-over so voices never collide!
+    useCompanionStore.getState().stopVoice();
+    stopAllGlobalTtsAudio();
+
+    const myToken = ++tokenRef.current;
+    speakingRef.current = true;
+    setSpeaking(true);
+
+    const st = useCompanionStore.getState();
+    const isIndonesian = lang.toLowerCase().startsWith("id");
+    const useServerVoice =
+      isIndonesian &&
+      (st.voiceSource === "neural" ||
+        st.voiceSource === "gemini" ||
+        st.voiceSource === "elevenlabs");
+
+    // Synchronize Indonesian "Dengar" playback with user's exact voice-over settings!
+    if (useServerVoice) {
+      const chunks = splitSpeechClauses(clean, 340);
+      const effectiveVol = st.voiceVolume > 0.05 ? st.voiceVolume : 0.85;
+      const serverProvider: "gemini" | "neural" | "elevenlabs" =
+        st.voiceSource === "gemini" && chunks.length > 1 && !st.useGeminiForLongExplain
+          ? "neural"
+          : (st.voiceSource as "gemini" | "neural" | "elevenlabs");
+
+      for (let i = 0; i < chunks.length; i++) {
+        if (tokenRef.current !== myToken) return;
+        const ctrl = new AbortController();
+        abortRef.current = ctrl;
+        try {
+          const res = await resolveServerTtsAudio({
+            text: chunks[i],
+            provider: serverProvider,
+            tone: "calm",
+            voiceStyle: st.voiceStyle,
+            preset: st.voicePreset,
+            geminiVoice: st.geminiVoice,
+            edgeVoice: st.edgeVoice,
+            rate: st.voiceRate,
+            pitch: st.voicePitch,
+            localTtsUrl: st.localTtsUrl,
+            signal: ctrl.signal,
+          });
+          if (abortRef.current === ctrl) abortRef.current = null;
+          if (tokenRef.current !== myToken) return;
+
+          if (!res.blob) {
+            speakWithBrowserFallback(chunks.slice(i).join(" "), myToken);
+            return;
+          }
+
+          // Prefetch next chunk in parallel while current chunk plays
+          if (chunks[i + 1]) {
+            void resolveServerTtsAudio({
+              text: chunks[i + 1],
+              provider: serverProvider,
+              tone: "calm",
+              voiceStyle: st.voiceStyle,
+              preset: st.voicePreset,
+              geminiVoice: st.geminiVoice,
+              edgeVoice: st.edgeVoice,
+              rate: st.voiceRate,
+              pitch: st.voicePitch,
+              localTtsUrl: st.localTtsUrl,
+            }).catch(() => {});
+          }
+
+          const url = URL.createObjectURL(res.blob);
+          audioUrlRef.current = url;
+          const audio = new Audio(url);
+          audio.volume = Math.max(0, Math.min(1, effectiveVol));
+          audio.setAttribute("playsinline", "true");
+          audioElRef.current = audio;
+
+          await new Promise<void>((resolve) => {
+            let settled = false;
+            const finish = () => {
+              if (settled) return;
+              settled = true;
+              if (watchdogRef.current) {
+                window.clearTimeout(watchdogRef.current);
+                watchdogRef.current = null;
+              }
+              if (audioUrlRef.current === url) {
+                URL.revokeObjectURL(url);
+                audioUrlRef.current = null;
+              }
+              if (audioElRef.current === audio) {
+                audioElRef.current = null;
+              }
+              resolve();
+            };
+            audio.onended = finish;
+            audio.onerror = finish;
+            watchdogRef.current = window.setTimeout(
+              finish,
+              Math.max(10_000, Math.round(chunks[i].length * 110 + 4000))
+            );
+            audio.play().catch(finish);
+          });
+        } catch {
+          if (tokenRef.current !== myToken) return;
+          speakWithBrowserFallback(chunks.slice(i).join(" "), myToken);
+          return;
+        }
+      }
+
+      if (tokenRef.current === myToken) {
+        speakingRef.current = false;
+        setSpeaking(false);
+      }
+      return;
+    }
+
+    speakWithBrowserFallback(clean, myToken);
   };
 
   return (
@@ -208,7 +381,7 @@ export function SpeakButton({
       )}
       <button
         type="button"
-        onClick={handleToggleSpeak}
+        onClick={() => void handleToggleSpeak()}
         aria-label={speaking ? "Hentikan suara" : "Dengarkan pelafalan"}
         title={speaking ? "Hentikan audio" : `Bacakan (${lang})`}
         className={`inline-flex items-center gap-1.5 rounded-lg border font-semibold transition-colors ${

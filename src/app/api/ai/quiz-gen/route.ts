@@ -20,7 +20,8 @@ import {
 import { ModuleQuizSchema } from "@/lib/ai/schemas";
 import type { QuizDifficulty, QuizDifficultySetting } from "@/lib/db/dexie";
 
-export const maxDuration = 120;
+export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 const FocusNodeSchema = z.object({
   id: z.string().min(1),
@@ -291,6 +292,7 @@ export async function POST(req: Request) {
     const routed = await executeWithAutoConnectAI<OfflineQuizItem[]>({
       hasImage: false,
       quotaAllowed: actor.allowed,
+      totalBudgetMs: 52_000,
       task: async (candidate, abortSignal) => {
         const accumulated: OfflineQuizItem[] = [];
         const seenQuestions = new Set(

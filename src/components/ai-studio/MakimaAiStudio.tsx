@@ -15,9 +15,6 @@ import {
   Calculator,
   Check,
   CheckCircle2,
-  ChevronDown,
-  ChevronUp,
-  Eye,
   FileText,
   GraduationCap,
   Heart,
@@ -53,8 +50,8 @@ import { db, type Flashcard, type StudyModule } from "@/lib/db/dexie";
 import {
   getBondProgress,
   getIndonesianFemaleVoices,
-  QUICK_EMOTION_PRESETS,
   resolveActiveVoiceProfile,
+  unlockCompanionAudioForMobile,
   useCompanionStore,
   VOICE_PROFILE_OPTIONS,
 } from "@/store/useCompanionStore";
@@ -71,7 +68,6 @@ import {
   resolvePoseCalibration,
   resolveVisualPose,
   VISUAL_POSE_LABELS,
-  VISUAL_POSE_TEST_OPTIONS,
   type MakimaManifest,
   type PoseCalibrationEntry,
   type VisualPoseId,
@@ -89,11 +85,9 @@ import {
 import {
   computeAngerStageForPatience,
   computeTouchAnnoyanceDelta,
-  getDebugTouchZoneBoxes,
   resolveCalibratedTouchZone,
   type CalibratedTouchHit,
 } from "@/lib/companion/touchZones";
-import { KINETIC_GESTURE_LIST } from "@/lib/companion/gestureLibrary";
 import { VoiceStatusPill } from "@/components/companion/VoiceStatusPill";
 import { useMakimaIdleChoreographer } from "@/lib/companion/useMakimaIdleChoreographer";
 import { useVoiceCallMic } from "@/lib/companion/useVoiceCallMic";
@@ -151,7 +145,6 @@ export function MakimaAiStudio({
     yapSpeed,
     lastTouchedZone,
     lastZoneTouchCount,
-    debugWireframeEnabled,
     activeKineticGesture,
     motionMaskEnabled,
     defringeRimEnabled,
@@ -165,6 +158,7 @@ export function MakimaAiStudio({
     browserVoiceUri,
     voicePreset,
     replyDepthPreference,
+    voiceRate,
     voiceVolume,
     voiceNotice,
     lastActiveTtsProvider,
@@ -193,7 +187,6 @@ export function MakimaAiStudio({
     setScalePercent,
     setFloatingEnabled,
     setRenderQuality,
-    triggerKineticGesture,
     setMotionMaskEnabled,
     setEmotionParticlesEnabled,
     selectVoiceProfile,
@@ -201,12 +194,11 @@ export function MakimaAiStudio({
     setVoicePreset,
     setYapSpeed,
     setReplyDepthPreference,
+    setVoiceRate,
     setVoiceVolume,
     toggleMute,
     setVisualPoseOverride,
     expressEmotion,
-    triggerTestBlink,
-    setTestTalkActive,
     clearChat,
     createChatTab,
     switchChatTab,
@@ -235,7 +227,7 @@ export function MakimaAiStudio({
   const [viewportWidth, setViewportWidth] = useState(1440);
   const [viewportHeight, setViewportHeight] = useState(860);
   const [studioFullScreen, setStudioFullScreen] = useState(false);
-  const [startleTick, setStartleTick] = useState(0);
+  const [startleTick] = useState(0);
   const [touchRipple, setTouchRipple] = useState<ActiveTouchFx | null>(null);
   const activeStageFrameRef = useRef<{ url: string; cal: PoseCalibrationEntry }>({
     url:
@@ -274,7 +266,6 @@ export function MakimaAiStudio({
   const [explainEngine, setExplainEngine] = useState<string | null>(null);
   const [explainError, setExplainError] = useState<string | null>(null);
   const [savedFlashcardOk, setSavedFlashcardOk] = useState(false);
-  const [poseDeckOpen, setPoseDeckOpen] = useState(false);
   const [teacherMode, setTeacherMode] = useState(true);
   const [pendingAttachment, setPendingAttachment] =
     useState<PreparedChatAttachment | null>(null);
@@ -329,7 +320,6 @@ export function MakimaAiStudio({
   const touchRippleTimerRef = useRef<number | null>(null);
   const stageGlowRef = useRef<HTMLDivElement>(null);
   const audioBarRef = useRef<HTMLDivElement>(null);
-  const testTalkTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     void useCompanionStore.persist.rehydrate();
@@ -348,11 +338,13 @@ export function MakimaAiStudio({
       }
     });
     const syncW = () => {
-      setViewportWidth(window.innerWidth);
-      setViewportHeight(window.innerHeight);
+      const vv = window.visualViewport;
+      setViewportWidth(Math.round(vv?.width ?? window.innerWidth));
+      setViewportHeight(Math.round(vv?.height ?? window.innerHeight));
     };
     syncW();
     window.addEventListener("resize", syncW);
+    window.visualViewport?.addEventListener("resize", syncW);
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") setStudioFullScreen(false);
     };
@@ -361,6 +353,7 @@ export function MakimaAiStudio({
       active = false;
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("resize", syncW);
+      window.visualViewport?.removeEventListener("resize", syncW);
     };
   }, []);
 
@@ -383,7 +376,6 @@ export function MakimaAiStudio({
 
   useEffect(() => {
     return () => {
-      if (testTalkTimerRef.current) window.clearTimeout(testTalkTimerRef.current);
       if (touchRippleTimerRef.current) {
         window.clearTimeout(touchRippleTimerRef.current);
       }
@@ -471,11 +463,15 @@ export function MakimaAiStudio({
 
   const {
     isListening,
+    isTranscribing,
     isEchoGuarding,
     liveTranscript,
+    micLevel,
+    voiceEngine,
     callError,
     toggleVoiceCall: handleToggleVoiceCall,
     toggleMic: handleToggleMic,
+    commitNow: handleCommitVoiceNow,
     bargeIn: handleBargeIn,
   } = useVoiceCallMic({
     ownerId: "makima-studio",
@@ -510,6 +506,7 @@ export function MakimaAiStudio({
     overrideText?: string,
     extraOpts?: { forceMode?: "chat" | "explain" | "deep_yap"; teacherMode?: boolean }
   ) => {
+    unlockCompanionAudioForMobile();
     const textToSend = (overrideText ?? chatInput).trim();
     const attachmentToSend = pendingAttachment ?? undefined;
     if ((!textToSend && !attachmentToSend) || isThinking) return;
@@ -521,24 +518,6 @@ export function MakimaAiStudio({
       forceMode: extraOpts?.forceMode,
       attachment: attachmentToSend,
     });
-  };
-
-  const handleToggleTestTalk = () => {
-    playTick();
-    if (testTalkActive) {
-      if (testTalkTimerRef.current) {
-        window.clearTimeout(testTalkTimerRef.current);
-        testTalkTimerRef.current = null;
-      }
-      setTestTalkActive(false);
-      return;
-    }
-    setTestTalkActive(true);
-    if (testTalkTimerRef.current) window.clearTimeout(testTalkTimerRef.current);
-    testTalkTimerRef.current = window.setTimeout(() => {
-      testTalkTimerRef.current = null;
-      setTestTalkActive(false);
-    }, 11500);
   };
 
   const fireStageZoneTouch = useCallback(
@@ -1056,7 +1035,7 @@ export function MakimaAiStudio({
           data-fullscreen={studioFullScreen ? "true" : "false"}
           className={
             studioFullScreen
-              ? "fixed inset-0 z-[75] flex flex-col justify-between overflow-hidden bg-[var(--surface-bg)]/98 p-4 sm:p-6 backdrop-blur-md"
+              ? "fixed inset-0 z-[75] flex flex-col justify-between overflow-hidden bg-[var(--surface-bg)]/98 px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] sm:p-6 backdrop-blur-md"
               : "bento-card rpg-frame relative flex min-w-0 flex-col justify-between overflow-hidden p-4 lg:col-span-5"
           }
         >
@@ -1172,23 +1151,6 @@ export function MakimaAiStudio({
                     <span className="hidden sm:inline">Penuh</span>
                   </>
                 )}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  playTick();
-                  setPoseDeckOpen((v) => !v);
-                }}
-                aria-expanded={poseDeckOpen}
-                title="Buka kontrol pose & ekspresi"
-                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-semibold transition-colors ${
-                  poseDeckOpen
-                    ? "border-[var(--accent-bg)] bg-[var(--accent-soft)] text-[var(--highlight)]"
-                    : "border-[var(--border-subtle)] bg-[var(--surface-elevated)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
-                }`}
-              >
-                <Sparkles className="h-3 w-3" aria-hidden="true" />
-                <span>Pose</span>
               </button>
               <button
                 type="button"
@@ -1320,35 +1282,6 @@ export function MakimaAiStudio({
                 reducedMotion={reducedMotion}
                 testIdPrefix="ai-studio"
               />
-
-              {debugWireframeEnabled && (
-                <div
-                  data-testid="ai-studio-touch-wireframe"
-                  aria-hidden="true"
-                  className="pointer-events-none absolute inset-0 z-30"
-                >
-                  {getDebugTouchZoneBoxes(activeVisualPose).map((box, idx) => (
-                    <div
-                      key={`${box.id}-${idx}`}
-                      style={{
-                        left: `${box.leftPct}%`,
-                        top: `${box.topPct}%`,
-                        width: `${box.widthPct}%`,
-                        height: `${box.heightPct}%`,
-                      }}
-                      className={`absolute border border-dashed ${
-                        box.isHandOverride
-                          ? "border-amber-400/90 bg-amber-400/10"
-                          : "border-[#38BDF8]/75 bg-[#38BDF8]/5"
-                      }`}
-                    >
-                      <span className="bg-[#060D1F]/80 px-0.5 font-mono text-[8px] font-bold text-slate-200">
-                        {box.id}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
             </div>
 
             <div className="mt-1 text-center text-[11px] text-[var(--text-muted)]">
@@ -1491,202 +1424,73 @@ export function MakimaAiStudio({
               )
             )}
 
-            {/* Clean Quick Mood Strip + Collapsible Full Pose Studio Deck */}
+            {/* Compact Quick Mood Strip (Clean, Zero Developer Debug Clutter) */}
             <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-2.5 space-y-2">
-              <div className="flex flex-wrap items-center justify-between gap-1.5">
-                <button
-                  type="button"
-                  data-testid="studio-pose-deck-toggle"
-                  aria-expanded={poseDeckOpen}
-                  onClick={() => {
-                    playTick();
-                    setPoseDeckOpen((v) => !v);
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-lg px-1 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--highlight)] hover:text-[var(--text-primary)]"
-                >
-                  <span>Pose ({VISUAL_POSE_TEST_OPTIONS.length})</span>
-                  {poseDeckOpen ? (
-                    <ChevronUp className="h-3 w-3" />
-                  ) : (
-                    <ChevronDown className="h-3 w-3" />
-                  )}
-                </button>
-
-                <div className="flex items-center gap-1">
-                  {visualPoseOverride && (
-                    <button
-                      type="button"
-                      onClick={() => setVisualPoseOverride(null, false)}
-                      className="rounded-md border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-1.5 py-0.5 font-mono text-[9px] font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                    >
-                      Auto
-                    </button>
-                  )}
-                  <span className="font-mono text-[9px] text-[var(--text-muted)]">
-                    {poseDeckOpen ? "Lipat" : "Semua"}
-                  </span>
-                </div>
-              </div>
-
-              {/* Essential 1-Line Quick Mood & Pose Bar (Clean by default) */}
-              {!poseDeckOpen && (
-                <div className="flex flex-wrap items-center gap-1">
-                  {(
-                    [
-                      { id: "idle" as const, label: "Santai" },
-                      { id: "heart_hands" as const, label: "Hati" },
-                      { id: "think" as const, label: "Berpikir" },
-                      { id: "praise_clap" as const, label: "Apresiasi" },
-                    ] as const
-                  ).map((opt) => {
-                    const active = activeVisualPose === opt.id;
-                    return (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        data-testid={`studio-pose-${opt.id}`}
-                        onClick={() => {
-                          playTick();
-                          setVisualPoseOverride(opt.id, true);
-                        }}
-                        className={`rounded-lg border px-2 py-1 text-[10px] font-bold transition-colors ${
-                          active
-                            ? "border-[#38BDF8] bg-[#2563EB] text-white"
-                            : "border-[#1E3460] bg-[#132347]/70 text-slate-300 hover:border-[#38BDF8]/70 hover:text-[#38BDF8]"
-                        }`}
-                      >
-                        {opt.label}
-                      </button>
-                    );
-                  })}
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--highlight)]">
+                  Ekspresi Cepat
+                </span>
+                {visualPoseOverride && (
                   <button
                     type="button"
-                    data-testid="studio-emotion-affectionate"
-                    onClick={() => {
-                      playTick();
-                      void expressEmotion("affectionate");
-                    }}
-                    className={`rounded-lg border px-2 py-1 text-[10px] font-bold transition-colors ${
-                      emotion === "joy" && activeVisualPose === "heart_hands"
-                        ? "border-amber-400 bg-amber-500/25 text-amber-200"
-                        : "border-[#1E3460] bg-[#0C1730] text-slate-300 hover:border-amber-400/70 hover:text-amber-200"
-                    }`}
+                    onClick={() => setVisualPoseOverride(null, false)}
+                    className="rounded-md border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2 py-0.5 font-mono text-[9px] font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                   >
-                    Hangat
+                    Auto
                   </button>
-                </div>
-              )}
+                )}
+              </div>
 
-              {/* Full Expanded Studio Deck (21 Poses + 10 Gestures + 12 Emotions + Blink/Talk Test) */}
-              {poseDeckOpen && (
-                <div className="space-y-2 pt-0.5">
-                  <div className="flex flex-wrap gap-1">
-                    {VISUAL_POSE_TEST_OPTIONS.map((opt) => {
-                      const active = activeVisualPose === opt.id;
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          data-testid={`studio-pose-${opt.id}`}
-                          onClick={() => {
-                            playTick();
-                            if (opt.id === "startle" || opt.id === "shocked") setStartleTick((t) => t + 1);
-                            setVisualPoseOverride(opt.id, true);
-                          }}
-                          className={`rounded-lg border px-2 py-1 text-[10px] font-bold transition-colors ${
-                            active
-                              ? "border-[#38BDF8] bg-[#2563EB] text-white"
-                              : "border-[#1E3460] bg-[#132347]/70 text-slate-300 hover:border-[#38BDF8]/70 hover:text-[#38BDF8]"
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                  <div className="border-t border-[#1E3460] pt-1.5">
-                    <div className="mb-1 flex items-center justify-between px-0.5">
-                      <span className="font-mono text-[9px] font-bold uppercase tracking-widest text-[#38BDF8]">
-                        Gestur Kinetik ({KINETIC_GESTURE_LIST.length})
-                      </span>
-                      <div className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          data-testid="ai-studio-blink-btn"
-                          onClick={() => {
-                            playTick();
-                            triggerTestBlink();
-                          }}
-                          title="Uji Kedip 3-Tahap"
-                          className="inline-flex items-center gap-1 rounded-md border border-[#1E3460] bg-[#132347]/90 px-1.5 py-0.5 text-[9px] font-bold text-slate-200 hover:border-[#38BDF8] hover:text-[#38BDF8]"
-                        >
-                          <Eye className="h-2.5 w-2.5" />
-                          <span>Blink</span>
-                        </button>
-                        <button
-                          type="button"
-                          data-testid="ai-studio-talk-btn"
-                          onClick={handleToggleTestTalk}
-                          title="Uji Lip-Sync 4 Viseme"
-                          className={`rounded-md border px-1.5 py-0.5 text-[9px] font-bold transition-colors ${
-                            testTalkActive
-                              ? "border-[#38BDF8] bg-[#38BDF8]/25 text-[#38BDF8]"
-                              : "border-[#1E3460] bg-[#132347]/90 text-slate-200 hover:border-[#38BDF8] hover:text-[#38BDF8]"
-                          }`}
-                        >
-                          Talk
-                        </button>
-                      </div>
-                    </div>
-                    <div className="flex flex-wrap gap-1">
-                      {KINETIC_GESTURE_LIST.slice(0, 10).map((g) => (
-                        <button
-                          key={g.id}
-                          type="button"
-                          data-testid={`studio-gesture-${g.id}`}
-                          onClick={() => {
-                            playTick();
-                            triggerKineticGesture(g.id);
-                          }}
-                          className={`rounded-lg border px-2 py-0.5 text-[10px] font-bold transition-colors ${
-                            activeKineticGesture?.id === g.id
-                              ? "border-[#38BDF8] bg-[#2563EB] text-white"
-                              : "border-[#1E3460] bg-[#0C1730] text-slate-300 hover:border-[#38BDF8]/70 hover:text-[#38BDF8]"
-                          }`}
-                        >
-                          {g.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                  <div className="border-t border-[#1E3460] pt-1.5">
-                    <div className="mb-1 px-0.5 font-mono text-[9px] font-bold uppercase tracking-widest text-amber-300">
-                      Ekspresi Emosi Real-Time
-                    </div>
-                    <div className="flex flex-wrap gap-1">
-                      {QUICK_EMOTION_PRESETS.map((em) => (
-                        <button
-                          key={em.id}
-                          type="button"
-                          data-testid={`studio-emotion-${em.id}`}
-                          onClick={() => {
-                            playTick();
-                            if (em.id === "shocked") setStartleTick((t) => t + 1);
-                            void expressEmotion(em.id);
-                          }}
-                          className={`rounded-lg border px-2 py-0.5 text-[10px] font-bold transition-colors ${
-                            emotion === em.emotion && activeVisualPose === em.visualPose
-                              ? "border-amber-400 bg-amber-500/25 text-amber-200"
-                              : "border-[#1E3460] bg-[#0C1730] text-slate-300 hover:border-amber-400/70 hover:text-amber-200"
-                          }`}
-                        >
-                          {em.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              )}
+              <div className="flex flex-wrap items-center gap-1">
+                {(
+                  [
+                    { id: "idle" as const, label: "Santai" },
+                    { id: "heart_hands" as const, label: "Hati" },
+                    { id: "think" as const, label: "Berpikir" },
+                    { id: "praise_clap" as const, label: "Apresiasi" },
+                  ] as const
+                ).map((opt) => {
+                  const active = activeVisualPose === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      data-testid={`studio-pose-${opt.id}`}
+                      onClick={() => {
+                        playTick();
+                        setVisualPoseOverride(opt.id, true);
+                      }}
+                      className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                        active
+                          ? "border-[var(--accent-bg)] bg-[var(--accent-bg)] text-[var(--accent-fg)]"
+                          : "border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+                {(
+                  [
+                    { id: "affectionate" as const, label: "Hangat" },
+                    { id: "tease" as const, label: "Goda" },
+                  ] as const
+                ).map((em) => (
+                  <button
+                    key={em.id}
+                    type="button"
+                    data-testid={`studio-emotion-${em.id}`}
+                    onClick={() => {
+                      unlockCompanionAudioForMobile();
+                      playTick();
+                      void expressEmotion(em.id);
+                    }}
+                    className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2.5 py-1 text-[11px] font-semibold text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                  >
+                    {em.label}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
         </section>
@@ -1852,13 +1656,17 @@ export function MakimaAiStudio({
                         className={`h-2.5 w-2.5 shrink-0 rounded-full ${
                           isListening
                             ? "animate-ping bg-emerald-400"
-                            : isSpeaking
+                            : isTranscribing || isThinking
+                            ? "animate-pulse bg-amber-400"
+                            : isSpeaking || isAudioPlaying
                             ? "animate-pulse bg-[#38BDF8]"
                             : "bg-amber-400"
                         }`}
                       />
                       <span className="truncate font-bold text-emerald-200">
-                        {isListening
+                        {isTranscribing
+                          ? "Mengirim suaramu ke AI…"
+                          : isListening
                           ? liveTranscript || "Mendengarkan suaramu secara hands-free…"
                           : isThinking
                           ? "Makima sedang menyiapkan jawaban…"
@@ -1868,38 +1676,74 @@ export function MakimaAiStudio({
                           ? "Menyiapkan mikrofon…"
                           : "Telepon 2-arah aktif"}
                       </span>
+                      {isListening && (
+                        <span
+                          aria-hidden="true"
+                          className="inline-flex h-4 items-end gap-0.5 shrink-0"
+                        >
+                          {[0.35, 0.75, 1.0, 0.6].map((mul, idx) => (
+                            <span
+                              key={idx}
+                              style={{
+                                height: `${Math.max(
+                                  25,
+                                  Math.min(100, Math.round((0.2 + micLevel * 0.95) * mul * 100))
+                                )}%`,
+                              }}
+                              className="w-1 rounded-full bg-emerald-400 transition-[height] duration-75"
+                            />
+                          ))}
+                        </span>
+                      )}
                     </div>
-                    {(isSpeaking || isAudioPlaying) && (
-                      <button
-                        type="button"
-                        onClick={handleBargeIn}
-                        className="rounded-lg border border-[#38BDF8]/50 bg-[var(--surface-panel)] px-2.5 py-1 text-[11px] font-bold text-[#38BDF8]"
-                      >
-                        Potong &amp; Bicara
-                      </button>
-                    )}
+                    <div className="flex items-center gap-1.5">
+                      {isListening && (
+                        <button
+                          type="button"
+                          onClick={handleCommitVoiceNow}
+                          className="rounded-lg border border-emerald-400/50 bg-emerald-500/20 px-2.5 py-1 text-[11px] font-bold text-emerald-200 hover:bg-emerald-500/30"
+                        >
+                          Kirim Suara
+                        </button>
+                      )}
+                      {(isSpeaking || isAudioPlaying || isThinking) && (
+                        <button
+                          type="button"
+                          onClick={handleBargeIn}
+                          className="rounded-lg border border-[#38BDF8]/50 bg-[var(--surface-panel)] px-2.5 py-1 text-[11px] font-bold text-[#38BDF8]"
+                        >
+                          Potong &amp; Bicara
+                        </button>
+                      )}
+                    </div>
                   </div>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {(
-                      [
-                        { id: "happy", label: "Sapa Hangat" },
-                        { id: "tease", label: "Goda" },
-                        { id: "cute_cheek", label: "Minta Semangat" },
-                        { id: "flustered", label: "Puji Makima" },
-                      ] as const
-                    ).map((btn) => (
-                      <button
-                        key={btn.id}
-                        type="button"
-                        onClick={() => {
-                          playTick();
-                          void expressEmotion(btn.id, { speak: true });
-                        }}
-                        className="rounded-lg border border-emerald-400/25 bg-[var(--surface-bg)]/80 px-2.5 py-1 text-[11px] font-semibold text-[var(--text-secondary)] hover:border-emerald-400/60 hover:text-[var(--text-primary)]"
-                      >
-                        {btn.label}
-                      </button>
-                    ))}
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {(
+                        [
+                          { id: "happy", label: "Sapa Hangat" },
+                          { id: "tease", label: "Goda" },
+                          { id: "cute_cheek", label: "Minta Semangat" },
+                          { id: "flustered", label: "Puji Makima" },
+                        ] as const
+                      ).map((btn) => (
+                        <button
+                          key={btn.id}
+                          type="button"
+                          onClick={() => {
+                            unlockCompanionAudioForMobile();
+                            playTick();
+                            void expressEmotion(btn.id, { speak: true });
+                          }}
+                          className="rounded-lg border border-emerald-400/25 bg-[var(--surface-bg)]/80 px-2.5 py-1 text-[11px] font-semibold text-[var(--text-secondary)] hover:border-emerald-400/60 hover:text-[var(--text-primary)]"
+                        >
+                          {btn.label}
+                        </button>
+                      ))}
+                    </div>
+                    <span className="font-mono text-[10px] text-emerald-300/75">
+                      {voiceEngine === "cloud_vad" ? "HD Mobile Voice" : "Live Speech"}
+                    </span>
                   </div>
                 </div>
               )}
@@ -2744,7 +2588,7 @@ export function MakimaAiStudio({
                   VOICE_PROFILE_OPTIONS[0];
                 const volumePct = Math.round(voiceVolume * 100);
                 return (
-                  <div className="rounded-2xl border border-[#38BDF8]/30 bg-[var(--surface-bg)] p-4 sm:p-5 space-y-4">
+                  <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] p-4 sm:p-5 space-y-4">
                     {/* 1. Header + Badge Suara Aktif + Tombol Tes Suara / Hentikan */}
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div className="space-y-1">
@@ -2770,6 +2614,7 @@ export function MakimaAiStudio({
                         type="button"
                         data-testid="ai-studio-test-voice-btn"
                         onClick={() => {
+                          unlockCompanionAudioForMobile();
                           playTick();
                           if (isSpeaking || isAudioPlaying) {
                             stopVoice();
@@ -2868,12 +2713,12 @@ export function MakimaAiStudio({
                                 playTick();
                                 selectVoiceProfile(opt.id);
                               }}
-                              className={`rounded-xl border p-3 text-left transition-all ${
+                              className={`rounded-xl border p-3 text-left transition-colors ${
                                 active
                                   ? isVoiceMuted
-                                    ? "border-amber-400/50 bg-amber-500/10 text-[var(--text-primary)]"
-                                    : "border-[#38BDF8] bg-[#2563EB]/20 text-[var(--text-primary)] shadow-[0_0_16px_rgba(56,189,248,0.14)]"
-                                  : "border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--text-secondary)] hover:border-[#38BDF8]/50 hover:text-[var(--text-primary)]"
+                                    ? "border-[var(--status-warn)]/50 bg-[var(--status-warn-soft)] text-[var(--text-primary)]"
+                                    : "border-[var(--accent-bg)] bg-[var(--accent-soft)] text-[var(--text-primary)]"
+                                  : "border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
                               }`}
                             >
                               <div className="flex items-center justify-between gap-1.5">
@@ -2995,10 +2840,10 @@ export function MakimaAiStudio({
                                 playTick();
                                 setVoicePreset(opt.value);
                               }}
-                              className={`rounded-xl border p-3 text-left transition-all ${
+                              className={`rounded-xl border p-3 text-left transition-colors ${
                                 active
-                                  ? "border-[#38BDF8] bg-[#2563EB]/20 text-[var(--text-primary)] shadow-[0_0_16px_rgba(56,189,248,0.16)]"
-                                  : "border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--text-secondary)] hover:border-[#38BDF8]/50 hover:text-[var(--text-primary)]"
+                                  ? "border-[var(--accent-bg)] bg-[var(--accent-soft)] text-[var(--text-primary)]"
+                                  : "border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
                               }`}
                             >
                               <div className="flex items-center justify-between gap-1.5">
@@ -3018,11 +2863,32 @@ export function MakimaAiStudio({
                       </div>
                     </div>
 
-                    {/* 4. Volume Suara (Real-Time) */}
+                    {/* 4. Kecepatan Bicara & Volume Suara (Sinkron Real-Time) */}
+                    <div className="space-y-2 border-t border-[var(--border-subtle)]/70 pt-4">
+                      <div className="flex items-center justify-between text-xs font-bold text-[var(--text-primary)]">
+                        <span>Kecepatan Bicara</span>
+                        <span className="font-mono tabular-nums text-[var(--highlight)]">
+                          {voiceRate.toFixed(2)}×
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        aria-label="Kecepatan Bicara"
+                        min={80}
+                        max={130}
+                        step={5}
+                        value={Math.round(voiceRate * 100)}
+                        onChange={(e) =>
+                          setVoiceRate(Number(e.target.value) / 100)
+                        }
+                        className="albet-slider w-full"
+                      />
+                    </div>
+
                     <div className="space-y-2 border-t border-[var(--border-subtle)]/70 pt-4">
                       <div className="flex items-center justify-between text-xs font-bold text-[var(--text-primary)]">
                         <span>Volume Suara</span>
-                        <span className="font-mono text-[var(--highlight)]">
+                        <span className="font-mono tabular-nums text-[var(--highlight)]">
                           {volumePct === 0 ? "0% (Bisu)" : `${volumePct}%`}
                         </span>
                       </div>

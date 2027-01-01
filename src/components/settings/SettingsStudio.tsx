@@ -11,8 +11,6 @@ import {
   ChevronDown,
   ChevronRight,
   Cloud,
-  CloudOff,
-  Database,
   Download,
   Loader2,
   LogIn,
@@ -60,14 +58,14 @@ import {
 } from "@/lib/companion/makimaPersona";
 import {
   getIndonesianFemaleVoices,
-  makimaTelemetryChannel,
   resolveActiveVoiceProfile,
+  unlockCompanionAudioForMobile,
   useCompanionStore,
   VOICE_PROFILE_OPTIONS,
+  type MakimaVisualPreset,
   type RenderQualityMode,
   type VoiceProfileId,
 } from "@/store/useCompanionStore";
-import { loadMakimaManifest } from "@/lib/companion/manifest";
 import {
   DEFAULT_APPEARANCE,
   PRESET_DEFINITIONS,
@@ -128,7 +126,7 @@ function ToggleRow({
   onChange,
 }: {
   label: string;
-  description: string;
+  description?: string;
   checked: boolean;
   onChange: (next: boolean) => void;
 }) {
@@ -144,9 +142,11 @@ function ToggleRow({
         <div className="text-sm font-semibold text-[var(--text-primary)]">
           {label}
         </div>
-        <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-          {description}
-        </p>
+        {description && (
+          <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+            {description}
+          </p>
+        )}
       </div>
       <span
         className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors ${
@@ -238,7 +238,7 @@ function SliderRow({
   onChange,
 }: {
   label: string;
-  description: string;
+  description?: string;
   value: number;
   min: number;
   max: number;
@@ -258,9 +258,11 @@ function SliderRow({
           <div className="text-sm font-semibold text-[var(--text-primary)]">
             {label}
           </div>
-          <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-            {description}
-          </p>
+          {description && (
+            <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+              {description}
+            </p>
+          )}
         </div>
         <span className="shrink-0 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2 py-0.5 font-mono text-xs font-bold text-[var(--text-primary)]">
           {formatValue(value)}
@@ -407,11 +409,7 @@ export function SettingsStudio({
     type: "ok" | "error";
     text: string;
   } | null>(null);
-  const [telemetryView, setTelemetryView] = useState(() => ({
-    ...makimaTelemetryChannel,
-  }));
   const [ttsCacheStats, setTtsCacheStats] = useState({ count: 0, totalKb: 0 });
-  const [hasMakimaDepth, setHasMakimaDepth] = useState(true);
   const [browserVoices, setBrowserVoices] = useState<
     { uri: string; name: string; lang: string }[]
   >([]);
@@ -426,9 +424,6 @@ export function SettingsStudio({
     let active = true;
     void getTtsCacheStats().then((st) => {
       if (active) setTtsCacheStats(st);
-    });
-    void loadMakimaManifest().then((m) => {
-      if (active) setHasMakimaDepth(m.hasDepth);
     });
     const syncVoices = () => {
       const list = getIndonesianFemaleVoices();
@@ -453,16 +448,6 @@ export function SettingsStudio({
       }
     };
   }, [open, normalizedTab]);
-
-  useEffect(() => {
-    if (!open || normalizedTab !== "advanced" || !companion.debugTelemetryEnabled) {
-      return;
-    }
-    const id = window.setInterval(() => {
-      setTelemetryView({ ...makimaTelemetryChannel });
-    }, 220);
-    return () => window.clearInterval(id);
-  }, [open, normalizedTab, companion.debugTelemetryEnabled]);
 
   useEffect(() => {
     if (!open) return;
@@ -799,7 +784,6 @@ export function SettingsStudio({
 
                     <SegmentedRow<TextSize>
                       label="Ukuran Teks"
-                      description="14px / 16px / 18px."
                       value={appearance.textSize}
                       columns={3}
                       options={[
@@ -815,7 +799,7 @@ export function SettingsStudio({
 
                     <ToggleRow
                       label="Kurangi Gerakan"
-                      description="Nonaktifkan animasi RPG dan transisi."
+                      description="Minimalisir animasi & transisi."
                       checked={appearance.reducedMotion}
                       onChange={(reducedMotion) => {
                         updateAppearance({ reducedMotion });
@@ -824,8 +808,7 @@ export function SettingsStudio({
                     />
 
                     <SegmentedRow<string>
-                      label="Target Belajar Harian"
-                      description="Durasi fokus harian."
+                      label="Target Harian"
                       value={String(appearance.dailyGoalMinutes ?? 15)}
                       columns={3}
                       options={[
@@ -855,23 +838,21 @@ export function SettingsStudio({
                         </div>
                         <div className="min-w-0">
                           <div className="truncate text-sm font-semibold text-[var(--text-primary)]">
-                            {user && profile
-                              ? profile.fullName
-                              : "Mode Tamu (Tersimpan di Perangkat Ini)"}
+                            {user && profile ? profile.fullName : "Mode Tamu"}
                           </div>
-                          <p className="truncate text-xs text-[var(--text-secondary)]">
+                          <p className="truncate text-xs text-[var(--text-muted)]">
                             {user && profile
                               ? syncState === "syncing"
-                                ? "Sedang menyinkronkan data belajar..."
+                                ? "Menyinkronkan…"
                                 : lastSyncedAt
-                                ? `Tersinkronisasi · ${new Date(
+                                ? `Tersinkron · ${new Date(
                                     lastSyncedAt
                                   ).toLocaleTimeString("id-ID", {
                                     hour: "2-digit",
                                     minute: "2-digit",
                                   })}`
                                 : profile.email
-                              : "Masuk dengan akun agar progresmu aman di banyak perangkat."}
+                              : "Tersimpan lokal di perangkat ini."}
                           </p>
                         </div>
                       </div>
@@ -881,14 +862,14 @@ export function SettingsStudio({
                           type="button"
                           disabled={syncState === "syncing"}
                           onClick={() => void syncNow("auto")}
-                          className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-panel)] px-3 py-2 text-xs font-semibold text-[var(--text-primary)] hover:border-[var(--highlight)] disabled:opacity-50"
+                          className="btn-secondary min-h-[36px] px-3 text-xs disabled:opacity-50"
                         >
                           {syncState === "syncing" ? (
                             <Loader2 className="h-3.5 w-3.5 animate-spin" />
                           ) : (
                             <RefreshCw className="h-3.5 w-3.5" />
                           )}
-                          <span>Sinkronkan</span>
+                          <span>Sinkron</span>
                         </button>
                       ) : (
                         <button
@@ -897,10 +878,10 @@ export function SettingsStudio({
                             onClose();
                             openAuthModal("login");
                           }}
-                          className="inline-flex items-center gap-1.5 rounded-xl bg-[#2563EB] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#1D4ED8]"
+                          className="btn-primary min-h-[36px] px-3.5 text-xs"
                         >
                           <LogIn className="h-3.5 w-3.5" />
-                          <span>Masuk Akun</span>
+                          <span>Masuk</span>
                         </button>
                       )}
                     </div>
@@ -972,13 +953,13 @@ export function SettingsStudio({
                   <SettingCard>
                     <SegmentedRow<PersonaTonePreset>
                       label="Nada Persona"
-                      description="Atur sifat dan gaya bahasa Makima saat menyapa, menggoda santai, dan membimbing belajarmu."
+                      description="Gaya bahasa Makima."
                       value={companion.personaTone}
                       columns={3}
                       options={[
-                        { value: "flirty_soft", label: "Penyayang & Centil" },
-                        { value: "warm_calm", label: "Ramah Kalem" },
-                        { value: "pro_casual", label: "Profesional Santai" },
+                        { value: "flirty_soft", label: "Centil" },
+                        { value: "warm_calm", label: "Kalem" },
+                        { value: "pro_casual", label: "Profesional" },
                       ]}
                       onChange={(tone) => {
                         companion.setPersonaTone(tone);
@@ -987,14 +968,14 @@ export function SettingsStudio({
                     />
 
                     <SegmentedRow<TouchPatiencePreset>
-                      label="Kesabaran Sentuhan"
-                      description="Atur seberapa sabar dan centil Makima menanggapi colek/sentuhan sebelum mulai ngambek."
+                      label="Sensitivitas Sentuhan"
+                      description="Respons terhadap interaksi."
                       value={companion.touchPatience}
                       columns={3}
                       options={[
-                        { value: "relaxed", label: "Santai & Susah Marah" },
+                        { value: "relaxed", label: "Santai" },
                         { value: "normal", label: "Normal" },
-                        { value: "strict", label: "Cepat Ngambek" },
+                        { value: "strict", label: "Sensitif" },
                       ]}
                       onChange={(patience) => {
                         companion.setTouchPatience(patience);
@@ -1003,14 +984,13 @@ export function SettingsStudio({
                     />
 
                     <SegmentedRow<CompanionDepthPreference>
-                      label="Gaya Penjelasan Makima"
-                      description="Pilih seberapa panjang Makima menjelaskan saat kamu bertanya soal materi."
+                      label="Panjang Penjelasan"
                       value={companion.replyDepthPreference}
                       columns={3}
                       options={[
                         { value: "ringkas", label: "Ringkas" },
                         { value: "santai", label: "Normal" },
-                        { value: "yapping_lengkap", label: "Yapping Lengkap" },
+                        { value: "yapping_lengkap", label: "Lengkap" },
                       ]}
                       onChange={(depth) => {
                         companion.setReplyDepthPreference(depth);
@@ -1019,13 +999,12 @@ export function SettingsStudio({
                     />
 
                     <SegmentedRow<"5" | "10">
-                      label="Default Preset Kuis"
-                      description="Jumlah soal bawaan saat mulai latihan cepat."
+                      label="Jumlah Soal Kuis"
                       value={simpleQuizDefault}
                       columns={2}
                       options={[
-                        { value: "5", label: "Cepat 5" },
-                        { value: "10", label: "Standar 10" },
+                        { value: "5", label: "5 Soal" },
+                        { value: "10", label: "10 Soal" },
                       ]}
                       onChange={(val) => {
                         updateSession({
@@ -1036,21 +1015,11 @@ export function SettingsStudio({
                     />
 
                     <ToggleRow
-                      label="Suarakan Penjelasan Otomatis"
-                      description="Makima langsung membacakan penjelasannya setiap kali kamu bertanya."
+                      label="Bacakan Otomatis"
+                      description="Otomatis suarakan balasan AI."
                       checked={companion.autoSpeakExplanations}
                       onChange={(next) => {
                         companion.setAutoSpeakExplanations(next);
-                        flashSaved();
-                      }}
-                    />
-
-                    <ToggleRow
-                      label="Kurangi Animasi / Hemat Gerak"
-                      description="Tenangkan gerakan layar dan animasi karakter agar lebih ringan di mata."
-                      checked={appearance.reducedMotion}
-                      onChange={(reducedMotion) => {
-                        updateAppearance({ reducedMotion });
                         flashSaved();
                       }}
                     />
@@ -1063,7 +1032,6 @@ export function SettingsStudio({
                       companion.setReplyDepthPreference("santai");
                       companion.setAutoSpeakExplanations(true);
                       updateSession({ quizQuestionCount: 10 });
-                      updateAppearance({ reducedMotion: false });
                       flashSaved();
                     }}
                   />
@@ -1075,8 +1043,7 @@ export function SettingsStudio({
                 <>
                   <SettingCard>
                     <ToggleRow
-                      label="Tampilkan Makima di Layar"
-                      description="Munculkan ikon/karakter Makima di sudut layar."
+                      label="Tampilkan Makima"
                       checked={companion.enabled}
                       onChange={(next) => {
                         companion.setEnabled(next);
@@ -1086,7 +1053,6 @@ export function SettingsStudio({
 
                     <SliderRow
                       label="Ukuran Karakter"
-                      description="Skala karakter bebas dari mungil hingga penuh layar (45%–400%)."
                       value={Math.min(400, companion.scalePercent)}
                       min={45}
                       max={400}
@@ -1099,8 +1065,7 @@ export function SettingsStudio({
                     />
 
                     <SegmentedRow<VoiceProfileId>
-                      label="Suara Makima"
-                      description="Pilih suara atau bisukan."
+                      label="Profil Suara"
                       value={activeVoiceProfile}
                       columns={2}
                       options={[
@@ -1164,7 +1129,6 @@ export function SettingsStudio({
                       <>
                         <SegmentedRow<VoiceStylePreset>
                           label="Vibe Suara"
-                          description="Tempo & nuansa bicara."
                           value={companion.voicePreset}
                           columns={3}
                           options={[
@@ -1179,8 +1143,20 @@ export function SettingsStudio({
                         />
 
                         <SliderRow
+                          label="Kecepatan Bicara"
+                          value={Math.round(companion.voiceRate * 100)}
+                          min={80}
+                          max={130}
+                          step={5}
+                          formatValue={(v) => `${(v / 100).toFixed(2)}×`}
+                          onChange={(pct) => {
+                            companion.setVoiceRate(pct / 100);
+                            flashSaved();
+                          }}
+                        />
+
+                        <SliderRow
                           label="Volume"
-                          description="0% = bisu."
                           value={Math.round(companion.voiceVolume * 100)}
                           min={0}
                           max={100}
@@ -1197,6 +1173,7 @@ export function SettingsStudio({
                             type="button"
                             data-testid="settings-test-voice-btn"
                             onClick={() => {
+                              unlockCompanionAudioForMobile();
                               if (companion.isSpeaking || companion.isAudioPlaying) {
                                 companion.stopVoice();
                               } else {
@@ -1254,14 +1231,29 @@ export function SettingsStudio({
               {/* TAB 4: LANJUTAN (Terlipat Rapi, Semua Parameter Teknis Tetap Ada) */}
               {normalizedTab === "advanced" && (
                 <>
-                  {/* 1. Fisika & Visual Makima */}
+                  {/* 1. Visual & Performa Makima (Ringkas & Efisien) */}
                   <AccordionGroup
-                    title="Visual & Gerak Makima"
-                    subtitle="Naturalness, Hair Spring, Depth 2.5D, kilau mata, dan efek shader."
+                    title="Visual & Performa Makima"
+                    subtitle="Preset gerak karakter, mesin render, dan partikel emosi."
                   >
+                    <SegmentedRow<MakimaVisualPreset>
+                      label="Preset Visual"
+                      description="Sesuaikan kehalusan animasi dengan kemampuan perangkat."
+                      value={companion.visualPreset}
+                      columns={3}
+                      options={[
+                        { value: "balanced", label: "Seimbang" },
+                        { value: "light", label: "Ringan" },
+                        { value: "battery", label: "Hemat Baterai" },
+                      ]}
+                      onChange={(preset) => {
+                        companion.applyVisualPreset(preset);
+                        flashSaved();
+                      }}
+                    />
                     <SegmentedRow<RenderQualityMode>
                       label="Mesin Render Karakter"
-                      description="WebGL menghadirkan gerak lentur dan pencahayaan; CSS sangat ringan."
+                      description="WebGL menghadirkan gerak lentur; CSS sangat ringan untuk HP lama."
                       value={companion.renderQuality}
                       columns={2}
                       options={[
@@ -1273,150 +1265,26 @@ export function SettingsStudio({
                         flashSaved();
                       }}
                     />
-                    <SliderRow
-                      label="Naturalness (Variasi Gerak Alami)"
-                      description="Atur frekuensi kedipan, lirikan kecil, dan pergantian pose otomatis."
-                      value={companion.naturalness}
-                      min={0}
-                      max={100}
-                      step={5}
-                      formatValue={(v) => `${v}%`}
-                      onChange={(v) => {
-                        companion.setNaturalness(v);
-                        flashSaved();
-                      }}
-                    />
-                    <SliderRow
-                      label="Hair Spring (Ayunan Rambut & Dasi)"
-                      description="Kekuatan ayunan rambut dan dasi saat Makima bergerak."
-                      value={companion.hairSpringStrength}
-                      min={0}
-                      max={100}
-                      step={5}
-                      formatValue={(v) => `${v}%`}
-                      onChange={(v) => {
-                        companion.setHairSpringStrength(v);
-                        flashSaved();
-                      }}
-                    />
-                    <SliderRow
-                      label="Depth 2.5D"
-                      description="Efek paralaks kedalaman wajah dan bahu pada render WebGL."
-                      value={companion.depthStrength}
-                      min={0}
-                      max={100}
-                      step={5}
-                      disabled={
-                        !hasMakimaDepth || companion.renderQuality !== "webgl"
+                    <ToggleRow
+                      label="Partikel Emosi & Gerak Alami"
+                      description="Efek bokeh lembut, melayang halus, dan kedip otomatis."
+                      checked={
+                        companion.emotionParticlesEnabled &&
+                        companion.floatingEnabled
                       }
-                      formatValue={(v) => `${v}%`}
-                      onChange={(v) => {
-                        companion.setDepthStrength(v);
-                        flashSaved();
-                      }}
-                    />
-                    <SliderRow
-                      label="Kilau Mata & Rim Light"
-                      description="Intensitas pantulan cahaya mata dan garis tepi adaptif."
-                      value={companion.eyeRimIntensity}
-                      min={0}
-                      max={100}
-                      step={5}
-                      disabled={companion.renderQuality !== "webgl"}
-                      formatValue={(v) => `${v}%`}
-                      onChange={(v) => {
-                        companion.setEyeRimIntensity(v);
-                        flashSaved();
-                      }}
-                    />
-                    <SliderRow
-                      label="Kehalusan Morph Bibir (38–65ms)"
-                      description="Durasi cross-fade antar viseme bicara agar transisi mulut mengalir lembut."
-                      value={companion.lipMorphMs}
-                      min={38}
-                      max={65}
-                      step={1}
-                      formatValue={(v) => `${v}ms`}
-                      onChange={(v) => {
-                        companion.setLipMorphMs(v);
-                        flashSaved();
-                      }}
-                    />
-                    <ToggleRow
-                      label="Aura Suara Bicara"
-                      description="Tampilkan pendar tipis lembut di belakang siluet Makima seirama energi suara."
-                      checked={companion.speechAuraEnabled}
-                      onChange={(v) => {
-                        companion.setSpeechAuraEnabled(v);
-                        flashSaved();
-                      }}
-                    />
-                    <ToggleRow
-                      label="Soft Bottom Fade"
-                      description="Haluskan bagian bawah karakter saat mengambang di tengah layar."
-                      checked={companion.softBottomFadeEnabled}
-                      onChange={(v) => {
-                        companion.setSoftBottomFadeEnabled(v);
-                        flashSaved();
-                      }}
-                    />
-                    <ToggleRow
-                      label="Partikel Emosi"
-                      description="Tampilkan efek hati, bintang, dan bokeh lembut sesuai suasana hati."
-                      checked={companion.emotionParticlesEnabled}
                       onChange={(v) => {
                         companion.setEmotionParticlesEnabled(v);
-                        flashSaved();
-                      }}
-                    />
-                    <ToggleRow
-                      label="Motion Mask & Halo Defringe"
-                      description="Aktifkan pemisahan gerak rambut dan pembersihan tepi karakter."
-                      checked={
-                        companion.motionMaskEnabled &&
-                        companion.defringeRimEnabled
-                      }
-                      onChange={(v) => {
-                        companion.setMotionMaskEnabled(v);
-                        companion.setDefringeRimEnabled(v);
-                        flashSaved();
-                      }}
-                    />
-                    <ToggleRow
-                      label="Efek Melayang & Auto-Blink"
-                      description="Gerak melayang pelan, kedip natural, dan lip-sync otomatis."
-                      checked={
-                        companion.floatingEnabled &&
-                        companion.autoBlinkLipSyncEnabled
-                      }
-                      onChange={(v) => {
                         companion.setFloatingEnabled(v);
                         companion.setAutoBlinkLipSyncEnabled(v);
                         flashSaved();
                       }}
                     />
-                    <div className="flex items-center justify-between gap-3 px-4 py-3">
-                      <span className="text-xs text-[var(--text-secondary)]">
-                        Kembalikan posisi Makima ke pojok kanan bawah
-                      </span>
-                      <button
-                        type="button"
-                        data-testid="settings-reset-makima-pos-btn"
-                        onClick={() => {
-                          companion.resetPosition();
-                          flashSaved();
-                        }}
-                        className="rounded-lg border border-[var(--border-strong)] bg-[var(--surface-panel)] px-3 py-1.5 text-xs font-semibold text-[var(--text-primary)] hover:border-[var(--highlight)]"
-                      >
-                        Reset Posisi
-                      </button>
-                    </div>
                   </AccordionGroup>
 
-                  {/* 2. Audio UI, Cache & Server TTS Lokal */}
+                  {/* 2. Audio UI & Cache Suara */}
                   <AccordionGroup
-                    title="Suara UI, Cache & TTS Lokal"
-                    subtitle="Efek suara interaksi UI, hemat kuota kuliah panjang, cache audio offline, dan server TTS lokal."
+                    title="Audio UI & Cache Suara"
+                    subtitle="Efek suara interaksi, hemat kuota kuliah panjang, dan cache offline."
                   >
                     <ToggleRow
                       label="Pakai Gemini untuk Penjelasan Panjang"
@@ -1436,28 +1304,6 @@ export function SettingsStudio({
                         flashSaved();
                       }}
                     />
-                    <div className="px-4 py-3.5 space-y-1.5">
-                      <label
-                        htmlFor="local-tts-url-input"
-                        className="block text-xs font-semibold text-[var(--text-primary)]"
-                      >
-                        Server TTS Lokal (Opsional)
-                      </label>
-                      <input
-                        id="local-tts-url-input"
-                        type="url"
-                        value={companion.localTtsUrl}
-                        onChange={(e) => {
-                          companion.setLocalTtsUrl(e.target.value);
-                          flashSaved();
-                        }}
-                        placeholder="http://localhost:5002/api/tts"
-                        className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-3 py-2 font-mono text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[#38BDF8] focus:outline-none"
-                      />
-                      <p className="text-[11px] text-[var(--text-muted)]">
-                        Kosongkan jika memakai suara bawaan AlbetLearn.ai.
-                      </p>
-                    </div>
                     <div className="flex items-center justify-between gap-3 px-4 py-3 text-xs">
                       <span className="text-[var(--text-secondary)]">
                         Cache suara offline: {ttsCacheStats.count} klip (
@@ -1728,114 +1574,13 @@ export function SettingsStudio({
                         flashSaved();
                       }}
                     />
-
-                    <SegmentedRow<ThemeMode>
-                      label="Tema Lengkap"
-                      value={appearance.theme}
-                      columns={4}
-                      options={[
-                        { value: "obsidian", label: "Obsidian" },
-                        { value: "dark", label: "Deep Navy" },
-                        { value: "amoled", label: "AMOLED" },
-                        { value: "light", label: "Light Navy" },
-                      ]}
-                      onChange={(theme) => {
-                        updateAppearance({ theme });
-                        flashSaved();
-                      }}
-                    />
-
-                    <SegmentedRow<TextSize>
-                      label="Ukuran Teks Detail"
-                      value={appearance.textSize}
-                      columns={3}
-                      options={[
-                        { value: "sm", label: "Kecil" },
-                        { value: "md", label: "Normal" },
-                        { value: "lg", label: "Besar" },
-                      ]}
-                      onChange={(textSize) => {
-                        updateAppearance({ textSize });
-                        flashSaved();
-                      }}
-                    />
                   </AccordionGroup>
 
-                  {/* 4. Debug & Model .VRM Kustom */}
+                  {/* 4. Model 3D .VRM Kustom (Opsional) */}
                   <AccordionGroup
-                    title="Debug Telemetry & Model 3D (.vrm)"
-                    subtitle="HUD telemetry real-time, wireframe zona sentuh, dan unggah avatar .vrm."
+                    title="Model 3D (.vrm) Kustom"
+                    subtitle="Opsional: ganti tampilan 2D Makima dengan avatar .vrm milikmu."
                   >
-                    <ToggleRow
-                      label="Debug Telemetry"
-                      description="Tampilkan metrik FPS, pose, dan fisika karakter di sudut atas Makima."
-                      checked={companion.debugTelemetryEnabled}
-                      onChange={(v) => {
-                        companion.setDebugTelemetryEnabled(v);
-                        flashSaved();
-                      }}
-                    />
-                    <ToggleRow
-                      label="Wireframe Zona Sentuh"
-                      description="Tampilkan kotak koordinat zona sentuh di atas karakter."
-                      checked={companion.debugWireframeEnabled}
-                      onChange={(v) => {
-                        companion.setDebugWireframeEnabled(v);
-                        flashSaved();
-                      }}
-                    />
-                    {companion.debugTelemetryEnabled && (
-                      <div
-                        data-testid="settings-telemetry-readout"
-                        className="grid grid-cols-2 gap-x-3 gap-y-1.5 px-4 py-3 font-mono text-[10px] text-[var(--text-secondary)] sm:grid-cols-3"
-                      >
-                        <div>
-                          FPS: <strong className="text-emerald-400">{telemetryView.fps}</strong>
-                        </div>
-                        <div>
-                          Mesh: <strong className="text-[#38BDF8]">{telemetryView.meshTier}</strong>
-                        </div>
-                        <div>
-                          Pose: <strong className="text-[#38BDF8]">{telemetryView.pose}</strong>
-                        </div>
-                        <div>
-                          Gesture: <strong className="text-amber-300">{telemetryView.activeGesture ?? "none"}</strong>
-                        </div>
-                        <div>
-                          Swap: <strong className="text-slate-200">{telemetryView.swapType}</strong>
-                        </div>
-                        <div>
-                          Viseme: <strong className="text-[#38BDF8]">{telemetryView.viseme}</strong>
-                        </div>
-                        <div className="col-span-2 sm:col-span-2">
-                          Bands(L/M/H):{" "}
-                          <strong className="text-emerald-300">
-                            {telemetryView.voiceBands.low.toFixed(2)} /{" "}
-                            {telemetryView.voiceBands.mid.toFixed(2)} /{" "}
-                            {telemetryView.voiceBands.high.toFixed(2)}
-                          </strong>
-                        </div>
-                        <div>
-                          Zone:{" "}
-                          <strong className="text-rose-200">
-                            {telemetryView.lastZone}({telemetryView.zoneCount})
-                          </strong>
-                        </div>
-                        <div>
-                          Anger: <strong className="text-rose-300">S{telemetryView.angerStage}</strong>
-                        </div>
-                        <div>
-                          Annoy: <strong className="text-amber-300">{Math.round(telemetryView.annoyance)}%</strong>
-                        </div>
-                        <div>
-                          HairLag:{" "}
-                          <strong className="text-slate-200">
-                            {telemetryView.hairLagX.toFixed(2)},{telemetryView.hairLagY.toFixed(2)}
-                          </strong>
-                        </div>
-                      </div>
-                    )}
-
                     <div className="px-4 py-3.5 space-y-2.5">
                       <div className="text-xs font-semibold text-[var(--text-primary)]">
                         Model 3D .vrm Kustom (Opsional)
@@ -1953,49 +1698,6 @@ export function SettingsStudio({
                           <span>{dataNotice.text}</span>
                         </div>
                       )}
-                    </div>
-
-                    <div
-                      data-testid="settings-developer-card"
-                      className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs text-[var(--text-muted)]"
-                    >
-                      <span className="inline-flex items-center gap-1.5">
-                        <Database className="h-3.5 w-3.5" />
-                        <span>
-                          {APP_INFO.name} v{APP_INFO.version} ·{" "}
-                          <strong className="text-[var(--text-secondary)]">
-                            {APP_INFO.developer}
-                          </strong>
-                        </span>
-                      </span>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <a
-                          href={APP_INFO.instagram.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          data-testid="settings-instagram-link"
-                          aria-label={`Instagram ${APP_INFO.developer} (${APP_INFO.instagram.handle})`}
-                          className="inline-flex items-center gap-1 rounded-full border border-pink-400/35 bg-[var(--surface-bg)] px-2.5 py-0.5 font-semibold text-[var(--text-secondary)] transition-colors hover:border-pink-400 hover:text-[var(--text-primary)]"
-                        >
-                          <InstagramIcon className="h-3 w-3 text-pink-400" />
-                          <span>{APP_INFO.instagram.handle}</span>
-                        </a>
-                        <a
-                          href={APP_INFO.tiktok.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          data-testid="settings-tiktok-link"
-                          aria-label={`TikTok ${APP_INFO.developer} (${APP_INFO.tiktok.handle})`}
-                          className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-2.5 py-0.5 font-semibold text-[var(--text-secondary)] transition-colors hover:border-[#38BDF8]/60 hover:text-[var(--text-primary)]"
-                        >
-                          <TikTokIcon className="h-3 w-3" />
-                          <span>{APP_INFO.tiktok.handle}</span>
-                        </a>
-                        <span className="inline-flex items-center gap-1 font-mono text-[10px]">
-                          <CloudOff className="h-3 w-3" />
-                          Offline-First
-                        </span>
-                      </div>
                     </div>
                   </AccordionGroup>
 

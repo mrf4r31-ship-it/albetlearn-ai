@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import { MotionConfig } from "framer-motion";
 import {
   AlertCircle,
@@ -35,17 +36,11 @@ import {
   type SettingsTabId,
 } from "@/lib/modes";
 import { useSettingsStore } from "@/store/useSettingsStore";
-import { ModeWorkspace, type DbSnapshot } from "@/components/shell/ModeWorkspace";
-import { SettingsStudio } from "@/components/settings/SettingsStudio";
-import { UploadHub } from "@/components/ingest/UploadHub";
-import { SourceTab } from "@/components/modes/SourceTab";
-import { QuickCaptureTab } from "@/components/modes/QuickCaptureTab";
+import { type DbSnapshot } from "@/components/shell/ModeWorkspace";
 import {
   FocusHome,
   type QuickContinueTarget,
 } from "@/components/home/FocusHome";
-import { StudyAnalytics } from "@/components/analytics/StudyAnalytics";
-import { MakimaAiStudio } from "@/components/ai-studio/MakimaAiStudio";
 import {
   registerAppAgentBridge,
   type AgentNavigationTarget,
@@ -55,15 +50,83 @@ import { AuthProvider, useAuth } from "@/components/auth/AuthProvider";
 import { AuthModal } from "@/components/auth/AuthModal";
 import { AccountMenu } from "@/components/auth/AccountMenu";
 import { QuickOnboardingModal } from "@/components/onboarding/QuickOnboardingModal";
-import { LandingShowcase } from "@/components/landing/LandingShowcase";
 import { XpToast } from "@/components/common/XpToast";
 import { PomodoroPill } from "@/components/common/PomodoroPill";
 import { RankBadge } from "@/components/common/RankBadge";
-import { RankLadderModal } from "@/components/common/RankLadderModal";
-import { CommandPaletteModal } from "@/components/common/CommandPaletteModal";
 import { CompanionHost } from "@/components/companion/CompanionHost";
 import { AgentActionToast } from "@/components/companion/AgentActionToast";
-import { useCompanionStore } from "@/store/useCompanionStore";
+
+function ViewLoadingSkeleton() {
+  return (
+    <div
+      aria-busy="true"
+      aria-label="Memuat tampilan"
+      className="mx-auto w-full max-w-5xl flex-1 space-y-4 px-4 py-6 sm:px-6"
+    >
+      <div className="skeleton-box h-10 w-56" />
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <div className="skeleton-box h-36 w-full" />
+        <div className="skeleton-box h-36 w-full" />
+      </div>
+      <div className="skeleton-box h-64 w-full" />
+    </div>
+  );
+}
+
+const ModeWorkspace = dynamic(
+  () =>
+    import("@/components/shell/ModeWorkspace").then((m) => m.ModeWorkspace),
+  { loading: () => <ViewLoadingSkeleton /> }
+);
+const UploadHub = dynamic(
+  () => import("@/components/ingest/UploadHub").then((m) => m.UploadHub),
+  { loading: () => <ViewLoadingSkeleton /> }
+);
+const SourceTab = dynamic(
+  () => import("@/components/modes/SourceTab").then((m) => m.SourceTab),
+  { loading: () => <ViewLoadingSkeleton /> }
+);
+const QuickCaptureTab = dynamic(
+  () =>
+    import("@/components/modes/QuickCaptureTab").then((m) => m.QuickCaptureTab),
+  { loading: () => <ViewLoadingSkeleton /> }
+);
+const StudyAnalytics = dynamic(
+  () =>
+    import("@/components/analytics/StudyAnalytics").then(
+      (m) => m.StudyAnalytics
+    ),
+  { loading: () => <ViewLoadingSkeleton /> }
+);
+const MakimaAiStudio = dynamic(
+  () =>
+    import("@/components/ai-studio/MakimaAiStudio").then(
+      (m) => m.MakimaAiStudio
+    ),
+  { loading: () => <ViewLoadingSkeleton /> }
+);
+const LandingShowcase = dynamic(
+  () =>
+    import("@/components/landing/LandingShowcase").then(
+      (m) => m.LandingShowcase
+    ),
+  { loading: () => <ViewLoadingSkeleton /> }
+);
+const SettingsStudio = dynamic(() =>
+  import("@/components/settings/SettingsStudio").then((m) => m.SettingsStudio)
+);
+const RankLadderModal = dynamic(() =>
+  import("@/components/common/RankLadderModal").then((m) => m.RankLadderModal)
+);
+const CommandPaletteModal = dynamic(() =>
+  import("@/components/common/CommandPaletteModal").then(
+    (m) => m.CommandPaletteModal
+  )
+);
+import {
+  ensureCompanionAudioAutoUnlock,
+  useCompanionStore,
+} from "@/store/useCompanionStore";
 import { getPlayerRankProgress } from "@/lib/gamification/ranks";
 import {
   ensureAudioUnlockListeners,
@@ -134,6 +197,10 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
   const [backlogBatchLimit, setBacklogBatchLimit] = useState<number | null>(null);
   const [tutorSidebarOpen, setTutorSidebarOpen] = useState(false);
   const [openTutorSignal, setOpenTutorSignal] = useState(0);
+  const [externalTutorPrompt, setExternalTutorPrompt] = useState<{
+    id: number;
+    text: string;
+  } | null>(null);
 
   const playerRank = useMemo(
     () => getPlayerRankProgress(gamification.xp),
@@ -150,6 +217,7 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
   useEffect(() => {
     void useSettingsStore.persist.rehydrate();
     ensureAudioUnlockListeners();
+    ensureCompanionAudioAutoUnlock();
   }, []);
 
   // Global keyboard shortcut 'Ctrl+K' / 'Cmd+K' & 'Z' for Zen Mode
@@ -484,6 +552,15 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
     setMateriSubTab("source");
     setActiveView("upload");
   };
+
+  const handleAskTutorFromMateri = useCallback((prompt: string) => {
+    const clean = prompt.trim();
+    if (!clean) return;
+    playTick();
+    setExternalTutorPrompt({ id: Date.now(), text: clean });
+    setActiveView("mode");
+    setOpenTutorSignal((n) => n + 1);
+  }, []);
 
   const handleSmartContinue = (
     target: QuickContinueTarget,
@@ -1009,8 +1086,8 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
                   <div className="truncate text-sm font-bold tracking-tight text-[var(--text-primary)] leading-tight">
                     AlbetLearn.ai
                   </div>
-                  <div className="font-mono text-[10px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
-                    STUDY RPG · v2.9
+                  <div className="text-[11px] font-medium text-[var(--text-muted)]">
+                    Ruang Belajar
                   </div>
                 </div>
               </button>
@@ -1122,8 +1199,8 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
 
         {/* Main Column */}
         <div className="flex min-w-0 flex-1 flex-col">
-          {/* Sticky Top HUD Bar (`h-14`, Clean Obsidian Bento, Max 5 Controls) */}
-          <header className="sticky top-0 z-40 flex h-14 min-w-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--surface-bg)] px-4 md:px-6">
+          {/* Sticky Top HUD Bar (Safe-area aware for notched mobile & PWA) */}
+          <header className="sticky top-0 z-40 flex min-h-14 min-w-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--surface-bg)] px-4 pt-[env(safe-area-inset-top)] md:px-6">
             {/* Left: Mobile/Zen Brand + Active Module Switcher */}
             <div className="flex min-w-0 flex-1 items-center gap-2">
               <button
@@ -1140,7 +1217,7 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
               </button>
 
               {modules.length > 0 ? (
-                <div className="relative flex min-w-0 w-full max-w-[185px] sm:max-w-[260px] items-center">
+                <div className="relative flex min-w-0 w-full sm:max-w-[260px] items-center">
                   <select
                     aria-label="Pilih Modul Aktif"
                     value={activeModule?.id ?? ""}
@@ -1169,7 +1246,7 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
               )}
             </div>
 
-            {/* Right: Max 5 Compact HUD Controls (Cari, Streak · XP, Pomodoro, Suara, Menu Akun) */}
+            {/* Right: Clean Responsive HUD (Mobile: Cari, Streak, Akun; Desktop+: +Pomodoro, Suara) */}
             <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
               {/* 1. Cari (Ctrl+K) */}
               <button
@@ -1190,7 +1267,7 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
                 </kbd>
               </button>
 
-              {/* 2. Streak · XP Capsule */}
+              {/* 2. Streak · XP Capsule (Compact Streak on narrow mobile so module title stays readable) */}
               <button
                 type="button"
                 data-testid="gamification-badges"
@@ -1206,12 +1283,16 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
                   <Flame className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   <span>{gamification.streakDays}</span>
                 </span>
-                <span className="text-[var(--border-strong)]">·</span>
-                <span>{gamification.xp.toLocaleString("id-ID")} XP</span>
+                <span className="hidden sm:inline text-[var(--border-strong)]">·</span>
+                <span className="hidden sm:inline">
+                  {gamification.xp.toLocaleString("id-ID")} XP
+                </span>
               </button>
 
-              {/* 3. Pomodoro Timer */}
-              <PomodoroPill />
+              {/* 3. Pomodoro Timer (Tablet/Desktop header; mobile uses uncluttered top bar) */}
+              <div className="hidden sm:block">
+                <PomodoroPill />
+              </div>
 
               {/* 4. Suara / Mute */}
               <button
@@ -1278,7 +1359,7 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
             id="main-content"
             tabIndex={-1}
             className={`flex flex-1 flex-col outline-none ${
-              !appearance.zenMode ? "pb-32 md:pb-12" : ""
+              !appearance.zenMode ? "pb-24 md:pb-12" : ""
             }`}
           >
             {activeView === "home" ? (
@@ -1365,6 +1446,7 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
                         key={`${activeModule.id}__${materiSourceQuery}`}
                         activeModule={activeModule}
                         initialQuery={materiSourceQuery}
+                        onAskTutor={handleAskTutorFromMateri}
                         onDataUpdated={() => refreshDatabase()}
                       />
                     ) : (
@@ -1378,6 +1460,7 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
                     {activeModule ? (
                       <QuickCaptureTab
                         activeModule={activeModule}
+                        onAskTutor={handleAskTutorFromMateri}
                         onDataUpdated={() => refreshDatabase()}
                       />
                     ) : (
@@ -1416,6 +1499,8 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
                 allModulesRecall={allModulesRecall}
                 backlogBatchLimit={backlogBatchLimit}
                 openTutorSignal={openTutorSignal}
+                externalTutorPrompt={externalTutorPrompt}
+                onExternalTutorPromptConsumed={() => setExternalTutorPrompt(null)}
                 onTutorOpenChange={setTutorSidebarOpen}
                 focusNodeId={focusNodeId}
                 initialQuizPracticeMode={quizLaunchPreset}
@@ -1459,17 +1544,15 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
           </button>
         )}
 
-        {/* Mobile Floating Pill Dock (< 768px): 5 Clean Touch Targets (>= 44x44px) */}
+        {/* Mobile Clean Labeled Bottom Navigation (< 768px): 5 Clear 44px+ Touch Targets with Labels */}
         {!appearance.zenMode && (
-          <div
-            className="no-print pointer-events-none fixed inset-x-0 bottom-4 z-40 flex justify-center px-4 md:hidden"
+          <nav
+            aria-label="Navigasi Utama Mobile"
+            data-testid="mobile-bottom-nav"
+            className="no-print fixed inset-x-0 bottom-0 z-40 border-t border-[var(--border-subtle)] bg-[var(--surface-panel)]/95 backdrop-blur-md md:hidden"
             style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
           >
-            <nav
-              aria-label="Navigasi Utama Mobile"
-              data-testid="mobile-bottom-nav"
-              className="mobile-pill-dock pointer-events-auto flex w-full max-w-[360px] items-center justify-between px-2.5 py-2"
-            >
+            <div className="mx-auto grid max-w-md grid-cols-5 px-1.5 py-1.5">
               {primaryNavItems.map((item) => {
                 const Icon = item.icon;
                 const isActive = activeView === item.id;
@@ -1478,48 +1561,58 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
                     key={item.id}
                     type="button"
                     aria-label={item.label}
-                    title={item.label}
                     aria-current={isActive ? "page" : undefined}
                     onClick={() => {
                       playTick();
                       if (item.id === "upload") setMateriSubTab("upload");
                       setActiveView(item.id);
                     }}
-                    className={`flex h-11 w-12 min-h-[44px] min-w-[44px] items-center justify-center rounded-full transition-colors ${
+                    className={`flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-xl px-1 py-1 transition-colors ${
                       isActive
-                        ? "bg-[var(--surface-hover)] text-[var(--text-primary)]"
+                        ? "bg-[var(--accent-soft)] text-[var(--highlight)]"
                         : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                     }`}
                   >
                     <Icon
-                      className="h-5 w-5 shrink-0"
-                      strokeWidth={isActive ? 2.2 : 1.85}
+                      className="h-[18px] w-[18px] shrink-0"
+                      strokeWidth={isActive ? 2.2 : 1.8}
                       aria-hidden="true"
                     />
+                    <span
+                      className={`max-w-full truncate text-[10px] leading-tight ${
+                        isActive ? "font-semibold" : "font-medium"
+                      }`}
+                    >
+                      {item.label}
+                    </span>
                   </button>
                 );
               })}
-            </nav>
-          </div>
+            </div>
+          </nav>
         )}
 
-        {/* Settings Studio Slide-Over (4 Tabs, Auto-Save) */}
-        <SettingsStudio
-          open={settingsOpen}
-          activeTab={settingsTab}
-          onTabChange={setSettingsTab}
-          onDataChanged={() => refreshDatabase()}
-          onClose={() => setSettingsOpen(false)}
-        />
-        <RankLadderModal
-          open={rankLadderOpen}
-          xp={gamification.xp}
-          level={gamification.level}
-          streakDays={gamification.streakDays}
-          streakFreezes={gamification.streakFreezes}
-          earnedBadgesCount={(gamification.earnedBadges ?? []).length}
-          onClose={() => setRankLadderOpen(false)}
-        />
+        {/* Settings Studio Slide-Over (mounted lazily only when open) */}
+        {settingsOpen && (
+          <SettingsStudio
+            open={settingsOpen}
+            activeTab={settingsTab}
+            onTabChange={setSettingsTab}
+            onDataChanged={() => refreshDatabase()}
+            onClose={() => setSettingsOpen(false)}
+          />
+        )}
+        {rankLadderOpen && (
+          <RankLadderModal
+            open={rankLadderOpen}
+            xp={gamification.xp}
+            level={gamification.level}
+            streakDays={gamification.streakDays}
+            streakFreezes={gamification.streakFreezes}
+            earnedBadgesCount={(gamification.earnedBadges ?? []).length}
+            onClose={() => setRankLadderOpen(false)}
+          />
+        )}
         {commandPaletteOpen && (
           <CommandPaletteModal
             open={commandPaletteOpen}

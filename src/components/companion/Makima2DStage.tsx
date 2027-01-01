@@ -37,7 +37,7 @@ import {
   X,
 } from "lucide-react";
 import {
-  makimaTelemetryChannel,
+  unlockCompanionAudioForMobile,
   useCompanionStore,
 } from "@/store/useCompanionStore";
 import {
@@ -68,7 +68,6 @@ import {
 import {
   computeAngerStageForPatience,
   computeTouchAnnoyanceDelta,
-  getDebugTouchZoneBoxes,
   resolveCalibratedTouchZone,
   type CalibratedTouchHit,
 } from "@/lib/companion/touchZones";
@@ -81,10 +80,7 @@ import { captureLiveScreenContext } from "@/lib/companion/screenContext";
 import { VoiceStatusPill } from "@/components/companion/VoiceStatusPill";
 import { useMakimaIdleChoreographer } from "@/lib/companion/useMakimaIdleChoreographer";
 import { useVoiceCallMic } from "@/lib/companion/useVoiceCallMic";
-import type {
-  BodyTouchImpulse,
-  CompanionTelemetrySnapshot,
-} from "@/lib/companion/motionPhysics";
+import type { BodyTouchImpulse } from "@/lib/companion/motionPhysics";
 import { playFlip, playTick } from "@/lib/audio/soundEngine";
 
 const CHAT_BOX_STORAGE_KEY = "albetlearn_makima_chat_box_v1";
@@ -144,8 +140,6 @@ export function Makima2DStage({
     yapSpeed,
     lastTouchedZone,
     lastZoneTouchCount,
-    debugTelemetryEnabled,
-    debugWireframeEnabled,
     activeKineticGesture,
     motionMaskEnabled,
     defringeRimEnabled,
@@ -222,7 +216,6 @@ export function Makima2DStage({
   const touchRippleTimerRef = useRef<number | null>(null);
   const glowAuraRef = useRef<HTMLDivElement>(null);
   const soundRingRef = useRef<HTMLDivElement>(null);
-  const telemetryHudRef = useRef<HTMLDivElement>(null);
 
   const [manifest, setManifest] = useState<MakimaManifest>(FALLBACK_MANIFEST);
   const [viewport, setViewport] = useState({ width: 1440, height: 900 });
@@ -280,7 +273,15 @@ export function Makima2DStage({
   const effectiveReducedMotion = reducedMotion || osReducedMotion;
 
   const [chatInput, setChatInput] = useState("");
+  const [mobileSettingsOpen, setMobileSettingsOpen] = useState(false);
+  const [mobileDockDimmed, setMobileDockDimmed] = useState(false);
+  const [mobileDockActivityTick, setMobileDockActivityTick] = useState(0);
   const [isResizing, setIsResizing] = useState(false);
+
+  const bumpMobileDockActivity = useCallback(() => {
+    setMobileDockDimmed(false);
+    setMobileDockActivityTick((t) => t + 1);
+  }, []);
   const resizeStartRef = useRef<{
     clientX: number;
     clientY: number;
@@ -364,16 +365,18 @@ export function Makima2DStage({
     []
   );
 
-  // Track viewport size cleanly & auto-clamp on resize + respect OS prefers-reduced-motion
+  // Track viewport size cleanly (including mobile visualViewport for iOS/Android soft keyboards!)
   useEffect(() => {
     const syncViewport = () => {
+      const vv = window.visualViewport;
       setViewport({
-        width: window.innerWidth,
-        height: window.innerHeight,
+        width: Math.round(vv?.width ?? window.innerWidth),
+        height: Math.round(vv?.height ?? window.innerHeight),
       });
     };
     syncViewport();
     window.addEventListener("resize", syncViewport);
+    window.visualViewport?.addEventListener("resize", syncViewport);
 
     const mq =
       typeof window.matchMedia === "function"
@@ -387,6 +390,7 @@ export function Makima2DStage({
 
     return () => {
       window.removeEventListener("resize", syncViewport);
+      window.visualViewport?.removeEventListener("resize", syncViewport);
       mq?.removeEventListener?.("change", syncMotionPref);
     };
   }, []);
@@ -415,8 +419,75 @@ export function Makima2DStage({
     pauseWhenChatOpen: true,
   });
 
+  // Mobile Auto-Fade / Auto-Hide: gently dims into background after 1.8s idle
+  // and disappears completely after 3.6s so Makima's silhouette stays 100% unobstructed.
+  useEffect(() => {
+    const mobileActive = viewport.width < 768;
+    if (
+      !mobileActive ||
+      (!mobileControlsOpen && !mobileSettingsOpen && !voiceCallActive)
+    ) {
+      return;
+    }
+
+    if (mobileSettingsOpen) {
+      const closeTimer = window.setTimeout(() => {
+        setMobileSettingsOpen(false);
+        setMobileDockDimmed(true);
+      }, 7000);
+      const onOutsidePointerDown = (ev: PointerEvent) => {
+        const target = ev.target as Node | null;
+        if (
+          target &&
+          (pillRef.current?.contains(target) ||
+            anchorRef.current?.contains(target))
+        ) {
+          return;
+        }
+        setMobileSettingsOpen(false);
+        setMobileDockDimmed(false);
+        if (!voiceCallActive) {
+          setMobileControlsOpen(false);
+        }
+      };
+      window.addEventListener("pointerdown", onOutsidePointerDown, {
+        capture: true,
+        passive: true,
+      });
+      return () => {
+        window.clearTimeout(closeTimer);
+        window.removeEventListener("pointerdown", onOutsidePointerDown, {
+          capture: true,
+        });
+      };
+    }
+
+    const dimTimer = window.setTimeout(() => {
+      setMobileDockDimmed(true);
+    }, 1800);
+
+    const hideTimer = !voiceCallActive
+      ? window.setTimeout(() => {
+          setMobileControlsOpen(false);
+          setMobileDockDimmed(false);
+        }, 3600)
+      : null;
+
+    return () => {
+      window.clearTimeout(dimTimer);
+      if (hideTimer !== null) window.clearTimeout(hideTimer);
+    };
+  }, [
+    viewport.width,
+    mobileControlsOpen,
+    mobileSettingsOpen,
+    voiceCallActive,
+    mobileDockActivityTick,
+  ]);
+
   // Measure Hover Control Pill width whenever visible so left/right viewport clamp is exact
-  const showControlsNow = hovered || mobileControlsOpen;
+  const showControlsNow =
+    hovered || mobileControlsOpen || mobileSettingsOpen || voiceCallActive;
   useEffect(() => {
     if (!showControlsNow) return;
     const el = pillRef.current;
@@ -432,7 +503,7 @@ export function Makima2DStage({
       return () => ro.disconnect();
     }
     return undefined;
-  }, [showControlsNow, chatOpen, viewport.width]);
+  }, [showControlsNow, chatOpen, mobileSettingsOpen, voiceCallActive, viewport.width]);
 
   const handleEnterHover = useCallback(() => {
     if (hoverLeaveTimerRef.current) {
@@ -513,11 +584,15 @@ export function Makima2DStage({
 
   const {
     isListening,
+    isTranscribing,
     isEchoGuarding,
     liveTranscript,
+    micLevel,
+    voiceEngine,
     callError,
     toggleVoiceCall: handleToggleVoiceCall,
     toggleMic: handleToggleMic,
+    commitNow: handleCommitVoiceNow,
     bargeIn: handleBargeIn,
   } = useVoiceCallMic({
     ownerId: "makima-stage",
@@ -527,40 +602,6 @@ export function Makima2DStage({
       "Halo… aku sudah tersambung. Katakan saja apa yang sedang kamu pikirkan, aku mendengarkan.",
     onBeforeSendTranscript: clearStageChatInput,
   });
-
-  const handleTelemetryFrame = useCallback((snap: CompanionTelemetrySnapshot) => {
-    makimaTelemetryChannel.pose = snap.pose;
-    makimaTelemetryChannel.breathPhase = snap.breathPhase;
-    makimaTelemetryChannel.headSpringX = snap.headSpringX;
-    makimaTelemetryChannel.headSpringY = snap.headSpringY;
-    makimaTelemetryChannel.hairLagX = snap.hairLagX;
-    makimaTelemetryChannel.hairLagY = snap.hairLagY;
-    makimaTelemetryChannel.blinkState = snap.blinkState;
-    makimaTelemetryChannel.swapType = snap.swapType;
-    makimaTelemetryChannel.fps = snap.fps;
-    makimaTelemetryChannel.meshTier = snap.meshTier ?? "40x52";
-    makimaTelemetryChannel.activeGesture = snap.activeGesture ?? null;
-    makimaTelemetryChannel.viseme = snap.viseme ?? "closed";
-    makimaTelemetryChannel.voiceBands = snap.voiceBands ?? {
-      low: 0,
-      mid: 0,
-      high: 0,
-    };
-    makimaTelemetryChannel.lastZone = snap.lastZone ?? "none";
-    makimaTelemetryChannel.zoneCount = snap.zoneCount ?? 0;
-    makimaTelemetryChannel.angerStage = snap.angerStage ?? 0;
-    makimaTelemetryChannel.annoyance = snap.annoyance ?? 0;
-
-    if (telemetryHudRef.current) {
-      const vb = snap.voiceBands ?? { low: 0, mid: 0, high: 0 };
-      telemetryHudRef.current.textContent =
-        `${snap.fps}fps | ${snap.meshTier ?? "40x52"} | pose:${snap.pose} | ` +
-        `gest:${snap.activeGesture ?? "idle"} | vis:${snap.viseme ?? "closed"} ` +
-        `[${vb.low.toFixed(2)}/${vb.mid.toFixed(2)}/${vb.high.toFixed(2)}] | ` +
-        `z:${snap.lastZone ?? "none"}(${snap.zoneCount ?? 0}) | S${snap.angerStage ?? 0}(${snap.annoyance ?? 0}%) | ` +
-        `hair:${snap.hairLagX.toFixed(2)},${snap.hairLagY.toFixed(2)}`;
-    }
-  }, []);
 
   const handleGlowFrame = useCallback((cssRgba: string) => {
     if (glowAuraRef.current) {
@@ -743,9 +784,13 @@ export function Makima2DStage({
   );
   const bubbleOffsetX = safeBubbleLeft - computedLeft;
   const bubbleOffsetY = safeBubbleTop - computedTop;
-  // Guaranteed safe viewport clamping for minimalist 3-button Hover Control Pill
-  const maxPillWidth = Math.max(156, viewport.width - leftSafePadding - 16);
-  const effectivePillWidth = Math.min(maxPillWidth, Math.max(156, measuredPillWidth));
+  // Guaranteed safe viewport clamping for compact Hover / Mobile Control Pill
+  const minPillWidth = isMobile ? 108 : 156;
+  const maxPillWidth = Math.max(minPillWidth, viewport.width - leftSafePadding - 16);
+  const effectivePillWidth = Math.min(
+    maxPillWidth,
+    Math.max(minPillWidth, measuredPillWidth)
+  );
   const rawPillScreenLeft = computedLeft + (charWidth - effectivePillWidth) / 2;
   const clampedPillScreenLeft = Math.max(
     leftSafePadding,
@@ -803,14 +848,15 @@ export function Makima2DStage({
     )
   );
 
-  // Prevent chat box from burying Makima's face on both mobile AND desktop:
-  // - Mobile: dock Makima cleanly peeking right above chat top-right edge.
+  const effectiveChatOpen = !isMobile && chatOpen;
+
+  // Prevent chat box from burying Makima's face on desktop:
+  // - Mobile: chat drawer is hidden so Makima stays neatly positioned where the user placed her.
   // - Desktop: if chat overlaps Makima's face zone, smoothly shift Makima beside the chat box so her expressions stay visible!
   const charCenterX = computedLeft + charWidth / 2;
   const charHeadY = computedTop + charHeight * 0.28;
   const desktopChatCoversFace =
-    !isMobile &&
-    chatOpen &&
+    effectiveChatOpen &&
     charCenterX >= resolvedChatX - 18 &&
     charCenterX <= resolvedChatX + resolvedChatW + 18 &&
     charHeadY >= resolvedChatY - 12 &&
@@ -821,22 +867,10 @@ export function Makima2DStage({
       ? resolvedChatX + resolvedChatW + 10
       : Math.max(leftSafePadding, resolvedChatX - charWidth - 10);
 
-  const activeCharLeft =
-    isMobile && chatOpen
-      ? Math.max(
-          8,
-          Math.min(
-            viewport.width - charWidth - 8,
-            resolvedChatX + resolvedChatW - charWidth - 8
-          )
-        )
-      : desktopChatCoversFace
-        ? desktopSafeSideLeft
-        : computedLeft;
-  const activeCharTop =
-    isMobile && chatOpen
-      ? Math.max(58, resolvedChatY - charHeight + 22)
-      : computedTop;
+  const activeCharLeft = desktopChatCoversFace
+    ? desktopSafeSideLeft
+    : computedLeft;
+  const activeCharTop = computedTop;
 
   const liveMoodLabel = getMoodDisplayLabel(
     emotion,
@@ -1064,7 +1098,11 @@ export function Makima2DStage({
 
   const handleTriggerReadScreen = () => {
     playTick();
-    if (!chatOpen) setChatOpen(true);
+    if (isMobile) {
+      setMobileSettingsOpen(false);
+    } else if (!chatOpen) {
+      setChatOpen(true);
+    }
     const snap = captureLiveScreenContext(
       `${activeView}${activeMode ? ` · ${activeMode}` : ""}`
     );
@@ -1206,7 +1244,16 @@ export function Makima2DStage({
     }
 
     if (isMobile) {
-      setMobileControlsOpen((prev) => !prev);
+      setMobileControlsOpen((prev) => {
+        const next = !prev;
+        if (!next) {
+          setMobileSettingsOpen(false);
+          setMobileDockDimmed(false);
+        } else {
+          bumpMobileDockActivity();
+        }
+        return next;
+      });
     }
 
     playTick();
@@ -1245,7 +1292,13 @@ export function Makima2DStage({
           onClick={() => {
             playTick();
             setMinimized(false);
-            if (!zenMode) setChatOpen(true);
+            if (isMobile) {
+              setMobileControlsOpen(true);
+              setMobileSettingsOpen(false);
+              bumpMobileDockActivity();
+            } else if (!zenMode) {
+              setChatOpen(true);
+            }
           }}
           style={{
             right: isMobile ? (viewport.width >= 480 ? 16 : 10) : 16,
@@ -1289,9 +1342,9 @@ export function Makima2DStage({
         reducedMotion={effectiveReducedMotion}
       />
 
-      {/* Movable & Resizable Obsidian Bento Chat Window (z-50: always crisp & interactive, never overlapped!) */}
+      {/* Movable & Resizable Obsidian Bento Chat Window (Desktop only — hidden on mobile for clean unobtrusive stage!) */}
       <AnimatePresence>
-        {chatOpen && (
+        {effectiveChatOpen && (
           <motion.section
             key="makima-chat-drawer"
             data-testid="makima-chat-drawer"
@@ -1382,9 +1435,7 @@ export function Makima2DStage({
                   ) : (
                     <Phone className="h-3 w-3 shrink-0" aria-hidden="true" />
                   )}
-                  {resolvedChatW >= 360 && (
-                    <span>{voiceCallActive ? "Tutup" : "Telepon"}</span>
-                  )}
+                  <span>{voiceCallActive ? "Tutup" : "Telepon"}</span>
                 </button>
                 <button
                   type="button"
@@ -1436,13 +1487,17 @@ export function Makima2DStage({
                       className={`h-2 w-2 shrink-0 rounded-full ${
                         isListening
                           ? "animate-ping bg-emerald-400"
+                          : isTranscribing || isThinking
+                          ? "animate-pulse bg-amber-400"
                           : isSpeaking || isAudioPlaying
                           ? "animate-pulse bg-[#38BDF8]"
                           : "bg-amber-400"
                       }`}
                     />
                     <span className="truncate font-semibold text-emerald-200">
-                      {isListening
+                      {isTranscribing
+                        ? "Mengirim suaramu ke AI…"
+                        : isListening
                         ? liveTranscript || "Mendengarkan suaramu…"
                         : isThinking
                         ? "Makima merespons…"
@@ -1452,12 +1507,41 @@ export function Makima2DStage({
                         ? "Menyiapkan mikrofon…"
                         : "Telepon tersambung"}
                     </span>
+                    {isListening && (
+                      <span
+                        aria-hidden="true"
+                        className="inline-flex h-3.5 items-end gap-0.5 shrink-0"
+                      >
+                        {[0.35, 0.75, 1.0, 0.6].map((mul, idx) => (
+                          <span
+                            key={idx}
+                            style={{
+                              height: `${Math.max(
+                                25,
+                                Math.min(100, Math.round((0.2 + micLevel * 0.95) * mul * 100))
+                              )}%`,
+                            }}
+                            className="w-0.5 rounded-full bg-emerald-400 transition-[height] duration-75"
+                          />
+                        ))}
+                      </span>
+                    )}
                   </div>
                   <div className="flex shrink-0 items-center gap-1.5">
                     <span className="font-mono text-[10px] tabular-nums text-emerald-300/90">
                       {formattedCallTimer}
                     </span>
-                    {(isSpeaking || isAudioPlaying) && (
+                    {isListening && (
+                      <button
+                        type="button"
+                        data-testid="makima-voice-commit-btn"
+                        onClick={handleCommitVoiceNow}
+                        className="rounded-md border border-emerald-400/50 bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold text-emerald-200 hover:bg-emerald-500/30"
+                      >
+                        Kirim
+                      </button>
+                    )}
+                    {(isSpeaking || isAudioPlaying || isThinking) && (
                       <button
                         type="button"
                         onClick={handleBargeIn}
@@ -1470,28 +1554,34 @@ export function Makima2DStage({
                 </div>
 
                 {/* Live Phone Emotional Interaction Strip — interact with Makima's emotions mid-call! */}
-                <div className="flex flex-wrap items-center gap-1">
-                  {(
-                    [
-                      { id: "happy", label: "Sapa" },
-                      { id: "tease", label: "Goda" },
-                      { id: "cute_cheek", label: "Semangati" },
-                      { id: "proud", label: "Puji" },
-                    ] as const
-                  ).map((btn) => (
-                    <button
-                      key={btn.id}
-                      type="button"
-                      data-testid={`call-emotion-${btn.id}`}
-                      onClick={() => {
-                        playTick();
-                        void expressEmotion(btn.id, { speak: true });
-                      }}
-                      className="rounded-md border border-emerald-400/25 bg-[var(--surface-bg)]/80 px-2 py-0.5 text-[10px] font-semibold text-[var(--text-secondary)] transition-colors hover:border-emerald-400/60 hover:text-[var(--text-primary)]"
-                    >
-                      {btn.label}
-                    </button>
-                  ))}
+                <div className="flex flex-wrap items-center justify-between gap-1">
+                  <div className="flex flex-wrap items-center gap-1">
+                    {(
+                      [
+                        { id: "happy", label: "Sapa" },
+                        { id: "tease", label: "Goda" },
+                        { id: "cute_cheek", label: "Semangati" },
+                        { id: "proud", label: "Puji" },
+                      ] as const
+                    ).map((btn) => (
+                      <button
+                        key={btn.id}
+                        type="button"
+                        data-testid={`call-emotion-${btn.id}`}
+                        onClick={() => {
+                          unlockCompanionAudioForMobile();
+                          playTick();
+                          void expressEmotion(btn.id, { speak: true });
+                        }}
+                        className="rounded-md border border-emerald-400/25 bg-[var(--surface-bg)]/80 px-2 py-0.5 text-[10px] font-semibold text-[var(--text-secondary)] transition-colors hover:border-emerald-400/60 hover:text-[var(--text-primary)]"
+                      >
+                        {btn.label}
+                      </button>
+                    ))}
+                  </div>
+                  <span className="font-mono text-[9px] text-emerald-300/75">
+                    {voiceEngine === "cloud_vad" ? "HD Mobile Voice" : "Live Speech"}
+                  </span>
                 </div>
               </div>
             )}
@@ -1803,6 +1893,7 @@ export function Makima2DStage({
               onSubmit={(e) => {
                 e.preventDefault();
                 if (!chatInput.trim()) return;
+                unlockCompanionAudioForMobile();
                 const txt = chatInput;
                 setChatInput("");
                 void sendChat(txt, {
@@ -1904,7 +1995,7 @@ export function Makima2DStage({
       >
         {/* Smart Speech Bubble — strictly avoids page header (top >= 116px), breadcrumbs & podcast controls */}
         <AnimatePresence mode="wait">
-          {!chatOpen && !isPodcastPlaying && bubbleVisible && currentBubble && (
+          {!effectiveChatOpen && !isPodcastPlaying && bubbleVisible && currentBubble && (
             <motion.div
               key={currentBubble}
               data-testid="makima-speech-bubble"
@@ -2063,8 +2154,8 @@ export function Makima2DStage({
           }}
           className="pointer-events-auto relative h-full w-full cursor-grab active:cursor-grabbing"
         >
-          {/* Direct Drag-to-Resize Corner Handle (freely scales from 45% all the way to full screen!) */}
-          {(showControls || isResizing) && (
+          {/* Direct Drag-to-Resize Corner Handle (Desktop only — mobile uses clean presets inside docked menu) */}
+          {!isMobile && (showControls || isResizing) && (
             <button
               type="button"
               data-testid="makima-resize-handle"
@@ -2122,51 +2213,7 @@ export function Makima2DStage({
             onActiveFrameChange={handleActiveFrameChange}
             onGlowColorFrame={handleGlowFrame}
             onAudioLevelFrame={handleAudioLevelFrame}
-            onTelemetryFrame={
-              debugTelemetryEnabled ? handleTelemetryFrame : undefined
-            }
           />
-
-          {debugTelemetryEnabled && (
-            <div
-              ref={telemetryHudRef}
-              data-testid="makima-debug-telemetry"
-              className={`pointer-events-none absolute -top-7 z-30 max-w-[calc(100vw-24px)] truncate whitespace-nowrap rounded-lg border border-[#38BDF8]/40 bg-[#060D1F]/90 px-2 py-0.5 font-mono text-[9px] font-semibold text-[#38BDF8] shadow-lg backdrop-blur-md ${
-                isOnRightHalf ? "right-0" : "left-0"
-              }`}
-            >
-              pose:{activeVisualPose} | telemetry ready
-            </div>
-          )}
-
-          {debugWireframeEnabled && (
-            <div
-              data-testid="makima-touch-wireframe"
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0 z-30"
-            >
-              {getDebugTouchZoneBoxes(activeVisualPose).map((box, idx) => (
-                <div
-                  key={`${box.id}-${idx}`}
-                  style={{
-                    left: `${box.leftPct}%`,
-                    top: `${box.topPct}%`,
-                    width: `${box.widthPct}%`,
-                    height: `${box.heightPct}%`,
-                  }}
-                  className={`absolute border border-dashed ${
-                    box.isHandOverride
-                      ? "border-amber-400/90 bg-amber-400/10"
-                      : "border-[#38BDF8]/75 bg-[#38BDF8]/5"
-                  }`}
-                >
-                  <span className="bg-[#060D1F]/80 px-0.5 font-mono text-[7px] font-bold text-slate-200">
-                    {box.id}
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
 
           {/* Textless Touch Ripple & Expressive SVG Emotion Aura FX */}
           <MakimaTouchEmotionFx
@@ -2183,95 +2230,338 @@ export function Makima2DStage({
           />
         </div>
 
-        {/* Minimalist 3-Control Hover Pill (Ngobrol, Suara, Lipat — never clutters screen!) */}
+        {/* Character-Attached Control Dock (positioned cleanly BELOW character feet so silhouette stays 100% unobstructed; auto-dims & fades away when idle on mobile) */}
         <AnimatePresence>
-          {showControls && (
+          {(showControls || (isMobile && (voiceCallActive || mobileSettingsOpen))) && (
             <motion.div
               ref={pillRef}
               data-testid="makima-mini-controls"
-              initial={{ opacity: 0, y: 6, scale: 0.94 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 4, scale: 0.94 }}
-              transition={{ duration: reducedMotion ? 0 : 0.14 }}
+              initial={{ opacity: 0, y: 4, scale: 0.94 }}
+              animate={{
+                opacity:
+                  isMobile && mobileDockDimmed && !mobileSettingsOpen
+                    ? voiceCallActive
+                      ? 0.42
+                      : 0.28
+                    : 1,
+                y: 0,
+                scale: 1,
+              }}
+              exit={{ opacity: 0, y: 3, scale: 0.94 }}
+              transition={{
+                duration: reducedMotion ? 0 : mobileDockDimmed ? 0.45 : 0.16,
+              }}
               onMouseEnter={handleEnterHover}
               onMouseLeave={handleLeaveHover}
+              onPointerDown={isMobile ? bumpMobileDockActivity : undefined}
               style={{
                 left: pillOffsetX,
+                top: isMobile ? "calc(100% + 4px)" : "calc(100% + 2px)",
                 maxWidth: maxPillWidth,
               }}
-              className="pointer-events-auto absolute -bottom-2 z-50 flex items-center justify-center gap-1 whitespace-nowrap rounded-full border border-[var(--border-strong)] bg-[var(--surface-panel)]/95 px-2 py-1 shadow-xl backdrop-blur-md"
+              className="pointer-events-auto absolute z-50 flex flex-col items-center gap-1.5"
               onClick={(e) => e.stopPropagation()}
             >
-              <button
-                type="button"
-                data-testid="makima-chat-toggle-btn"
-                onClick={() => {
-                  playTick();
-                  setChatOpen(!chatOpen);
-                }}
-                className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-bg)] px-2.5 py-0.5 text-[10px] font-semibold text-[var(--accent-fg)] transition-opacity hover:opacity-90"
-              >
-                <MessageSquare className="h-2.5 w-2.5" aria-hidden="true" />
-                <span>{chatOpen ? "Tutup" : "Ngobrol"}</span>
-              </button>
+              {/* Mobile Quick-Settings Popover neatly floating above the dock (never covers face) */}
+              <AnimatePresence>
+                {isMobile && mobileSettingsOpen && (
+                  <motion.div
+                    data-testid="makima-mobile-quick-settings"
+                    initial={{ opacity: 0, y: 6, scale: 0.96 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: 4, scale: 0.96 }}
+                    transition={{ duration: reducedMotion ? 0 : 0.14 }}
+                    style={{ bottom: "calc(100% + 6px)" }}
+                    className="absolute w-[196px] rounded-2xl border border-white/15 bg-[var(--surface-panel)]/88 p-2 text-[var(--text-primary)] shadow-2xl backdrop-blur-xl"
+                  >
+                    <div className="mb-1.5 flex items-center justify-between px-0.5">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                        Atur {MAKIMA_NAME}
+                      </span>
+                      <span className="rounded-full bg-white/5 px-1.5 py-0.5 font-mono text-[9px] text-[var(--text-muted)]">
+                        {effectiveScalePct}%
+                      </span>
+                    </div>
 
-              <button
-                type="button"
-                data-testid="makima-voice-toggle-btn"
-                onClick={() => {
-                  playTick();
-                  toggleMute();
-                }}
-                aria-label={
-                  isMuted ? "Nyalakan suara Makima" : "Bisukan suara Makima"
-                }
-                title={isMuted ? "Suara Makima Bisu" : "Bisukan Suara Makima"}
-                className={`rounded-full p-1 transition-colors ${
-                  isMuted
-                    ? "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                    : "text-[var(--highlight)] hover:bg-[var(--surface-hover)]"
+                    {/* Clean 3-preset Character Size Selector */}
+                    <div className="mb-1.5 grid grid-cols-3 gap-0.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)]/80 p-0.5">
+                      {[
+                        { label: "Kecil", pct: 75 },
+                        { label: "Normal", pct: 100 },
+                        { label: "Besar", pct: 130 },
+                      ].map((preset) => {
+                        const active =
+                          Math.abs(effectiveScalePct - preset.pct) <= 12;
+                        return (
+                          <button
+                            key={preset.label}
+                            type="button"
+                            onClick={() => {
+                              playTick();
+                              bumpMobileDockActivity();
+                              setScalePercent(preset.pct);
+                            }}
+                            className={`rounded-lg py-1 text-[10px] font-semibold transition-colors ${
+                              active
+                                ? "bg-[var(--accent-bg)] text-[var(--accent-fg)]"
+                                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                            }`}
+                          >
+                            {preset.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {/* Compact Utility Actions */}
+                    <div className="flex flex-col gap-1">
+                      <button
+                        type="button"
+                        onClick={handleTriggerReadScreen}
+                        className="flex w-full items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)]/85 px-2.5 py-1.5 text-left text-[11px] font-semibold text-[var(--text-primary)] transition-colors hover:border-[var(--highlight)]"
+                      >
+                        <Eye className="h-3.5 w-3.5 shrink-0 text-[var(--highlight)]" aria-hidden="true" />
+                        <span>Baca Layar Ini</span>
+                      </button>
+
+                      {onOpenSettings && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playTick();
+                            setMobileSettingsOpen(false);
+                            setMobileControlsOpen(false);
+                            onOpenSettings();
+                          }}
+                          className="flex w-full items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)]/85 px-2.5 py-1.5 text-left text-[11px] font-semibold text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                        >
+                          <Settings className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                          <span>Pengaturan Lengkap</span>
+                        </button>
+                      )}
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+
+              {/* Main Whisper-Light Compact Dock Pill */}
+              <div
+                className={`flex items-center justify-center whitespace-nowrap rounded-full backdrop-blur-md transition-colors ${
+                  isMobile
+                    ? "gap-0.5 border border-white/12 bg-[var(--surface-panel)]/70 px-1 py-0.5 shadow-lg"
+                    : "gap-1 border border-[var(--border-strong)] bg-[var(--surface-panel)]/92 px-2 py-1 shadow-xl"
                 }`}
               >
-                {isMuted ? (
-                  <VolumeX className="h-3 w-3" aria-hidden="true" />
+                {isMobile ? (
+                  <>
+                    <button
+                      type="button"
+                      data-testid="makima-call-toggle-btn"
+                      onClick={() => {
+                        playTick();
+                        bumpMobileDockActivity();
+                        setMobileSettingsOpen(false);
+                        handleToggleVoiceCall();
+                      }}
+                      aria-label={
+                        voiceCallActive
+                          ? "Akhiri telepon Makima"
+                          : "Telepon Makima"
+                      }
+                      title={voiceCallActive ? "Akhiri Telepon" : "Telepon"}
+                      className={`flex h-6 w-6 items-center justify-center rounded-full transition-colors ${
+                        voiceCallActive
+                          ? "bg-[var(--status-danger)] text-white"
+                          : "text-[var(--status-ok)] hover:bg-white/10"
+                      }`}
+                    >
+                      {voiceCallActive ? (
+                        <PhoneOff className="h-3 w-3 shrink-0" aria-hidden="true" />
+                      ) : (
+                        <Phone className="h-3 w-3 shrink-0" aria-hidden="true" />
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      data-testid="makima-voice-toggle-btn"
+                      onClick={() => {
+                        playTick();
+                        bumpMobileDockActivity();
+                        toggleMute();
+                      }}
+                      aria-label={
+                        isMuted ? "Nyalakan suara Makima" : "Bisukan suara Makima"
+                      }
+                      title={isMuted ? "Suara Makima Bisu" : "Bisukan Suara Makima"}
+                      className={`flex h-6 w-6 items-center justify-center rounded-full transition-colors ${
+                        isMuted
+                          ? "text-[var(--text-muted)] hover:bg-white/10 hover:text-[var(--text-primary)]"
+                          : "text-[var(--highlight)] hover:bg-white/10"
+                      }`}
+                    >
+                      {isMuted ? (
+                        <VolumeX className="h-3 w-3" aria-hidden="true" />
+                      ) : (
+                        <Volume2 className="h-3 w-3" aria-hidden="true" />
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      data-testid="makima-mobile-settings-btn"
+                      onClick={() => {
+                        playTick();
+                        bumpMobileDockActivity();
+                        setMobileSettingsOpen((prev) => !prev);
+                      }}
+                      aria-label="Pengaturan cepat Makima"
+                      title="Atur karakter & fitur"
+                      className={`flex h-6 w-6 items-center justify-center rounded-full transition-colors ${
+                        mobileSettingsOpen
+                          ? "bg-[var(--accent-bg)] text-[var(--accent-fg)]"
+                          : "text-[var(--text-secondary)] hover:bg-white/10 hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      <Settings className="h-3 w-3" aria-hidden="true" />
+                    </button>
+
+                    <button
+                      type="button"
+                      data-testid="makima-minimize-btn"
+                      onClick={() => {
+                        playTick();
+                        setMobileSettingsOpen(false);
+                        setMobileControlsOpen(false);
+                        setMobileDockDimmed(false);
+                        setMinimized(true);
+                      }}
+                      aria-label="Kecilkan Makima"
+                      title="Lipat ke sudut"
+                      className="flex h-6 w-6 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-white/10 hover:text-[var(--text-primary)]"
+                    >
+                      <Minimize2 className="h-3 w-3" aria-hidden="true" />
+                    </button>
+                  </>
                 ) : (
-                  <Volume2 className="h-3 w-3" aria-hidden="true" />
+                  <>
+                    <button
+                      type="button"
+                      data-testid="makima-chat-toggle-btn"
+                      onClick={() => {
+                        playTick();
+                        setChatOpen(!chatOpen);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-bg)] px-2.5 py-0.5 text-[10px] font-semibold text-[var(--accent-fg)] transition-opacity hover:opacity-90"
+                    >
+                      <MessageSquare className="h-2.5 w-2.5" aria-hidden="true" />
+                      <span>{chatOpen ? "Tutup" : "Ngobrol"}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      data-testid="makima-voice-toggle-btn"
+                      onClick={() => {
+                        playTick();
+                        toggleMute();
+                      }}
+                      aria-label={
+                        isMuted ? "Nyalakan suara Makima" : "Bisukan suara Makima"
+                      }
+                      title={isMuted ? "Suara Makima Bisu" : "Bisukan Suara Makima"}
+                      className={`rounded-full p-1 transition-colors ${
+                        isMuted
+                          ? "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                          : "text-[var(--highlight)] hover:bg-[var(--surface-hover)]"
+                      }`}
+                    >
+                      {isMuted ? (
+                        <VolumeX className="h-3 w-3" aria-hidden="true" />
+                      ) : (
+                        <Volume2 className="h-3 w-3" aria-hidden="true" />
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      data-testid="makima-fullscreen-toggle-btn"
+                      onClick={() => {
+                        playTick();
+                        setScalePercent(isNearFullScreen ? 100 : maxScalePct);
+                      }}
+                      aria-label={
+                        isNearFullScreen
+                          ? "Kembalikan ukuran normal Makima"
+                          : "Perbesar Makima penuh layar"
+                      }
+                      title={
+                        isNearFullScreen ? "Ukuran Normal (100%)" : "Penuh Layar"
+                      }
+                      className="rounded-full p-1 text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--highlight)]"
+                    >
+                      <Maximize2 className="h-3 w-3" aria-hidden="true" />
+                    </button>
+
+                    <button
+                      type="button"
+                      data-testid="makima-minimize-btn"
+                      onClick={() => {
+                        playTick();
+                        setMinimized(true);
+                      }}
+                      aria-label="Kecilkan Makima"
+                      title="Lipat ke sudut"
+                      className="rounded-full p-1 text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                    >
+                      <Minimize2 className="h-3 w-3" aria-hidden="true" />
+                    </button>
+                  </>
                 )}
-              </button>
+              </div>
 
-              <button
-                type="button"
-                data-testid="makima-fullscreen-toggle-btn"
-                onClick={() => {
-                  playTick();
-                  setScalePercent(isNearFullScreen ? 100 : maxScalePct);
-                }}
-                aria-label={
-                  isNearFullScreen
-                    ? "Kembalikan ukuran normal Makima"
-                    : "Perbesar Makima penuh layar"
-                }
-                title={
-                  isNearFullScreen ? "Ukuran Normal (100%)" : "Penuh Layar"
-                }
-                className="rounded-full p-1 text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--highlight)]"
-              >
-                <Maximize2 className="h-3 w-3" aria-hidden="true" />
-              </button>
-
-              <button
-                type="button"
-                data-testid="makima-minimize-btn"
-                onClick={() => {
-                  playTick();
-                  setMinimized(true);
-                }}
-                aria-label="Kecilkan Makima"
-                title="Lipat ke sudut"
-                className="rounded-full p-1 text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
-              >
-                <Minimize2 className="h-3 w-3" aria-hidden="true" />
-              </button>
+              {/* Mobile Live Voice Call Compact Status Pill (sits softly below the icon dock when call is active) */}
+              {isMobile && voiceCallActive && (
+                <div
+                  data-testid="makima-voice-call-hud"
+                  className="flex max-w-[210px] items-center gap-1.5 rounded-full border border-emerald-500/30 bg-[var(--surface-panel)]/80 px-2 py-0.5 text-[9px] shadow-md backdrop-blur-md"
+                >
+                  <span
+                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                      isListening
+                        ? "animate-ping bg-emerald-400"
+                        : isTranscribing || isThinking
+                          ? "animate-pulse bg-amber-400"
+                          : isSpeaking || isAudioPlaying
+                            ? "animate-pulse bg-[#38BDF8]"
+                            : "bg-emerald-400"
+                    }`}
+                  />
+                  <span className="truncate font-semibold text-emerald-200">
+                    {isTranscribing
+                      ? "Mengirim…"
+                      : isListening
+                        ? liveTranscript || `Dengar · ${formattedCallTimer}`
+                        : isThinking
+                          ? "Merespons…"
+                          : isSpeaking || isAudioPlaying
+                            ? "Berbicara…"
+                            : `Tersambung · ${formattedCallTimer}`}
+                  </span>
+                  {isListening && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playTick();
+                        bumpMobileDockActivity();
+                        handleCommitVoiceNow();
+                      }}
+                      className="shrink-0 rounded-full bg-emerald-500/25 px-1.5 py-0.5 text-[9px] font-bold text-emerald-200 hover:bg-emerald-500/40"
+                    >
+                      Kirim
+                    </button>
+                  )}
+                </div>
+              )}
             </motion.div>
           )}
         </AnimatePresence>

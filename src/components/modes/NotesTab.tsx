@@ -35,7 +35,7 @@ import {
   type QuizItem,
   type StudyModule,
 } from "@/lib/db/dexie";
-import { updateBktMastery } from "@/lib/cognitive/bkt";
+import { recordLearningOutcome } from "@/lib/cognitive/learningEngine";
 import { RichContent } from "@/components/common/RichContent";
 import { SelectionActionBar } from "@/components/common/SelectionActionBar";
 import { NextStepBar } from "@/components/common/NextStepBar";
@@ -487,35 +487,25 @@ export function NotesTab({
       }
 
       try {
-        await db.transaction("rw", [db.quizzes, db.nodes, db.studyLogs], async () => {
-          await db.quizzes.update(q.id, {
-            attempts: (q.attempts ?? 0) + 1,
-            correctCount: (q.correctCount ?? 0) + (optCorrect ? 1 : 0),
-            misconceptionCount: (q.misconceptionCount ?? 0) + (optCorrect ? 0 : 1),
-            updatedAt: now,
-          });
-          if (q.nodeId) {
-            const node = await db.nodes.get(q.nodeId);
-            if (node) {
-              const nextMastery = updateBktMastery(node.masteryScore, optCorrect);
-              await db.nodes.update(node.id, {
-                masteryScore: nextMastery,
-                hasMisconception: optCorrect ? node.hasMisconception : true,
-                updatedAt: now,
-              });
-            }
-          }
-          await db.studyLogs.put({
-            id: `log_note_check_${now}_${q.id}`,
+        await db.quizzes.update(q.id, {
+          attempts: (q.attempts ?? 0) + 1,
+          correctCount: (q.correctCount ?? 0) + (optCorrect ? 1 : 0),
+          misconceptionCount: (q.misconceptionCount ?? 0) + (optCorrect ? 0 : 1),
+          updatedAt: now,
+        });
+        if (q.nodeId) {
+          await recordLearningOutcome({
             moduleId: activeModule.id,
             nodeId: q.nodeId,
             mode: "quiz",
             isCorrect: optCorrect,
+            flagMisconception: !optCorrect,
+            itemId: q.id,
             durationMs: 12_000,
             notes: "Uji Paham Kilat Catatan",
-            createdAt: now,
+            questType: "quiz",
           });
-        });
+        }
         await onDataUpdated();
       } catch {
         // Non-blocking persistence error

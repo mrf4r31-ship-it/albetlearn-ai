@@ -2,6 +2,7 @@
 
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
+import { safeBrowserStorage } from "@/lib/storage/safeStorage";
 import type {
   ContentDepth,
   ContentLanguage,
@@ -735,7 +736,7 @@ export const useSettingsStore = create<SettingsStoreState>()(
     }),
     {
       name: SETTINGS_STORAGE_KEY,
-      storage: createJSONStorage(() => localStorage),
+      storage: createJSONStorage(() => safeBrowserStorage),
       skipHydration: true,
       partialize: (state) => ({
         activePreset: state.activePreset,

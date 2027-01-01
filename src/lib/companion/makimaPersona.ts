@@ -661,8 +661,8 @@ export function buildSegmentsFromText(
     ];
   }
 
-  // Split by sentences and pack cleanly into ~120-190 char fast-synth TTS chunks
-  // so first-audio latency stays low and Edge TTS never stalls mid-lecture.
+  // Pack sentences into smooth, natural 220–320 char paragraphs so long explanations
+  // have far fewer seams, steady rhythm, and zero choppy mid-thought breaks.
   const sentences = cleanFull
     .split(/(?<=[.!?])\s+/)
     .map((s) => s.trim())
@@ -671,16 +671,16 @@ export function buildSegmentsFromText(
   const rawChunks: string[] = [];
   let buf = "";
   for (const s of sentences) {
-    if (s.length > 210) {
+    if (s.length > 320) {
       if (buf) {
         rawChunks.push(buf.trim());
         buf = "";
       }
-      // Split overly long sentence on commas/semicolons
+      // Split overly long sentence cleanly on commas/semicolons
       const clauses = s.split(/(?<=[,;:])\s+/);
       let cBuf = "";
       for (const cl of clauses) {
-        if ((cBuf + " " + cl).trim().length > 195 && cBuf) {
+        if ((cBuf + " " + cl).trim().length > 290 && cBuf.length >= 110) {
           rawChunks.push(cBuf.trim());
           cBuf = cl;
         } else {
@@ -691,7 +691,7 @@ export function buildSegmentsFromText(
       continue;
     }
 
-    if ((buf + " " + s).trim().length > 195 && buf.length >= 85) {
+    if ((buf + " " + s).trim().length > 310 && buf.length >= 130) {
       rawChunks.push(buf.trim());
       buf = s;
     } else {
@@ -703,24 +703,30 @@ export function buildSegmentsFromText(
   const actTemplates: {
     label: string;
     pose: VisualPoseId;
-    tone: SpeechTone;
     gesture: GestureType;
   }[] =
     mode === "deep_yap"
       ? [
-          { label: "Gambaran Besar", pose: "encourage", tone: "calm", gesture: "lean_in" },
-          { label: "Inti & Mekanisme", pose: "think", tone: "calm", gesture: "head_tilt" },
-          { label: "Analogi Nyata", pose: "side", tone: "affectionate", gesture: "soft_nod" },
-          { label: "Contoh Kasus", pose: "idle", tone: "calm", gesture: "lean_in" },
-          { label: "Jebakan Ujian", pose: "smug", tone: "teasing", gesture: "head_tilt" },
-          { label: "Rangkuman & Cek", pose: "praise_clap", tone: "proud", gesture: "soft_nod" },
+          { label: "Gambaran Besar", pose: "encourage", gesture: "lean_in" },
+          { label: "Inti & Mekanisme", pose: "think", gesture: "head_tilt" },
+          { label: "Analogi Nyata", pose: "side", gesture: "soft_nod" },
+          { label: "Contoh Kasus", pose: "idle", gesture: "lean_in" },
+          { label: "Jebakan Ujian", pose: "smug", gesture: "head_tilt" },
+          { label: "Rangkuman & Cek", pose: "praise_clap", gesture: "soft_nod" },
         ]
       : [
-          { label: "Inti Konsep", pose: "encourage", tone: "calm", gesture: "lean_in" },
-          { label: "Penjelasan", pose: "think_alt", tone: "calm", gesture: "head_tilt" },
-          { label: "Analogi & Tips", pose: "side", tone: "affectionate", gesture: "soft_nod" },
-          { label: "Ringkasnya", pose: "smile", tone: "proud", gesture: "soft_nod" },
+          { label: "Inti Konsep", pose: "encourage", gesture: "lean_in" },
+          { label: "Penjelasan", pose: "think_alt", gesture: "head_tilt" },
+          { label: "Analogi & Tips", pose: "side", gesture: "soft_nod" },
+          { label: "Ringkasnya", pose: "smile", gesture: "soft_nod" },
         ];
+
+  // Lock a single consistent speechTone across all segments of the explanation so
+  // tempo & pitch stay silky-smooth and never jump erratically between sentences!
+  const steadyTone: SpeechTone =
+    defaultTone === "stern" || defaultTone === "shy"
+      ? defaultTone
+      : "calm";
 
   return rawChunks.map((text, idx) => {
     const actIdx = Math.min(
@@ -730,11 +736,11 @@ export function buildSegmentsFromText(
     const tpl = actTemplates[actIdx] ?? actTemplates[0];
     return {
       label: tpl.label,
-      text: text.slice(0, 360),
+      text: text.slice(0, 380),
       pose: tpl.pose,
-      speechTone: tpl.tone,
+      speechTone: steadyTone,
       gesture: tpl.gesture,
-      pauseMs: idx === rawChunks.length - 1 ? 180 : 280,
+      pauseMs: 45,
     };
   });
 }

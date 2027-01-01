@@ -36,9 +36,15 @@ import {
   type PodcastDialogueLine,
   type PodcastScript,
   type StudyModule,
+  type WorkspaceTabId,
 } from "@/lib/db/dexie";
+import { recordBatchLearningOutcomes } from "@/lib/cognitive/learningEngine";
+import { NextStepBar } from "@/components/common/NextStepBar";
 import { playCorrect, playTick } from "@/lib/audio/soundEngine";
-import { useCompanionStore } from "@/store/useCompanionStore";
+import {
+  prefetchCompanionVoiceLine,
+  useCompanionStore,
+} from "@/store/useCompanionStore";
 import { useSettingsStore } from "@/store/useSettingsStore";
 import {
   FALLBACK_MANIFEST,
@@ -60,6 +66,8 @@ import { useVoiceCallMic } from "@/lib/companion/useVoiceCallMic";
 
 interface PodcastModeProps {
   activeModule: StudyModule;
+  onSwitchMode?: (mode: WorkspaceTabId) => void;
+  onStartBossFight?: () => void;
   onDataUpdated: () => Promise<void>;
 }
 
@@ -178,10 +186,13 @@ function pickCoHostVoice(
 
 export function PodcastMode({
   activeModule,
+  onSwitchMode,
+  onStartBossFight,
   onDataUpdated,
 }: PodcastModeProps) {
   const { extraction, session, appearance } = useSettingsStore();
   const awardXp = useSettingsStore((s) => s.awardXp);
+  const [episodeCompleted, setEpisodeCompleted] = useState(false);
 
   // Companion live state for Host Makima stage (shared across both Podcast modes)
   const companionEmotion = useCompanionStore((s) => s.emotion);
@@ -643,12 +654,15 @@ export function PodcastMode({
 
   const {
     isListening,
+    isTranscribing,
     isEchoGuarding,
     liveTranscript,
+    micLevel,
     callError,
     startVoiceCall,
     stopVoiceCall,
     toggleMic,
+    commitNow,
     bargeIn,
     clearCallError,
   } = useVoiceCallMic({
@@ -998,9 +1012,25 @@ export function PodcastMode({
           playCorrect(2);
           if (!autoEpisodeAwardedRef.current) {
             autoEpisodeAwardedRef.current = true;
+            setEpisodeCompleted(true);
             awardXp(15, "Selesai Mendengar Podcast Otomatis");
-            useSettingsStore.getState().recordQuestProgress("session");
             useCompanionStore.getState().awardBondXp(10, "podcast");
+            // Log genuine podcast study telemetry & gentle exposure lift so Analytics, Streak & Pos stay in sync
+            void recordBatchLearningOutcomes({
+              moduleId: activeModule.id,
+              mode: "graph",
+              outcomes: nodes.slice(0, 8).map((n) => ({
+                nodeId: n.id,
+                isCorrect: true,
+                exposureBoost: { delta: 0.06, maxCap: 0.45 },
+              })),
+              overallPassed: true,
+              durationMs: Math.max(60_000, flatLines.length * 6_000),
+              notes: `Podcast Otomatis selesai (${flatLines.length} dialog)`,
+              questType: "session",
+            })
+              .then(() => onDataUpdated())
+              .catch(() => {});
           }
           setAutoSubtitle(
             "Episode selesai! Gimana, makin kebayang kan? Kalau mau ngobrol langsung atau tanya bagian tertentu, klik tab Podcast Interaktif ya!"
@@ -1070,6 +1100,20 @@ export function PodcastMode({
             return;
           }
 
+          // Lookahead prefetch: while Host Makima speaks line `idx`, pre-synthesize & decode
+          // the next upcoming Host Makima line so transitions have near-0ms silence!
+          for (let look = idx + 1; look <= Math.min(idx + 3, flatLines.length - 1); look++) {
+            const upcoming = flatLines[look];
+            if (upcoming && upcoming.line.speaker === "Host") {
+              const nextTone = hostTones[look % hostTones.length] ?? "affectionate";
+              prefetchCompanionVoiceLine(upcoming.line.text, nextTone, {
+                priority: 6,
+                category: "podcast_auto_host",
+              });
+              break;
+            }
+          }
+
           void comp
             .speakText(item.line.text, chosenTone, {
               priority: "critical",
@@ -1080,12 +1124,30 @@ export function PodcastMode({
               if (playbackTokenRef.current !== token) return;
               window.setTimeout(() => {
                 if (playbackTokenRef.current === token) speakStep(idx + 1);
-              }, 260);
+              }, 90);
             });
           return;
         }
 
         // Co-Host line (attentive Makima + contrasting voice or silent timer)
+        // Prefetch the next Host Makima reply while Co-Host is speaking for instant zero-gap cue!
+        for (let look = idx + 1; look <= Math.min(idx + 2, flatLines.length - 1); look++) {
+          const upcoming = flatLines[look];
+          if (upcoming && upcoming.line.speaker === "Host") {
+            const hostTonesLook: SpeechTone[] = [
+              "affectionate",
+              "calm",
+              "teasing",
+              "proud",
+            ];
+            prefetchCompanionVoiceLine(
+              upcoming.line.text,
+              hostTonesLook[look % hostTonesLook.length] ?? "affectionate",
+              { priority: 6, category: "podcast_auto_host" }
+            );
+            break;
+          }
+        }
         comp.setPodcastPlaying(false);
         useCompanionStore.setState({
           emotion: "relaxed",
@@ -1183,10 +1245,13 @@ export function PodcastMode({
       speakStep(startIndex);
     },
     [
+      activeModule.id,
       awardXp,
       coHostVoiceUri,
       extraction.language,
       flatLines,
+      nodes,
+      onDataUpdated,
       session.feynmanVoiceLang,
       stopAutoPlayback,
       ttsSupported,
@@ -1670,35 +1735,69 @@ export function PodcastMode({
                 </div>
 
                 {/* Half-Duplex Real-Time Mic & Barge-In Strip */}
-                {(liveSessionActive || isListening || companionVoiceCallActive) && (
+                {(liveSessionActive || isListening || isTranscribing || companionVoiceCallActive) && (
                   <div
                     data-testid="podcast-voice-hud"
                     className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-3 py-2 text-[11px]"
                   >
-                    <div className="min-w-0 flex-1 text-[var(--text-secondary)]">
+                    <div className="flex min-w-0 flex-1 items-center gap-2 text-[var(--text-secondary)]">
                       {makimaBusyTalking ? (
                         <span>Makima on-air… (mic otomatis mute)</span>
-                      ) : isListening ? (
-                        <span className="font-medium text-emerald-300">
-                          {liveTranscript
-                            ? `Kamu: "${liveTranscript}"`
-                            : "Mikrofon terbuka — bicara santai sekarang!"}
+                      ) : isTranscribing ? (
+                        <span className="font-medium text-amber-300">
+                          Mengirim suaramu ke studio…
                         </span>
+                      ) : isListening ? (
+                        <>
+                          <span className="truncate font-medium text-emerald-300">
+                            {liveTranscript
+                              ? `Kamu: "${liveTranscript}"`
+                              : "Mikrofon terbuka — bicara santai sekarang!"}
+                          </span>
+                          <span
+                            aria-hidden="true"
+                            className="inline-flex h-3.5 items-end gap-0.5 shrink-0"
+                          >
+                            {[0.35, 0.75, 1.0, 0.6].map((mul, idx) => (
+                              <span
+                                key={idx}
+                                style={{
+                                  height: `${Math.max(
+                                    25,
+                                    Math.min(100, Math.round((0.2 + micLevel * 0.95) * mul * 100))
+                                  )}%`,
+                                }}
+                                className="w-0.5 rounded-full bg-emerald-400 transition-[height] duration-75"
+                              />
+                            ))}
+                          </span>
+                        </>
                       ) : isEchoGuarding ? (
                         <span>Menyiapkan giliran bicaramu…</span>
                       ) : (
                         <span>Tekan tombol Mic untuk bicara langsung.</span>
                       )}
                     </div>
-                    {makimaBusyTalking && companionVoiceCallActive && (
-                      <button
-                        type="button"
-                        onClick={handlePodcastBargeIn}
-                        className="shrink-0 rounded-lg border border-[var(--highlight)]/60 bg-[var(--accent-soft)] px-2.5 py-1 text-[10px] font-semibold text-[var(--highlight)] hover:brightness-110"
-                      >
-                        Potong &amp; Bicara
-                      </button>
-                    )}
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {isListening && (
+                        <button
+                          type="button"
+                          onClick={commitNow}
+                          className="shrink-0 rounded-lg border border-emerald-400/50 bg-emerald-500/20 px-2.5 py-1 text-[10px] font-semibold text-emerald-200 hover:bg-emerald-500/30"
+                        >
+                          Kirim
+                        </button>
+                      )}
+                      {makimaBusyTalking && companionVoiceCallActive && (
+                        <button
+                          type="button"
+                          onClick={handlePodcastBargeIn}
+                          className="shrink-0 rounded-lg border border-[var(--highlight)]/60 bg-[var(--accent-soft)] px-2.5 py-1 text-[10px] font-semibold text-[var(--highlight)] hover:brightness-110"
+                        >
+                          Potong &amp; Bicara
+                        </button>
+                      )}
+                    </div>
                   </div>
                 )}
 
@@ -2396,6 +2495,28 @@ export function PodcastMode({
                     );
                   })}
                 </div>
+
+                {/* Cross-Feature Next Step Bar after completing Podcast Episode */}
+                {episodeCompleted && (onSwitchMode || onStartBossFight) && (
+                  <div className="pt-2">
+                    <NextStepBar
+                      testId="podcast-next-step-bar"
+                      eyebrow="Episode Selesai · Kunci Ingatan"
+                      description="Ubah pemahaman audio dari podcast ini menjadi memori jangka panjang lewat Flashcard atau Kuis Adaptif."
+                      actionLabel="Lanjut Flashcard"
+                      estimate="~2 mnt"
+                      accent="emerald"
+                      onAction={() => onSwitchMode?.("recall")}
+                      secondaryLabel={
+                        onStartBossFight ? "Tantang Boss" : "Mulai Kuis"
+                      }
+                      onSecondaryAction={() => {
+                        if (onStartBossFight) onStartBossFight();
+                        else onSwitchMode?.("quiz");
+                      }}
+                    />
+                  </div>
+                )}
               </>
             )}
           </div>

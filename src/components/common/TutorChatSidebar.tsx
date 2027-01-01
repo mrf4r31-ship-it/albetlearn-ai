@@ -49,9 +49,13 @@ import {
   type AgentAction,
 } from "@/lib/companion/agentActions";
 import { captureLiveScreenContext } from "@/lib/companion/screenContext";
-import { useCompanionStore } from "@/store/useCompanionStore";
+import {
+  unlockCompanionAudioForMobile,
+  useCompanionStore,
+} from "@/store/useCompanionStore";
 import { useSettingsStore } from "@/store/useSettingsStore";
 import { playCorrect, playTick } from "@/lib/audio/soundEngine";
+import { useVoiceDictation } from "@/lib/audio/useVoiceDictation";
 
 const GLOBAL_CHAT_SCOPE_ID = "__global__";
 const TUTOR_TABS_STORAGE_KEY = "albetlearn_tutor_chat_tabs_v1";
@@ -172,17 +176,6 @@ function getContextualQuickPrompts(
   }
 }
 
-interface BrowserSpeechRecognition {
-  lang: string;
-  interimResults: boolean;
-  maxAlternatives: number;
-  onresult: ((ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
-  onerror: (() => void) | null;
-  onend: (() => void) | null;
-  start: () => void;
-  stop: () => void;
-}
-
 function stripMarkdownForSpeech(raw: string): string {
   return raw
     .replace(/```[\s\S]*?```/g, " potongan kode, ")
@@ -293,12 +286,26 @@ export function TutorChatSidebar({
   const [typingMsgId, setTypingMsgId] = useState<string | null>(null);
   const [typingCharCount, setTypingCharCount] = useState<number>(0);
   const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
-  const [isListening, setIsListening] = useState(false);
 
   const listEndRef = useRef<HTMLDivElement>(null);
   const consumedPromptIdRef = useRef<number | null>(null);
-  const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
+  const sendMessageRef = useRef<(rawText: string) => Promise<void>>(async () => {});
   const moduleId = activeModule?.id ?? null;
+
+  const {
+    isListening,
+    stop: stopDictation,
+    toggle: toggleDictation,
+  } = useVoiceDictation({
+    lang: extraction.language === "en" ? "en-US" : "id-ID",
+    continuous: false,
+    onFinalText: (transcript) => {
+      if (!transcript) return;
+      setInput(transcript);
+      void sendMessageRef.current(transcript);
+    },
+    onError: (msg) => setErrorMsg(msg),
+  });
 
   const effectiveScope: TutorChatScope = activeModule ? chatScope : "global";
   const baseScopeId =
@@ -389,11 +396,9 @@ export function TutorChatSidebar({
         setSpeakingMsgId(null);
         useCompanionStore.getState().stopVoice();
       }
-      try {
-        recognitionRef.current?.stop();
-      } catch {}
+      stopDictation();
     }
-  }, [open]);
+  }, [open, stopDictation]);
 
   useEffect(() => {
     return () => {
@@ -401,11 +406,9 @@ export function TutorChatSidebar({
         speakingMsgIdRef.current = null;
         useCompanionStore.getState().stopVoice();
       }
-      try {
-        recognitionRef.current?.stop();
-      } catch {}
+      stopDictation();
     };
-  }, []);
+  }, [stopDictation]);
 
   // Automatically switch back to module scope when switching active modules so general chat never leaks
   useEffect(() => {
@@ -693,54 +696,18 @@ export function TutorChatSidebar({
     ]
   );
 
-  const handleToggleMic = () => {
-    if (typeof window === "undefined") return;
-    if (isListening) {
-      try {
-        recognitionRef.current?.stop();
-      } catch {}
-      setIsListening(false);
-      return;
-    }
-    const win = window as unknown as {
-      SpeechRecognition?: new () => BrowserSpeechRecognition;
-      webkitSpeechRecognition?: new () => BrowserSpeechRecognition;
-    };
-    const SpeechRecCtor = win.SpeechRecognition || win.webkitSpeechRecognition;
-    if (!SpeechRecCtor) {
-      setErrorMsg(
-        "Browser ini belum mendukung input mikrofon suara. Gunakan Chrome/Edge atau ketik langsung di bawah."
-      );
-      return;
-    }
+  useEffect(() => {
+    sendMessageRef.current = sendMessage;
+  }, [sendMessage]);
 
-    stopSpeaking();
-    setErrorMsg(null);
-    const rec = new SpeechRecCtor();
-    rec.lang = extraction.language === "en" ? "en-US" : "id-ID";
-    rec.interimResults = false;
-    rec.maxAlternatives = 1;
-    rec.onresult = (ev) => {
-      const transcript = ev.results?.[0]?.[0]?.transcript?.trim() ?? "";
-      if (transcript) {
-        setInput(transcript);
-        void sendMessage(transcript);
-      }
-    };
-    rec.onerror = () => {
-      setIsListening(false);
-    };
-    rec.onend = () => {
-      setIsListening(false);
-    };
-    recognitionRef.current = rec;
-    try {
-      rec.start();
-      setIsListening(true);
+  const handleToggleMic = () => {
+    unlockCompanionAudioForMobile();
+    if (!isListening) {
+      stopSpeaking();
+      setErrorMsg(null);
       playTick();
-    } catch {
-      setIsListening(false);
     }
+    toggleDictation();
   };
 
   // Smooth streaming-like typing reveal for the newest AI reply

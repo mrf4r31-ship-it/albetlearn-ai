@@ -23,10 +23,12 @@ import {
   type Flashcard,
   type QuizItem,
   type StudyModule,
+  type WorkspaceTabId,
 } from "@/lib/db/dexie";
-import { updateBktMastery } from "@/lib/cognitive/bkt";
+import { recordLearningOutcome } from "@/lib/cognitive/learningEngine";
 import { Rating, scheduleFlashcardReview } from "@/lib/cognitive/fsrs";
 import { RichContent } from "@/components/common/RichContent";
+import { NextStepBar } from "@/components/common/NextStepBar";
 import { useSettingsStore } from "@/store/useSettingsStore";
 
 type CramSubTab = "priority" | "mnemonics" | "drill";
@@ -43,6 +45,8 @@ interface DrillCardItem {
 
 interface CramModeProps {
   activeModule: StudyModule;
+  onSwitchMode?: (mode: WorkspaceTabId) => void;
+  onStartBossFight?: () => void;
   onAskTutor?: (prompt: string) => void;
   onDataUpdated: () => Promise<void>;
 }
@@ -56,6 +60,8 @@ function formatClock(totalSeconds: number): string {
 
 export function CramMode({
   activeModule,
+  onSwitchMode,
+  onStartBossFight,
   onAskTutor,
   onDataUpdated,
 }: CramModeProps) {
@@ -276,42 +282,25 @@ export function CramMode({
           await db.flashcards.update(freshCard.id, scheduled.updatedFields);
         }
 
-        const node = await db.nodes.get(currentDrillItem.nodeId);
-        let bktBefore = node?.masteryScore ?? 0;
-        let bktAfter = bktBefore;
-        if (node) {
-          bktBefore = node.masteryScore;
-          bktAfter = updateBktMastery(bktBefore, isCorrect, {
-            confidence: isCorrect ? "ragu" : "tebak",
-          });
-          await db.nodes.update(node.id, {
-            masteryScore: bktAfter,
-            lastReviewedAt: nowMs,
-            updatedAt: nowMs,
-          });
-          setNodes((prev) =>
-            prev.map((n) =>
-              n.id === node.id
-                ? { ...n, masteryScore: bktAfter, lastReviewedAt: nowMs, updatedAt: nowMs }
-                : n
-            )
-          );
-        }
-
-        await db.studyLogs.put({
-          id: `log_${nowMs}_${Math.random().toString(36).slice(2, 7)}`,
+        const outcome = await recordLearningOutcome({
           moduleId: activeModule.id,
           nodeId: currentDrillItem.nodeId,
-          itemId: currentDrillItem.id,
           mode: "cram",
           isCorrect,
+          confidence: isCorrect ? "ragu" : "tebak",
           rating: isCorrect ? Rating.Good : Rating.Again,
-          bktBefore,
-          bktAfter,
+          itemId: currentDrillItem.id,
           durationMs,
           notes: `Drill Kilat combo x${nextCombo}`,
-          createdAt: nowMs,
+          questType: "card",
         });
+
+        if (outcome.node) {
+          const updatedNode = outcome.node;
+          setNodes((prev) =>
+            prev.map((n) => (n.id === updatedNode.id ? updatedNode : n))
+          );
+        }
 
         await onDataUpdated();
       } catch {
@@ -823,6 +812,48 @@ export function CramMode({
                 <RotateCcw className="h-4 w-4" />
                 <span>Mulai Drill Baru</span>
               </button>
+
+              {(onSwitchMode || onStartBossFight) && (
+                <div className="mt-5 text-left">
+                  <NextStepBar
+                    testId="cram-next-step-bar"
+                    eyebrow="Lanjut dari Drill H-1"
+                    description={
+                      answeredCount > 0 && correctCount / answeredCount >= 0.75
+                        ? "Akurasi drillmu tinggi! Langsung validasi tuntas di Arena Boss Bab (+50 XP)."
+                        : "Perkuat bagian yang masih meleset lewat Kuis Adaptif atau Peta Pos."
+                    }
+                    actionLabel={
+                      answeredCount > 0 &&
+                      correctCount / answeredCount >= 0.75 &&
+                      onStartBossFight
+                        ? "Tantang Boss Bab"
+                        : "Lanjut Kuis Adaptif"
+                    }
+                    estimate="~3 mnt"
+                    accent={
+                      answeredCount > 0 && correctCount / answeredCount >= 0.75
+                        ? "emerald"
+                        : "blue"
+                    }
+                    onAction={() => {
+                      if (
+                        answeredCount > 0 &&
+                        correctCount / answeredCount >= 0.75 &&
+                        onStartBossFight
+                      ) {
+                        onStartBossFight();
+                      } else {
+                        onSwitchMode?.("quiz");
+                      }
+                    }}
+                    secondaryLabel={onSwitchMode ? "Ke Peta Pos" : undefined}
+                    onSecondaryAction={
+                      onSwitchMode ? () => onSwitchMode("graph") : undefined
+                    }
+                  />
+                </div>
+              )}
             </section>
           )}
         </div>

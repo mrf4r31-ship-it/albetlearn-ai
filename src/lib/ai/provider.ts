@@ -460,9 +460,22 @@ function loadTier2EnvCandidates(hasImage: boolean): ResolvedCandidate[] {
  * Tier 3: Local Ollama probe with strict 1500ms timeout.
  */
 async function probeTier3OllamaCandidate(): Promise<ResolvedCandidate | null> {
+  const configuredUrl = process.env.OLLAMA_BASE_URL?.trim();
+  const isVercel = process.env.VERCEL === "1";
+
+  // Di Vercel Serverless, 127.0.0.1 Ollama tidak tersedia — lewati probe agar tidak membuang 1.5s latency
+  if (
+    isVercel &&
+    (!configuredUrl ||
+      /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0)(:\d+)?/i.test(
+        configuredUrl
+      ))
+  ) {
+    return null;
+  }
+
   const baseRoot =
-    process.env.OLLAMA_BASE_URL?.trim().replace(/\/v1\/?$/, "") ||
-    "http://127.0.0.1:11434";
+    configuredUrl?.replace(/\/v1\/?$/, "") || "http://127.0.0.1:11434";
 
   try {
     const res = await fetch(`${baseRoot}/api/tags`, {
@@ -785,13 +798,76 @@ export async function getPrimaryGeminiApiKey(): Promise<string | null> {
 }
 
 /**
+ * Returns ALL configured Groq API keys (env keys + Tier-1 Supabase pool keys)
+ * for ultra-fast Whisper STT (`whisper-large-v3-turbo`) and streaming failover.
+ */
+export async function getAllGroqApiKeys(): Promise<string[]> {
+  const keys = new Set<string>(
+    splitEnvKeys(
+      readRuntimeEnv("GROQ_API_KEYS"),
+      readRuntimeEnv("GROQ_API_KEY")
+    )
+  );
+
+  try {
+    const supabase = createSupabaseAdminClient();
+    if (supabase) {
+      const nowIso = new Date().toISOString();
+      const { data } = await supabase
+        .from("ai_provider_keys")
+        .select("api_key, provider, is_active, cooldown_until, priority")
+        .eq("provider", "groq")
+        .eq("is_active", true)
+        .order("priority", { ascending: true })
+        .limit(8);
+      for (const row of (data ?? []) as {
+        api_key?: string;
+        cooldown_until?: string | null;
+      }[]) {
+        if (row.cooldown_until && row.cooldown_until > nowIso) continue;
+        const k = cleanEnv(row.api_key);
+        if (k) keys.add(k);
+      }
+    }
+  } catch {
+    // Ignore Supabase lookup failure; env keys still work
+  }
+
+  return Array.from(keys);
+}
+
+/**
  * Resolves the single fastest streaming model candidate with zero blocking
  * overhead when env keys are configured (ideal for <500ms voice chat TTFT).
  */
 export async function getFastStreamingCandidate(): Promise<ResolvedCandidate | null> {
+  const candidates = await getFastStreamingCandidates(1);
+  return candidates[0] ?? null;
+}
+
+/**
+ * Resolves an ordered list of fast streaming candidates for resilient real-time
+ * voice-call failover when a primary key hits 429 rate limit or transient errors.
+ */
+export async function getFastStreamingCandidates(
+  limit = 4
+): Promise<ResolvedCandidate[]> {
+  const out: ResolvedCandidate[] = [];
   const tier2 = loadTier2EnvCandidates(false);
-  if (tier2.length > 0) return tier2[0];
+  for (const c of tier2) {
+    out.push(c);
+    if (out.length >= limit) return out;
+  }
+
   const tier1 = await loadTier1PoolCandidates(false);
-  if (tier1.length > 0) return tier1[0];
-  return probeTier3OllamaCandidate();
+  for (const c of tier1) {
+    out.push(c);
+    if (out.length >= limit) return out;
+  }
+
+  if (out.length < limit) {
+    const tier3 = await probeTier3OllamaCandidate();
+    if (tier3) out.push(tier3);
+  }
+  return out.slice(0, limit);
 }

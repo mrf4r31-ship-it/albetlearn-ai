@@ -6,7 +6,6 @@ import {
   useMemo,
   useRef,
   useState,
-  useSyncExternalStore,
 } from "react";
 import {
   AlertCircle,
@@ -31,7 +30,9 @@ import {
   type ConceptEdge,
   type ConceptNode,
   type StudyModule,
+  type WorkspaceTabId,
 } from "@/lib/db/dexie";
+import { NextStepBar } from "@/components/common/NextStepBar";
 import {
   getPrerequisiteStatus,
   syncModuleMasteryGating,
@@ -41,43 +42,9 @@ import { getSubjectPromptInstruction } from "@/lib/ai/subjectProfiles";
 import { RichContent } from "@/components/common/RichContent";
 import type { FeynmanEvaluation } from "@/app/api/ai/feynman/route";
 import { playCorrect } from "@/lib/audio/soundEngine";
+import { useVoiceDictation } from "@/lib/audio/useVoiceDictation";
 import { useCompanionStore } from "@/store/useCompanionStore";
 import { useSettingsStore } from "@/store/useSettingsStore";
-
-interface SpeechRecognitionAlternativeLike {
-  transcript: string;
-}
-
-interface SpeechRecognitionResultLike {
-  isFinal: boolean;
-  [index: number]: SpeechRecognitionAlternativeLike;
-}
-
-interface SpeechRecognitionEventLike {
-  resultIndex: number;
-  results: {
-    length: number;
-    [index: number]: SpeechRecognitionResultLike;
-  };
-}
-
-interface SpeechRecognitionInstance {
-  lang: string;
-  continuous: boolean;
-  interimResults: boolean;
-  onresult: ((event: SpeechRecognitionEventLike) => void) | null;
-  onerror: ((event: { error: string }) => void) | null;
-  onend: (() => void) | null;
-  start: () => void;
-  stop: () => void;
-}
-
-type SpeechRecognitionConstructor = new () => SpeechRecognitionInstance;
-
-interface WindowWithSpeech extends Window {
-  SpeechRecognition?: SpeechRecognitionConstructor;
-  webkitSpeechRecognition?: SpeechRecognitionConstructor;
-}
 
 interface SocraticTurn {
   id: string;
@@ -88,12 +55,20 @@ interface SocraticTurn {
 
 interface FeynmanTutorProps {
   activeModule: StudyModule;
+  focusNodeId?: string | null;
+  onPracticeNode?: (nodeId: string) => void;
+  onSwitchMode?: (mode: WorkspaceTabId) => void;
+  onStartBossFight?: () => void;
   onAskTutor?: (prompt: string) => void;
   onDataUpdated: () => Promise<void>;
 }
 
 export function FeynmanTutor({
   activeModule,
+  focusNodeId = null,
+  onPracticeNode,
+  onSwitchMode,
+  onStartBossFight,
   onAskTutor,
   onDataUpdated,
 }: FeynmanTutorProps) {
@@ -101,23 +76,34 @@ export function FeynmanTutor({
 
   const [nodes, setNodes] = useState<ConceptNode[]>([]);
   const [edges, setEdges] = useState<ConceptEdge[]>([]);
-  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(
+    focusNodeId
+  );
   const [freePracticeMode, setFreePracticeMode] = useState(false);
   const [loading, setLoading] = useState(true);
 
-  // Voice & Input state (SSR-safe Web Speech API detection)
-  const speechSupported = useSyncExternalStore(
-    () => () => {},
-    () => {
-      const win = window as WindowWithSpeech;
-      return Boolean(win.SpeechRecognition || win.webkitSpeechRecognition);
-    },
-    () => false
-  );
-  const [isListening, setIsListening] = useState(false);
+  // Voice & Input state (unified mobile-safe dictation with server STT fallback)
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const [inputText, setInputText] = useState("");
   const [interimText, setInterimText] = useState("");
+
+  const {
+    isListening,
+    supported: speechSupported,
+    stop: stopVoiceDictation,
+    toggle: toggleVoiceDictation,
+  } = useVoiceDictation({
+    lang: session.feynmanVoiceLang,
+    continuous: true,
+    onFinalText: (chunk) => {
+      if (!chunk.trim()) return;
+      setInputText((prev) =>
+        prev.trim() ? `${prev.trim()} ${chunk.trim()}` : chunk.trim()
+      );
+    },
+    onInterimText: (txt) => setInterimText(txt),
+    onError: (msg) => setVoiceError(msg),
+  });
 
   // Socratic Conversation & Evaluation state
   const [turns, setTurns] = useState<SocraticTurn[]>([]);
@@ -129,39 +115,18 @@ export function FeynmanTutor({
     null
   );
 
-  const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
   const evalAbortRef = useRef<AbortController | null>(null);
   const turnStartRef = useRef<number>(0);
 
   const detachAndStopVoice = useCallback(() => {
-    const rec = recognitionRef.current;
-    recognitionRef.current = null;
-    if (rec) {
-      rec.onresult = null;
-      rec.onerror = null;
-      rec.onend = null;
-      try {
-        rec.stop();
-      } catch {}
-    }
-    setIsListening(false);
+    stopVoiceDictation();
     setInterimText("");
-  }, []);
+  }, [stopVoiceDictation]);
 
-  // Ensure voice recognition & in-flight evaluation stop cleanly on unmount
+  // Ensure in-flight evaluation stops cleanly on unmount
   useEffect(() => {
     return () => {
       evalAbortRef.current?.abort();
-      const rec = recognitionRef.current;
-      recognitionRef.current = null;
-      if (rec) {
-        rec.onresult = null;
-        rec.onerror = null;
-        rec.onend = null;
-        try {
-          rec.stop();
-        } catch {}
-      }
     };
   }, []);
 
@@ -177,21 +142,11 @@ export function FeynmanTutor({
     let active = true;
     // Stop active voice & in-flight evaluation cleanly when switching modules
     evalAbortRef.current?.abort();
-    const rec = recognitionRef.current;
-    recognitionRef.current = null;
-    if (rec) {
-      rec.onresult = null;
-      rec.onerror = null;
-      rec.onend = null;
-      try {
-        rec.stop();
-      } catch {}
-    }
+    stopVoiceDictation();
     loadData()
       .then(({ modNodes, modEdges }) => {
         if (!active) return;
         setSubmitting(false);
-        setIsListening(false);
         setInterimText("");
         setVoiceError(null);
         setInputText("");
@@ -233,7 +188,7 @@ export function FeynmanTutor({
     return () => {
       active = false;
     };
-  }, [loadData]);
+  }, [loadData, stopVoiceDictation]);
 
   const gatingConfig = useMemo(
     () => ({
@@ -253,83 +208,9 @@ export function FeynmanTutor({
     return getPrerequisiteStatus(selectedNode.id, nodes, edges, gatingConfig);
   }, [selectedNode, nodes, edges, gatingConfig]);
 
-  const stopVoice = useCallback(() => {
-    try {
-      recognitionRef.current?.stop();
-    } catch {
-      // ignore
-    }
-    recognitionRef.current = null;
-    setIsListening(false);
-    setInterimText("");
-  }, []);
-
   const toggleVoice = () => {
     setVoiceError(null);
-    if (isListening) {
-      stopVoice();
-      return;
-    }
-
-    const win = window as WindowWithSpeech;
-    const SpeechCtor = win.SpeechRecognition || win.webkitSpeechRecognition;
-    if (!SpeechCtor) {
-      setVoiceError(
-        "Browser ini belum mendukung Web Speech API. Gunakan input teks di bawah."
-      );
-      return;
-    }
-
-    try {
-      const recognition = new SpeechCtor();
-      recognition.lang = session.feynmanVoiceLang;
-      recognition.continuous = true;
-      recognition.interimResults = true;
-
-      recognition.onresult = (event) => {
-        let finalChunk = "";
-        let interimChunk = "";
-        for (let i = event.resultIndex; i < event.results.length; i++) {
-          const result = event.results[i];
-          const text = result[0]?.transcript ?? "";
-          if (result.isFinal) {
-            finalChunk += text + " ";
-          } else {
-            interimChunk += text;
-          }
-        }
-        if (finalChunk.trim()) {
-          setInputText((prev) =>
-            prev.trim() ? `${prev.trim()} ${finalChunk.trim()}` : finalChunk.trim()
-          );
-        }
-        setInterimText(interimChunk);
-      };
-
-      recognition.onerror = (event) => {
-        if (event.error === "not-allowed") {
-          setVoiceError(
-            "Izin mikrofon ditolak browser. Aktifkan izin mikrofon atau ketik penjelasan Anda."
-          );
-        } else if (event.error !== "aborted") {
-          setVoiceError(`Pengenalan suara terhenti (${event.error}).`);
-        }
-        setIsListening(false);
-        setInterimText("");
-      };
-
-      recognition.onend = () => {
-        setIsListening(false);
-        setInterimText("");
-      };
-
-      recognitionRef.current = recognition;
-      recognition.start();
-      setIsListening(true);
-    } catch {
-      setVoiceError("Gagal mengaktifkan mikrofon. Gunakan input teks.");
-      setIsListening(false);
-    }
+    toggleVoiceDictation();
   };
 
   const handleSelectNode = useCallback(
@@ -1025,6 +906,46 @@ export function FeynmanTutor({
                 </button>
               </div>
             </section>
+
+            {/* Cross-Feature Next Step Bar once Feynman evaluation completes */}
+            {latestEvaluation && selectedNode && (onSwitchMode || onPracticeNode) && (
+              <NextStepBar
+                testId="feynman-next-step-bar"
+                eyebrow={
+                  latestEvaluation.passed
+                    ? "Konsep Lulus Feynman"
+                    : "Perkuat Celah Logika"
+                }
+                description={
+                  latestEvaluation.passed
+                    ? `Penjelasanmu untuk "${selectedNode.title}" sudah kuat (${latestEvaluation.score}/100). Uji kecepatan recall di Kuis atau langsung tantang Boss Bab.`
+                    : `Skor ${latestEvaluation.score}/100 pada "${selectedNode.title}". Kunci istilah & inti konsep lewat Flashcard lalu ulangi Feynman.`
+                }
+                actionLabel={
+                  latestEvaluation.passed
+                    ? onStartBossFight
+                      ? "Tantang Boss Bab"
+                      : "Lanjut Kuis"
+                    : "Latih Flashcard Konsep Ini"
+                }
+                estimate="~2 mnt"
+                accent={latestEvaluation.passed ? "emerald" : "amber"}
+                onAction={() => {
+                  if (latestEvaluation.passed) {
+                    if (onStartBossFight) onStartBossFight();
+                    else onSwitchMode?.("quiz");
+                  } else if (onPracticeNode) {
+                    onPracticeNode(selectedNode.id);
+                  } else {
+                    onSwitchMode?.("recall");
+                  }
+                }}
+                secondaryLabel={onSwitchMode ? "Ke Peta Pos" : undefined}
+                onSecondaryAction={
+                  onSwitchMode ? () => onSwitchMode("graph") : undefined
+                }
+              />
+            )}
           </>
         )}
       </div>

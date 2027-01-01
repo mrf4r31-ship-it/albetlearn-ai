@@ -78,7 +78,6 @@ import { useAuth } from "@/components/auth/AuthProvider";
 import { DiagnosticTest } from "@/components/modes/DiagnosticTest";
 import {
   ACCEPTED_UPLOAD_EXTENSIONS,
-  PDF_PAGE_PICKER_THRESHOLD,
   cleanPastedTranscriptOrMarkup,
   detectFileKind,
   fitImagesWithinPayloadBudget,
@@ -93,50 +92,35 @@ import {
 import type { SettingsTabId } from "@/lib/modes";
 import { useSettingsStore } from "@/store/useSettingsStore";
 import { useCompanionStore } from "@/store/useCompanionStore";
+import { useVoiceDictation } from "@/lib/audio/useVoiceDictation";
 
 type InputTab = "file" | "url" | "paste" | "image" | "topic";
 type TopicLevel = "pemula" | "menengah" | "lanjutan";
 type TopicStyle = "kuliah" | "ujian" | "coding" | "bahasa";
 type ExtractionStage = "idle" | "parsing" | "ai" | "saving" | "done" | "error";
 
-interface SpeechRecognitionAlternativeLike {
-  transcript: string;
+const MAX_DIRECT_PDF_AI_BYTES = 2.8 * 1024 * 1024; // 2.8 MB (~3.7 MB Base64 JSON) — aman di bawah limit 4.5 MB Vercel
+
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") resolve(reader.result);
+      else reject(new Error("Gagal membaca file sebagai data URL."));
+    };
+    reader.onerror = () => reject(new Error("Gagal membaca file lokal."));
+    reader.readAsDataURL(file);
+  });
 }
 
-interface SpeechRecognitionResultLike {
-  isFinal: boolean;
-  length: number;
-  [index: number]: SpeechRecognitionAlternativeLike;
-}
-
-interface SpeechRecognitionEventLike {
-  resultIndex: number;
-  results: {
-    length: number;
-    [index: number]: SpeechRecognitionResultLike;
-  };
-}
-
-interface SpeechRecognitionLike {
-  lang: string;
-  continuous: boolean;
-  interimResults: boolean;
-  onresult: ((ev: SpeechRecognitionEventLike) => void) | null;
-  onerror: ((ev: { error?: string }) => void) | null;
-  onend: (() => void) | null;
-  start: () => void;
-  stop: () => void;
-}
-
-type SpeechRecognitionCtor = new () => SpeechRecognitionLike;
-
-function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
-  if (typeof window === "undefined") return null;
-  const w = window as unknown as {
-    SpeechRecognition?: SpeechRecognitionCtor;
-    webkitSpeechRecognition?: SpeechRecognitionCtor;
-  };
-  return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
+function formatEngineChipLabel(engineUsed?: string, cached?: boolean): string {
+  if (cached || engineUsed === "cache") return "Cache AI Instan";
+  const lower = (engineUsed ?? "").toLowerCase();
+  if (lower.startsWith("gemini")) return "Diekstrak AI Gemini";
+  if (lower.startsWith("groq")) return "Diekstrak AI Groq";
+  if (lower.startsWith("openrouter")) return "Diekstrak AI Cloud";
+  if (lower.startsWith("ollama")) return "Diekstrak AI Lokal";
+  return "Smart Engine Lokal";
 }
 
 function base64DataUrlToFile(dataUrl: string, fileName: string, mimeType: string): File {
@@ -358,18 +342,33 @@ export function UploadHub({
     null
   );
   const [pdfStartPage, setPdfStartPage] = useState(1);
-  const [pdfEndPage, setPdfEndPage] = useState(15);
+  const [pdfEndPage, setPdfEndPage] = useState(1);
   const [pdfStartInput, setPdfStartInput] = useState("1");
-  const [pdfEndInput, setPdfEndInput] = useState("15");
+  const [pdfEndInput, setPdfEndInput] = useState("1");
   const [ocrInfoNote, setOcrInfoNote] = useState<string | null>(null);
 
   // Paste Text + Live Voice Dictation state
   const [pasteTitle, setPasteTitle] = useState("");
   const [pasteText, setPasteText] = useState("");
-  const [isDictating, setIsDictating] = useState(false);
   const [dictateLang, setDictateLang] = useState<"id-ID" | "en-US">("id-ID");
   const [pasteHelperNotice, setPasteHelperNotice] = useState<string | null>(null);
-  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+
+  const {
+    isListening: isDictating,
+    toggle: handleToggleDictation,
+  } = useVoiceDictation({
+    lang: dictateLang,
+    continuous: true,
+    onFinalText: (chunk) => {
+      const clean = chunk.trim();
+      if (!clean) return;
+      setPasteText((prev) => (prev.trim().length > 0 ? `${prev} ${clean}` : clean));
+    },
+    onError: (msg) => {
+      setPasteHelperNotice(msg);
+      window.setTimeout(() => setPasteHelperNotice(null), 4000);
+    },
+  });
 
   // Link URL (YouTube / Google Docs / Wikipedia / GitHub / ArXiv / PDF / Web — up to 3 URLs)
   const [urlInput, setUrlInput] = useState("");
@@ -411,9 +410,13 @@ export function UploadHub({
   const [parsedImages, setParsedImages] = useState<ParsedImageDocument[]>([]);
   const [imageNote, setImageNote] = useState("");
 
-  // Extraction progress state
+  // Extraction progress state (smooth asymptotic display progress + elapsed timer)
   const [stage, setStage] = useState<ExtractionStage>("idle");
   const [progressPercent, setProgressPercent] = useState(0);
+  const [displayProgress, setDisplayProgress] = useState(0);
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const [activeJobName, setActiveJobName] = useState<string>("");
+  const [lastEngineBadge, setLastEngineBadge] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState("");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [truncatedNotice, setTruncatedNotice] = useState<string | null>(null);
@@ -478,17 +481,85 @@ export function UploadHub({
   }, [user]);
 
   const isBusy = stage === "parsing" || stage === "ai" || stage === "saving";
+  const busyStartMsRef = useRef<number>(0);
+  const progressTargetRef = useRef<number>(0);
+
+  useEffect(() => {
+    progressTargetRef.current = progressPercent;
+  }, [progressPercent]);
+
+  // Silky-smooth continuous progress engine: prevents frozen progress bars during 5–25s AI calls
+  useEffect(() => {
+    if (!isBusy) {
+      busyStartMsRef.current = 0;
+      const t = window.setTimeout(() => {
+        setElapsedSec(0);
+        setDisplayProgress(stage === "done" ? 100 : 0);
+      }, 0);
+      return () => window.clearTimeout(t);
+    }
+
+    if (busyStartMsRef.current === 0) {
+      busyStartMsRef.current = Date.now();
+    }
+
+    const id = window.setInterval(() => {
+      const elapsed = Math.max(
+        0,
+        Math.floor((Date.now() - busyStartMsRef.current) / 1000)
+      );
+      setElapsedSec(elapsed);
+      setDisplayProgress((prev) => {
+        const target = progressTargetRef.current;
+        if (stage === "parsing") {
+          const cap = Math.max(target, 14);
+          const next = prev + Math.max(0.8, (Math.min(42, cap) - prev) * 0.24);
+          return Math.min(42, Number(next.toFixed(1)));
+        }
+        if (stage === "ai") {
+          const floor = Math.max(prev, Math.min(46, target));
+          const ceiling = 89;
+          const step = Math.max(0.32, (ceiling - floor) * 0.042);
+          return Math.min(ceiling, Number((floor + step).toFixed(1)));
+        }
+        // saving
+        const floor = Math.max(prev, 90);
+        const step = Math.max(0.6, (98 - floor) * 0.22);
+        return Math.min(98, Number((floor + step).toFixed(1)));
+      });
+    }, 160);
+
+    return () => window.clearInterval(id);
+  }, [isBusy, stage]);
+
+  const extractFileDirectRef = useRef<
+    (override?: {
+      files?: File[];
+      pdfInfo?: PdfInspection | null;
+      pageRange?: { startPage: number; endPage: number };
+    }) => Promise<void>
+  >(async () => {});
+
+  const extractSingleImageDirectRef = useRef<
+    (imgDoc: ParsedImageDocument, rawFile: File) => Promise<void>
+  >(async () => {});
 
   const resetFeedback = () => {
     setErrorMessage(null);
     setLastCreatedModule(null);
     setOcrInfoNote(null);
+    setLastEngineBadge(null);
   };
 
-  const handleIncomingFile = useCallback(async (file: File, appendToQueue = false) => {
+  const handleIncomingFile = useCallback(async (
+    file: File,
+    appendToQueue = false,
+    autoExtract = true
+  ) => {
     setErrorMessage(null);
     setLastCreatedModule(null);
     setOcrInfoNote(null);
+    setLastEngineBadge(null);
     const kind = detectFileKind(file);
 
     if (kind === "share_pack") {
@@ -530,15 +601,21 @@ export function UploadHub({
     }
 
     if (kind === "image") {
-      setInputTab("image");
+      const fromFileTab = autoExtract && inputTab === "file";
+      if (!fromFileTab) setInputTab("image");
       setSelectedImageFile(file);
+      setActiveJobName(file.name);
       setStage("parsing");
-      setProgressPercent(45);
-      setStatusMessage("Menyiapkan gambar catatan...");
+      setProgressPercent(26);
+      setStatusMessage("Menyiapkan foto catatan untuk AI Vision...");
       try {
         const imgDoc = await parseImageFile(file);
         setParsedImage(imgDoc);
         setParsedImages((prev) => [...prev, imgDoc].slice(0, MAX_UPLOAD_IMAGES));
+        if (fromFileTab) {
+          await extractSingleImageDirectRef.current(imgDoc, file);
+          return;
+        }
         setStage("idle");
         setProgressPercent(0);
         setStatusMessage("");
@@ -570,25 +647,41 @@ export function UploadHub({
     setQueuedFiles([file]);
     setPdfInspection(null);
     setPptxInspection(null);
+    setActiveJobName(file.name);
 
     if (kind === "pdf") {
       setStage("parsing");
-      setProgressPercent(25);
-      setStatusMessage("Memeriksa jumlah halaman & daftar bab PDF...");
+      setProgressPercent(12);
+      setStatusMessage(`Memeriksa halaman ${file.name}…`);
       try {
         const info = await inspectPdfFile(file);
         setPdfInspection(info);
-        const initialEnd = info.requiresPageSelection
-          ? Math.min(info.numPages, PDF_PAGE_PICKER_THRESHOLD)
-          : info.numPages;
+        // Default otomatis selalu mengikuti jumlah total halaman asli file (1 sampai akhir)
+        const totalPages = Math.max(1, info.numPages);
         setPdfStartPage(1);
-        setPdfEndPage(initialEnd);
+        setPdfEndPage(totalPages);
         setPdfStartInput("1");
-        setPdfEndInput(String(initialEnd));
+        setPdfEndInput(String(totalPages));
+
+        // PDF besar (> 15 hal): beri kesempatan pilih bab atau langsung ekstrak semua halaman; PDF normal: langsung ekstrak AI!
+        if (autoExtract && !info.requiresPageSelection) {
+          await extractFileDirectRef.current({
+            files: [file],
+            pdfInfo: info,
+            pageRange: { startPage: 1, endPage: totalPages },
+          });
+          return;
+        }
+
         setStage("idle");
         setProgressPercent(0);
         setStatusMessage("");
       } catch (err) {
+        // Jika parser lokal gagal membaca PDF, tetap coba kirim PDF langsung ke AI Gemini!
+        if (autoExtract && file.size <= MAX_DIRECT_PDF_AI_BYTES) {
+          await extractFileDirectRef.current({ files: [file], pdfInfo: null });
+          return;
+        }
         setSelectedFile(null);
         setQueuedFiles([]);
         setPdfInspection(null);
@@ -602,11 +695,15 @@ export function UploadHub({
 
     if (kind === "pptx") {
       setStage("parsing");
-      setProgressPercent(25);
-      setStatusMessage("Memeriksa jumlah slide PowerPoint (.pptx)...");
+      setProgressPercent(14);
+      setStatusMessage(`Memeriksa slide ${file.name}…`);
       try {
         const info = await inspectPptxFile(file);
         setPptxInspection(info);
+        if (autoExtract) {
+          await extractFileDirectRef.current({ files: [file], pdfInfo: null });
+          return;
+        }
         setStage("idle");
         setProgressPercent(0);
         setStatusMessage("");
@@ -619,18 +716,29 @@ export function UploadHub({
           err instanceof Error ? err.message : "Gagal memeriksa file PPTX."
         );
       }
+      return;
     }
-  }, [cognitive.masteryGating, onModulesChanged]);
+
+    // Semua file lain (DOCX, TXT, MD, EPUB, XLSX, CSV, Audio, Kode): langsung ekstrak AI otomatis!
+    if (autoExtract) {
+      await extractFileDirectRef.current({ files: [file], pdfInfo: null });
+    }
+  }, [cognitive.masteryGating, inputTab, onModulesChanged]);
 
   const handleIncomingFiles = async (fileList: FileList | File[]) => {
     const rawFiles = Array.from(fileList);
     if (rawFiles.length === 0) return;
     if (rawFiles.length === 1) {
+      const hasExistingQueue =
+        queuedFiles.length > 0 &&
+        !isBusy &&
+        Boolean(pdfInspection?.requiresPageSelection);
       await handleIncomingFile(
         rawFiles[0],
-        queuedFiles.length > 0 &&
+        hasExistingQueue &&
           detectFileKind(rawFiles[0]) !== "image" &&
-          detectFileKind(rawFiles[0]) !== "share_pack"
+          detectFileKind(rawFiles[0]) !== "share_pack",
+        !hasExistingQueue
       );
       return;
     }
@@ -652,7 +760,7 @@ export function UploadHub({
 
     if (imageFiles.length > 0 && docFiles.length === 0) {
       for (const img of imageFiles.slice(0, MAX_UPLOAD_IMAGES)) {
-        await handleIncomingFile(img);
+        await handleIncomingFile(img, false, false);
       }
       return;
     }
@@ -661,21 +769,15 @@ export function UploadHub({
       setInputTab("file");
       setPdfInspection(null);
       setPptxInspection(null);
-      setQueuedFiles((prev) => {
-        const merged = [...prev];
-        for (const f of docFiles) {
-          if (!merged.some((m) => m.name === f.name && m.size === f.size)) {
-            merged.push(f);
-          }
-        }
-        const capped = merged.slice(0, MAX_UPLOAD_FILES);
-        setSelectedFile(capped[0] ?? null);
-        return capped;
-      });
+      const capped = docFiles.slice(0, MAX_UPLOAD_FILES);
+      setQueuedFiles(capped);
+      setSelectedFile(capped[0] ?? null);
+      // Multi-file drop -> langsung gabung & ekstrak otomatis oleh AI!
+      await extractFileDirectRef.current({ files: capped, pdfInfo: null });
     }
   };
 
-  // Stop live speech dictation on unmount or tab leave
+  // Listen to global agent bridge events
   useEffect(() => {
     const onUploadTab = (ev: Event) => {
       const tab = (ev as CustomEvent<{ tab?: InputTab }>).detail?.tab;
@@ -695,12 +797,6 @@ export function UploadHub({
     return () => {
       window.removeEventListener("albetlearn:upload-tab", onUploadTab);
       window.removeEventListener("albetlearn:open-solver", onOpenSolver);
-      try {
-        recognitionRef.current?.stop();
-      } catch {
-        // Ignore
-      }
-      recognitionRef.current = null;
     };
   }, []);
 
@@ -721,73 +817,13 @@ export function UploadHub({
             blob.name || `screenshot-${Date.now()}.png`,
             { type: blob.type || "image/png" }
           );
-          await handleIncomingFile(file);
+          await handleIncomingFile(file, false, false);
         }
       })();
     };
     window.addEventListener("paste", onPaste);
     return () => window.removeEventListener("paste", onPaste);
   }, [inputTab, handleIncomingFile]);
-
-  const handleToggleDictation = () => {
-    if (isDictating) {
-      try {
-        recognitionRef.current?.stop();
-      } catch {
-        // Ignore
-      }
-      recognitionRef.current = null;
-      setIsDictating(false);
-      return;
-    }
-
-    const Ctor = getSpeechRecognitionCtor();
-    if (!Ctor) {
-      setPasteHelperNotice(
-        "Browser ini belum mendukung dikte suara langsung. Gunakan Chrome/Edge atau unggah file rekaman MP3/WAV di tab File."
-      );
-      window.setTimeout(() => setPasteHelperNotice(null), 4500);
-      return;
-    }
-
-    try {
-      const rec = new Ctor();
-      rec.lang = dictateLang;
-      rec.continuous = true;
-      rec.interimResults = false;
-      rec.onresult = (ev) => {
-        const chunks: string[] = [];
-        for (let i = ev.resultIndex; i < ev.results.length; i++) {
-          const res = ev.results[i];
-          if (res?.isFinal && res[0]?.transcript) {
-            chunks.push(res[0].transcript.trim());
-          }
-        }
-        if (chunks.length > 0) {
-          setPasteText((prev) => {
-            const sep = prev.trim().length > 0 ? " " : "";
-            return `${prev}${sep}${chunks.join(" ")}`;
-          });
-        }
-      };
-      rec.onerror = () => {
-        setIsDictating(false);
-        recognitionRef.current = null;
-      };
-      rec.onend = () => {
-        setIsDictating(false);
-        recognitionRef.current = null;
-      };
-      recognitionRef.current = rec;
-      rec.start();
-      setIsDictating(true);
-      setPasteHelperNotice(null);
-    } catch {
-      setIsDictating(false);
-      setPasteHelperNotice("Gagal mengakses mikrofon. Pastikan izin mikrofon aktif.");
-      window.setTimeout(() => setPasteHelperNotice(null), 3500);
-    }
-  };
 
   const handlePasteFromClipboardText = async (target: "paste" | "url") => {
     try {
@@ -854,6 +890,7 @@ export function UploadHub({
     imageDataUrl?: string;
     imageDataUrls?: string[];
     imageMimeType?: string;
+    pdfDataUrl?: string;
     audioDataUrl?: string;
     audioMimeType?: string;
     pageRangeLabel?: string;
@@ -861,16 +898,19 @@ export function UploadHub({
     ocrPageCount?: number;
     originalFile?: File | null;
   }) => {
+    setActiveJobName(payload.sourceName || "Materi Baru");
     setStage("ai");
-    setProgressPercent(55);
+    setProgressPercent(44);
     setStatusMessage(
       payload.audioDataUrl
-        ? `Mentranskrip rekaman audio & menyusun modul belajar dari "${payload.sourceName || "audio"}"...`
-        : payload.ocrPageCount
-          ? `Memproses OCR Gemini Vision pada ${payload.ocrPageCount} halaman PDF scan...`
-          : payload.isTopicGenerator
-            ? `Merancang kurikulum, alur bertahap, flashcard & kuis untuk "${payload.sourceName || "topik Anda"}"...`
-            : "Mengekstrak DAG konsep, flashcard FSRS, kuis diagnosis & cram H-1..."
+        ? `AI mentranskrip audio & menyusun modul "${payload.sourceName || "audio"}"…`
+        : payload.pdfDataUrl
+          ? `AI membaca dokumen PDF "${payload.sourceName || "dokumen"}" secara langsung…`
+          : payload.ocrPageCount
+            ? `AI Vision membaca ${payload.ocrPageCount} halaman PDF scan…`
+            : payload.isTopicGenerator
+              ? `AI merancang kurikulum lengkap untuk "${payload.sourceName || "topik"}"…`
+              : `AI mengekstrak konsep, flashcard & kuis dari "${payload.sourceName || "materi"}"…`
     );
 
     const effectiveDomain = resolveEffectiveSubjectDomain(
@@ -898,6 +938,7 @@ export function UploadHub({
         imageDataUrl: payload.imageDataUrl,
         imageDataUrls: payload.imageDataUrls,
         imageMimeType: payload.imageMimeType,
+        pdfDataUrl: payload.pdfDataUrl,
         audioDataUrl: payload.audioDataUrl,
         audioMimeType: payload.audioMimeType,
         pageRangeLabel: payload.pageRangeLabel,
@@ -1043,8 +1084,12 @@ export function UploadHub({
     }
 
     setLastCreatedModule(saved);
+    setLastEngineBadge(
+      formatEngineChipLabel(params.meta?.engineUsed, params.meta?.cached)
+    );
     setStage("done");
     setProgressPercent(100);
+    setDisplayProgress(100);
     if ((params.meta as { truncated?: boolean } | undefined)?.truncated) {
       setTruncatedNotice(
         "Dokumen melebihi 36.000 karakter sehingga dipadatkan otomatis. Gunakan pemilih rentang halaman atau gabungkan bab berikutnya ke modul ini agar semua detail ikut terproses."
@@ -1114,15 +1159,31 @@ export function UploadHub({
     await onModulesChanged();
   };
 
-  const handleExtractFile = async () => {
+  const handleExtractFile = async (override?: {
+    files?: File[];
+    pdfInfo?: PdfInspection | null;
+    pageRange?: { startPage: number; endPage: number };
+  }) => {
     const activeFiles =
-      queuedFiles.length > 0 ? queuedFiles : selectedFile ? [selectedFile] : [];
-    if (activeFiles.length === 0 || isBusy) return;
+      override?.files && override.files.length > 0
+        ? override.files
+        : queuedFiles.length > 0
+          ? queuedFiles
+          : selectedFile
+            ? [selectedFile]
+            : [];
+    if (activeFiles.length === 0) return;
+    if (!override?.files && isBusy) return;
     resetFeedback();
 
     try {
+      setActiveJobName(
+        activeFiles.length > 1
+          ? `${activeFiles[0].name} (+${activeFiles.length - 1} file)`
+          : activeFiles[0].name
+      );
       setStage("parsing");
-      setProgressPercent(15);
+      setProgressPercent(14);
 
       // Multi-file batch combine mode (2–5 files)
       if (activeFiles.length > 1) {
@@ -1132,10 +1193,10 @@ export function UploadHub({
 
         for (let i = 0; i < activeFiles.length; i++) {
           const f = activeFiles[i];
-          setStatusMessage(`Membaca file ${i + 1}/${activeFiles.length}: ${f.name}...`);
+          setStatusMessage(`Membaca file ${i + 1}/${activeFiles.length}: ${f.name}…`);
           const parsed = await parseDocumentFile(f, undefined, (pct) => {
-            const overall = Math.round(((i + pct / 100) / activeFiles.length) * 48);
-            setProgressPercent(Math.max(10, Math.min(48, overall)));
+            const overall = Math.round(((i + pct / 100) / activeFiles.length) * 38);
+            setProgressPercent(Math.max(12, Math.min(38, overall)));
           });
 
           if (parsed.kind === "text") {
@@ -1166,7 +1227,7 @@ export function UploadHub({
             : [];
         const batchName = `${activeFiles[0].name} (+${activeFiles.length - 1} file)`;
         setOcrInfoNote(
-          `${activeFiles.length} file digabungkan menjadi 1 modul terpadu.`
+          `${activeFiles.length} file digabungkan & diekstrak langsung oleh AI.`
         );
         await runAiIngest({
           sourceType: "text",
@@ -1181,25 +1242,72 @@ export function UploadHub({
         return;
       }
 
-      // Single file mode (supports PDF chapter picker, PPTX, Audio, EPUB, XLSX, Code, etc.)
+      // Single file mode (supports direct native PDF AI, PPTX, DOCX, Audio, EPUB, XLSX, Code, etc.)
       const primaryFile = activeFiles[0];
-      setStatusMessage(`Membaca ${primaryFile.name} secara lokal di browser...`);
+      const primaryKind = detectFileKind(primaryFile);
+      const effectivePdfInfo =
+        override?.pdfInfo !== undefined ? override.pdfInfo : pdfInspection;
+      setStatusMessage(`Membaca ${primaryFile.name}…`);
 
-      const pdfRange = pdfInspection
-        ? {
-            startPage: Math.max(1, Math.min(pdfInspection.numPages, pdfStartPage)),
-            endPage: Math.max(
-              Math.max(1, pdfStartPage),
-              Math.min(pdfInspection.numPages, pdfEndPage)
-            ),
-          }
-        : undefined;
+      const pdfRange = override?.pageRange
+        ? override.pageRange
+        : effectivePdfInfo
+          ? {
+              startPage: Math.max(1, Math.min(effectivePdfInfo.numPages, pdfStartPage)),
+              endPage: Math.max(
+                Math.max(1, pdfStartPage),
+                Math.min(effectivePdfInfo.numPages, pdfEndPage)
+              ),
+            }
+          : undefined;
+
+      // Fast Native PDF -> AI path: if PDF is <= 2.8 MB & full document selected, send directly to AI!
+      const isFullPdfSelected =
+        !effectivePdfInfo ||
+        !pdfRange ||
+        (pdfRange.startPage === 1 &&
+          pdfRange.endPage >= effectivePdfInfo.numPages);
+      if (
+        primaryKind === "pdf" &&
+        primaryFile.size <= MAX_DIRECT_PDF_AI_BYTES &&
+        isFullPdfSelected
+      ) {
+        try {
+          setProgressPercent(28);
+          setStatusMessage(`Menyiapkan dokumen PDF untuk ekstraksi AI…`);
+          const [pdfDataUrl, quickTextRes] = await Promise.all([
+            readFileAsDataUrl(primaryFile),
+            parseDocumentFile(primaryFile, pdfRange).catch(() => null),
+          ]);
+          const fallbackText =
+            quickTextRes && quickTextRes.kind === "text"
+              ? quickTextRes.text
+              : quickTextRes && quickTextRes.kind === "pdf_scan"
+                ? quickTextRes.extractedTextHint
+                : undefined;
+
+          await runAiIngest({
+            sourceType: "pdf",
+            sourceName: primaryFile.name,
+            pdfDataUrl,
+            textContent: fallbackText,
+            pageRangeLabel:
+              effectivePdfInfo && effectivePdfInfo.numPages > 0
+                ? `Halaman 1–${effectivePdfInfo.numPages}`
+                : undefined,
+            originalFile: primaryFile,
+          });
+          return;
+        } catch {
+          // Fall through cleanly to local PDF parser + Vision OCR fallback below
+        }
+      }
 
       const parsed = await parseDocumentFile(
         primaryFile,
         pdfRange,
         (pct, detail) => {
-          setProgressPercent(Math.min(48, Math.round(pct * 0.48)));
+          setProgressPercent(Math.min(38, Math.max(14, Math.round(pct * 0.38))));
           if (detail) setStatusMessage(detail);
         }
       );
@@ -1537,6 +1645,30 @@ export function UploadHub({
     }
   };
 
+  useEffect(() => {
+    extractFileDirectRef.current = handleExtractFile;
+    extractSingleImageDirectRef.current = async (
+      imgDoc: ParsedImageDocument,
+      rawFile: File
+    ) => {
+      try {
+        await runAiIngest({
+          sourceType: "image",
+          sourceName: imgDoc.fileName,
+          imageDataUrl: imgDoc.base64DataUrl,
+          imageMimeType: imgDoc.mimeType,
+          textContent: imageNote.trim() || undefined,
+          originalFile: rawFile,
+        });
+      } catch (err) {
+        setStage("error");
+        setErrorMessage(
+          err instanceof Error ? err.message : "Gagal memproses gambar catatan."
+        );
+      }
+    };
+  });
+
   const handleLoadDemoModule = async () => {
     if (isBusy) return;
     resetFeedback();
@@ -1706,20 +1838,16 @@ export function UploadHub({
           })}
         </div>
 
-        {/* TAB 5: TOPIK AI (BELAJAR DARI NOL TANPA UPLOAD FILE) */}
+        {/* TAB 5: TOPIK AI */}
         {inputTab === "topic" && (
-          <div data-testid="topic-generator-panel" className="mt-5 space-y-4">
-            <p className="text-xs text-[var(--text-secondary)]">
-              Ketik topik atau bab — AI menyusun Peta Konsep, Catatan, Flashcard, dan Kuis otomatis.
-            </p>
-
+          <div data-testid="topic-generator-panel" className="mt-5 space-y-3.5">
             <div className="space-y-3">
               <div>
                 <label
                   htmlFor="topic-title-input"
-                  className="text-xs font-bold text-[var(--text-primary)]"
+                  className="text-xs font-semibold text-[var(--text-primary)]"
                 >
-                  Topik / Bab yang Ingin Dipelajari *
+                  Topik / Bab *
                 </label>
                 <input
                   id="topic-title-input"
@@ -1727,14 +1855,14 @@ export function UploadHub({
                   type="text"
                   value={topicTitle}
                   onChange={(e) => setTopicTitle(e.target.value)}
-                  placeholder="Contoh: Integral Parsial & Substitusi, SQL Joins & Indexing, Perang Diponegoro..."
-                  className="mt-1.5 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-3.5 py-2.5 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[#38BDF8] focus:outline-none"
+                  placeholder="Contoh: Integral Parsial, SQL Joins, Perang Diponegoro"
+                  className="mt-1.5 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-3.5 py-2.5 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-bg)] focus:outline-none"
                 />
               </div>
 
               <div className="space-y-1.5">
-                <span className="text-xs font-bold text-[var(--text-primary)]">
-                  Target Level Pemahaman
+                <span className="text-xs font-semibold text-[var(--text-primary)]">
+                  Level
                 </span>
                 <div className="grid grid-cols-3 gap-2">
                   {(
@@ -1742,17 +1870,17 @@ export function UploadHub({
                       {
                         id: "pemula" as const,
                         label: "Pemula",
-                        hint: "Dari nol & analogi",
+                        hint: "Dasar & analogi",
                       },
                       {
                         id: "menengah" as const,
                         label: "Siap Ujian",
-                        hint: "Inti & contoh soal",
+                        hint: "Inti & latihan",
                       },
                       {
                         id: "lanjutan" as const,
                         label: "Lanjutan",
-                        hint: "HOTS & studi kasus",
+                        hint: "Studi kasus",
                       },
                     ] as const
                   ).map((lvl) => {
@@ -1764,12 +1892,12 @@ export function UploadHub({
                         onClick={() => setTopicLevel(lvl.id)}
                         className={`rounded-xl border px-3 py-2 text-left transition-colors ${
                           active
-                            ? "border-[#38BDF8] bg-[#2563EB]/20 text-[var(--text-primary)]"
+                            ? "border-[var(--accent-bg)] bg-[var(--accent-soft)] text-[var(--text-primary)]"
                             : "border-[var(--border-subtle)] bg-[var(--surface-bg)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]"
                         }`}
                       >
-                        <div className="text-xs font-bold">{lvl.label}</div>
-                        <div className="text-[10px] opacity-80">{lvl.hint}</div>
+                        <div className="text-xs font-semibold">{lvl.label}</div>
+                        <div className="text-[10px] text-[var(--text-muted)]">{lvl.hint}</div>
                       </button>
                     );
                   })}
@@ -1777,15 +1905,15 @@ export function UploadHub({
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-[11px] font-semibold text-[var(--text-muted)] mr-1">
+                <span className="text-[11px] font-medium text-[var(--text-muted)] mr-1">
                   Gaya:
                 </span>
                 {(
                   [
-                    { id: "kuliah" as const, label: "Kuliah / Umum" },
-                    { id: "ujian" as const, label: "Ujian / UTBK" },
-                    { id: "coding" as const, label: "Coding & Teknis" },
-                    { id: "bahasa" as const, label: "Bahasa Asing" },
+                    { id: "kuliah" as const, label: "Umum" },
+                    { id: "ujian" as const, label: "Ujian" },
+                    { id: "coding" as const, label: "Coding" },
+                    { id: "bahasa" as const, label: "Bahasa" },
                   ] as const
                 ).map((st) => {
                   const active = topicStyle === st.id;
@@ -1794,9 +1922,9 @@ export function UploadHub({
                       key={st.id}
                       type="button"
                       onClick={() => setTopicStyle(st.id)}
-                      className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                      className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors ${
                         active
-                          ? "border-[var(--highlight)] bg-[var(--accent-soft)] text-[var(--text-primary)]"
+                          ? "border-[var(--accent-bg)] bg-[var(--accent-soft)] text-[var(--text-primary)] font-semibold"
                           : "border-[var(--border-subtle)] bg-[var(--surface-bg)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]"
                       }`}
                     >
@@ -1809,17 +1937,17 @@ export function UploadHub({
               <div>
                 <label
                   htmlFor="topic-focus-input"
-                  className="text-xs font-bold text-[var(--text-primary)]"
+                  className="text-xs font-semibold text-[var(--text-primary)]"
                 >
-                  Fokus / Silabus / Tujuan (Opsional)
+                  Catatan Fokus (Opsional)
                 </label>
                 <textarea
                   id="topic-focus-input"
                   rows={2}
                   value={topicFocus}
                   onChange={(e) => setTopicFocus(e.target.value)}
-                  placeholder="Contoh: Fokus untuk UTS besok, sertakan rumus utama, contoh hitungan, dan jebakan soal."
-                  className="mt-1.5 w-full resize-none rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] p-3 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[#38BDF8] focus:outline-none"
+                  placeholder="Misal: fokus rumus utama & contoh soal UTS"
+                  className="mt-1.5 w-full resize-none rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] p-3 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-bg)] focus:outline-none"
                 />
               </div>
 
@@ -1950,7 +2078,7 @@ export function UploadHub({
               data-testid="url-ingest-submit-btn"
               disabled={isBusy || !urlInput.trim()}
               onClick={() => void handleExtractUrl()}
-              className="game-btn-primary inline-flex w-full items-center justify-center gap-2 rounded-xl px-4 py-3 text-xs font-black disabled:opacity-40"
+              className="btn-primary w-full text-xs disabled:opacity-40"
             >
               {isBusy ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
@@ -1959,8 +2087,8 @@ export function UploadHub({
               )}
               <span>
                 {extraUrls.some((u) => u.trim())
-                  ? `Gabung & Ekstrak ${1 + extraUrls.filter((u) => u.trim()).length} Tautan`
-                  : "Ambil & Ekstrak Materi dari Tautan"}
+                  ? `Ekstrak ${1 + extraUrls.filter((u) => u.trim()).length} Tautan`
+                  : "Ekstrak dari Tautan"}
               </span>
             </button>
           </div>
@@ -2006,10 +2134,10 @@ export function UploadHub({
                 <Upload className="h-5 w-5 text-[var(--text-primary)]" />
               </div>
               <p className="mt-3 text-sm font-semibold text-[var(--text-primary)]">
-                Tarik &amp; lepas 1–{MAX_UPLOAD_FILES} file, atau klik untuk memilih
+                Tarik &amp; lepas file atau klik untuk unggah
               </p>
-              <p className="mt-1.5 max-w-xl font-mono text-[11px] leading-relaxed text-[var(--text-muted)]">
-                PDF (teks &amp; OCR) · DOCX/PPTX/ODT · EPUB · XLSX/CSV · HTML/RTF · SRT/VTT · Audio MP3/WAV · Kode · Foto
+              <p className="mt-1 font-mono text-[11px] text-[var(--text-muted)]">
+                PDF · DOCX · PPTX · EPUB · XLSX · Audio · Foto · Kode (maks {MAX_UPLOAD_FILES})
               </p>
             </div>
 
@@ -2153,12 +2281,12 @@ export function UploadHub({
                   <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] p-4 space-y-3">
                     <div>
                       <div className="text-xs font-bold uppercase tracking-wider text-[var(--text-primary)]">
-                        PDF Besar ({pdfInspection.numPages} Halaman &gt;{" "}
-                        {PDF_PAGE_PICKER_THRESHOLD})
+                        PDF {pdfInspection.numPages} Halaman · Default Semua Halaman
                       </div>
                       <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-                        Pilih bab atau rentang halaman yang ingin diekstrak agar
-                        hasil materi lebih fokus dan tajam.
+                        Default otomatis mencakup seluruh isi file (Hal. 1–
+                        {pdfInspection.numPages}). Anda bisa memilih bab atau
+                        rentang halaman tertentu jika ingin fokus sebagian.
                       </p>
                     </div>
 
@@ -2316,7 +2444,10 @@ export function UploadHub({
                     )}
                     <span>
                       {pdfInspection?.requiresPageSelection
-                        ? `Ekstrak Halaman ${pdfStartPage}–${pdfEndPage}`
+                        ? pdfStartPage === 1 &&
+                          pdfEndPage === pdfInspection.numPages
+                          ? `Ekstrak Semua (${pdfInspection.numPages} Halaman)`
+                          : `Ekstrak Halaman ${pdfStartPage}–${pdfEndPage}`
                         : detectFileKind(selectedFile) === "audio"
                           ? "Transkrip & Ekstrak Audio AI"
                           : "Ekstrak Dokumen dengan AI"}
@@ -2611,46 +2742,117 @@ export function UploadHub({
           </div>
         )}
 
-        {/* Extraction Progress Bar + Zero-CLS Skeleton + Abort Button */}
-        {isBusy && (
-          <div className="mt-5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-4 space-y-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
-              <span className="inline-flex items-center gap-2 font-semibold text-[var(--text-primary)]">
-                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                <span>{statusMessage}</span>
-              </span>
-              <div className="flex items-center gap-2">
-                <span className="font-mono font-bold tabular-nums text-[var(--text-primary)]">
-                  {progressPercent}%
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    ingestAbortRef.current?.abort();
-                    ingestAbortRef.current = null;
-                    setStage("idle");
-                    setProgressPercent(0);
-                    setStatusMessage("");
-                    setErrorMessage("Proses ekstraksi dibatalkan oleh pengguna.");
-                  }}
-                  className="rounded-lg border border-[var(--status-danger)]/50 bg-[var(--status-danger-soft)] px-2.5 py-1 text-[11px] font-semibold text-[var(--status-danger)]"
-                >
-                  Batalkan
-                </button>
+        {/* Smooth 60fps Extraction Progress Card (GPU scaleX Bar + 3-Step Pipeline + Elapsed Clock) */}
+        {isBusy && (() => {
+          const stepIndex = stage === "parsing" ? 0 : stage === "ai" ? 1 : 2;
+          const livePhaseSubtitle =
+            stage === "ai"
+              ? elapsedSec < 3
+                ? statusMessage || "AI sedang membaca & memahami isi dokumen…"
+                : elapsedSec < 7
+                  ? "AI memetakan konsep inti & urutan prasyarat…"
+                  : elapsedSec < 12
+                    ? "AI menyusun ringkasan, flashcard & soal kuis…"
+                    : "AI merapikan struktur modul belajarmu…"
+              : statusMessage || "Memproses materi…";
+          const formattedClock = `${String(Math.floor(elapsedSec / 60)).padStart(2, "0")}:${String(
+            elapsedSec % 60
+          ).padStart(2, "0")}`;
+          const pctInt = Math.max(4, Math.min(99, Math.round(displayProgress)));
+
+          return (
+            <div
+              data-testid="upload-progress-card"
+              role="status"
+              aria-live="polite"
+              className="mt-5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] p-4 sm:p-5 space-y-3.5"
+            >
+              {/* Top Row: Active Job Title + Elapsed Timer + Cancel */}
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--accent-soft)] text-[var(--highlight)]">
+                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="truncate text-xs sm:text-sm font-semibold text-[var(--text-primary)]">
+                      {activeJobName
+                        ? `Mengekstrak "${activeJobName}"`
+                        : "Mengekstrak Materi dengan AI"}
+                    </div>
+                    <p className="mt-0.5 text-xs text-[var(--text-secondary)] transition-opacity duration-200">
+                      {livePhaseSubtitle}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex shrink-0 items-center gap-2">
+                  <span className="font-mono text-xs font-semibold tabular-nums text-[var(--text-muted)]">
+                    {formattedClock}
+                  </span>
+                  <span className="rounded-md bg-[var(--surface-elevated)] px-2 py-0.5 font-mono text-xs font-bold tabular-nums text-[var(--text-primary)]">
+                    {pctInt}%
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      ingestAbortRef.current?.abort();
+                      ingestAbortRef.current = null;
+                      setStage("idle");
+                      setProgressPercent(0);
+                      setDisplayProgress(0);
+                      setStatusMessage("");
+                      setErrorMessage("Proses ekstraksi dibatalkan.");
+                    }}
+                    className="rounded-lg border border-[var(--status-danger)]/45 bg-[var(--status-danger-soft)] px-2.5 py-1 text-[11px] font-semibold text-[var(--status-danger)] transition-colors hover:brightness-110"
+                  >
+                    Batalkan
+                  </button>
+                </div>
+              </div>
+
+              {/* GPU-Composited 60fps Progress Bar (transform: scaleX — zero layout reflow!) */}
+              <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--ring-track)]">
+                <div
+                  className="albet-progress-shimmer h-full w-full origin-left rounded-full bg-[var(--accent-bg)] transition-transform duration-300 ease-out will-change-transform"
+                  style={{ transform: `scaleX(${Math.max(0.05, displayProgress / 100)})` }}
+                />
+              </div>
+
+              {/* Crisp 3-Step Pipeline Indicator */}
+              <div className="grid grid-cols-3 gap-2 pt-0.5">
+                {[
+                  { label: "1. Baca File" },
+                  { label: "2. Ekstrak AI" },
+                  { label: "3. Simpan Modul" },
+                ].map((step, idx) => {
+                  const done = idx < stepIndex;
+                  const active = idx === stepIndex;
+                  return (
+                    <div
+                      key={step.label}
+                      className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition-colors ${
+                        done
+                          ? "bg-[var(--status-ok-soft)] text-[var(--status-ok)]"
+                          : active
+                            ? "bg-[var(--accent-soft)] font-semibold text-[var(--text-primary)]"
+                            : "bg-[var(--surface-panel)] text-[var(--text-muted)]"
+                      }`}
+                    >
+                      {done ? (
+                        <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      ) : active ? (
+                        <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--highlight)] animate-pulse" />
+                      ) : (
+                        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--border-strong)]" />
+                      )}
+                      <span className="truncate">{step.label}</span>
+                    </div>
+                  );
+                })}
               </div>
             </div>
-            <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--ring-track)]">
-              <div
-                className="h-full rounded-full bg-[var(--accent-bg)] transition-all duration-300"
-                style={{ width: `${Math.max(8, progressPercent)}%` }}
-              />
-            </div>
-            <div className="space-y-1.5 pt-1" aria-hidden="true">
-              <div className="skeleton-box h-2.5 w-3/4" />
-              <div className="skeleton-box h-2.5 w-1/2" />
-            </div>
-          </div>
-        )}
+          );
+        })()}
 
         {/* Document Truncation Warning */}
         {truncatedNotice && stage === "done" && (
@@ -2780,8 +2982,15 @@ export function UploadHub({
                   style={{ color: "var(--status-ok)" }}
                 />
                 <div>
-                  <div className="text-sm font-bold text-[var(--text-primary)]">
-                    {statusMessage}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-bold text-[var(--text-primary)]">
+                      {statusMessage}
+                    </span>
+                    {lastEngineBadge && (
+                      <span className="rounded-md bg-[var(--accent-soft)] px-2 py-0.5 font-mono text-[10px] font-semibold text-[var(--highlight)]">
+                        {lastEngineBadge}
+                      </span>
+                    )}
                   </div>
                   <p className="mt-0.5 font-mono text-xs text-[var(--text-secondary)]">
                     {lastCreatedModule.nodeCount} node ·{" "}

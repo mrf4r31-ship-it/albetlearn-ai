@@ -2,6 +2,7 @@
 
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
+import { safeBrowserStorage } from "@/lib/storage/safeStorage";
 import { db } from "@/lib/db/dexie";
 import { type BodyZoneHitResult } from "@/lib/companion/bodyZones";
 import {
@@ -78,6 +79,7 @@ import {
 } from "@/lib/companion/makimaPersona";
 import {
   clearClientGeminiCooldown,
+  prewarmDecodedAudioBuffer,
   resetServerGeminiTtsCooldown,
   resolveServerTtsAudio,
   startAudioBlobWithAnimeEq,
@@ -1022,6 +1024,16 @@ let lastSpeechEndedAt = 0;
 let speechQueue: QueuedSpeechItem[] = [];
 let pendingDrainTimer: number | null = null;
 let activeFetchAbort: AbortController | null = null;
+let activeChatStreamAbort: AbortController | null = null;
+
+function abortActiveChatStreamInternal(): void {
+  if (activeChatStreamAbort) {
+    try {
+      activeChatStreamAbort.abort();
+    } catch {}
+    activeChatStreamAbort = null;
+  }
+}
 
 export interface SpokenEchoEntry {
   text: string;
@@ -1057,10 +1069,237 @@ function markSpokenEnded(entry?: SpokenEchoEntry | null): void {
 }
 
 let activeAudioEl: HTMLAudioElement | null = null;
+let mobileUnlockedAudioEl: HTMLAudioElement | null = null;
 let activeEqHandle: AnimeEqPlaybackHandle | null = null;
 let activeSourceNode: MediaElementAudioSourceNode | null = null;
 let activeAudioUrl: string | null = null;
 let activeAudioCtx: AudioContext | null = null;
+
+// Tiny 44-byte valid silent WAV (8kHz mono PCM) for iOS/Android autoplay unlock
+const SILENT_WAV_DATA_URI =
+  "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
+
+let companionAudioAutoUnlockAttached = false;
+
+function createInteractiveCompanionAudioContext(): AudioContext | null {
+  if (typeof window === "undefined") return null;
+  const AudioCtxCtor =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext?: typeof AudioContext })
+      .webkitAudioContext;
+  if (!AudioCtxCtor) return null;
+  try {
+    return new AudioCtxCtor({ latencyHint: "interactive" });
+  } catch {
+    try {
+      return new AudioCtxCtor();
+    } catch {
+      return null;
+    }
+  }
+}
+
+/**
+ * Keeps Makima's Web Audio context warm and unlocked across pointer/touch/keyboard
+ * gestures and tab visibility switches so proactive reactions and first replies
+ * play instantly with zero autoplay stall.
+ */
+export function ensureCompanionAudioAutoUnlock(): void {
+  if (typeof window === "undefined" || companionAudioAutoUnlockAttached) return;
+  companionAudioAutoUnlockAttached = true;
+
+  const warmIfSuspended = () => {
+    try {
+      if (!activeAudioCtx || activeAudioCtx.state === "closed") {
+        activeAudioCtx = createInteractiveCompanionAudioContext();
+      }
+      if (
+        activeAudioCtx &&
+        activeAudioCtx.state !== "running" &&
+        activeAudioCtx.state !== "closed"
+      ) {
+        void activeAudioCtx.resume().catch(() => {});
+      }
+    } catch {
+      // Non-fatal
+    }
+  };
+
+  window.addEventListener("pointerdown", warmIfSuspended, {
+    capture: true,
+    passive: true,
+  });
+  window.addEventListener("touchend", warmIfSuspended, {
+    capture: true,
+    passive: true,
+  });
+  window.addEventListener("keydown", warmIfSuspended, {
+    capture: true,
+    passive: true,
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (
+      document.visibilityState === "visible" &&
+      activeAudioCtx &&
+      activeAudioCtx.state !== "running" &&
+      activeAudioCtx.state !== "closed"
+    ) {
+      void activeAudioCtx.resume().catch(() => {});
+    }
+  });
+}
+
+/**
+ * Speculatively prefetches & pre-decodes an upcoming voice-over line into RAM
+ * (`AudioBuffer`) so when the current sentence finishes, the next plays with 0ms gap!
+ */
+export function prefetchCompanionVoiceLine(
+  rawText: string,
+  rawTone: SpeechTone = "calm",
+  options?: {
+    priority?: number;
+    category?: string;
+    providerOverride?: "gemini" | "neural" | "elevenlabs" | "browser";
+  }
+): void {
+  if (typeof window === "undefined") return;
+  const st = useCompanionStore.getState();
+  if (!st.enabled || st.isPodcastPlaying) return;
+  const activeVoiceSource = normalizeVoiceSource(st.voiceSource);
+  if (activeVoiceSource === "mute" || activeVoiceSource === "browser") return;
+
+  const spoken = normalizeForSpeech(
+    stripControlDirectivesFromReply(rawText),
+    620
+  );
+  if (!spoken || spoken.length < 3) return;
+
+  const tone = normalizeSpeechTone(rawTone);
+  const priorityNum = options?.priority ?? 6;
+  const category = options?.category ?? `p${priorityNum}`;
+  const isSpecialMoment =
+    priorityNum >= 4 ||
+    st.geminiVoice !== "auto" ||
+    category === "test_voice" ||
+    category === "retry_gemini" ||
+    category === "chat" ||
+    category === "chat_s1" ||
+    category === "chat_s2" ||
+    category === "podcast_auto_host" ||
+    category === "podcast_live_qa";
+  const resolvedSource =
+    options?.providerOverride ??
+    (activeVoiceSource === "gemini" && !isSpecialMoment
+      ? "neural"
+      : activeVoiceSource);
+  if (
+    resolvedSource !== "gemini" &&
+    resolvedSource !== "neural" &&
+    resolvedSource !== "elevenlabs"
+  ) {
+    return;
+  }
+
+  const isColdAngry =
+    st.angerStage === 3 && (tone === "stern" || st.seriousColdAngerVoice);
+  const effectiveRate = Math.max(
+    0.7,
+    Math.min(1.35, st.voiceRate + (isColdAngry ? -0.04 : 0))
+  );
+  const effectivePitch = Math.max(
+    0.75,
+    Math.min(1.3, st.voicePitch + (isColdAngry ? -0.05 : 0))
+  );
+
+  void resolveServerTtsAudio({
+    text: spoken,
+    provider: resolvedSource,
+    tone,
+    voiceStyle: st.voiceStyle,
+    seriousColdAnger: st.seriousColdAngerVoice && st.angerStage === 3,
+    preset: st.voicePreset,
+    geminiVoice: st.geminiVoice,
+    edgeVoice: st.edgeVoice,
+    rate: effectiveRate,
+    pitch: effectivePitch,
+    localTtsUrl: st.localTtsUrl,
+  })
+    .then((res) => {
+      if (res.blob && activeAudioCtx) {
+        void prewarmDecodedAudioBuffer(activeAudioCtx, res.blob);
+      }
+    })
+    .catch(() => {});
+}
+
+/**
+ * MUST be called synchronously inside a user tap/click handler (e.g. "Telepon Makima",
+ * "Bicara", Mic button, or Send) so iOS Safari and Android Chrome unlock both
+ * Web Audio (`AudioContext`) and `HTMLAudioElement` for the entire voice call session.
+ */
+export function unlockCompanionAudioForMobile(): void {
+  if (typeof window === "undefined") return;
+
+  try {
+    if (!activeAudioCtx || activeAudioCtx.state === "closed") {
+      activeAudioCtx = createInteractiveCompanionAudioContext();
+    }
+    if (activeAudioCtx) {
+      if (
+        activeAudioCtx.state === "suspended" ||
+        (activeAudioCtx.state as string) === "interrupted"
+      ) {
+        void activeAudioCtx.resume().catch(() => {});
+      }
+      // Play a 1-sample silent buffer synchronously to permanently unlock iOS WebAudio
+      const silentBuf = activeAudioCtx.createBuffer(1, 1, 22050);
+      const src = activeAudioCtx.createBufferSource();
+      src.buffer = silentBuf;
+      src.connect(activeAudioCtx.destination);
+      src.start(0);
+    }
+  } catch {
+    // Non-fatal
+  }
+
+  try {
+    if (!mobileUnlockedAudioEl) {
+      const el = new Audio();
+      el.preload = "auto";
+      el.setAttribute("playsinline", "true");
+      (el as HTMLAudioElement & { playsInline?: boolean }).playsInline = true;
+      mobileUnlockedAudioEl = el;
+    }
+    // Only prime the shared element when it is not actively playing TTS
+    if (
+      activeAudioEl !== mobileUnlockedAudioEl &&
+      mobileUnlockedAudioEl.paused
+    ) {
+      mobileUnlockedAudioEl.muted = true;
+      mobileUnlockedAudioEl.src = SILENT_WAV_DATA_URI;
+      const playPromise = mobileUnlockedAudioEl.play();
+      if (playPromise && typeof playPromise.then === "function") {
+        void playPromise
+          .then(() => {
+            if (
+              mobileUnlockedAudioEl &&
+              activeAudioEl !== mobileUnlockedAudioEl
+            ) {
+              mobileUnlockedAudioEl.pause();
+              mobileUnlockedAudioEl.muted = false;
+            }
+          })
+          .catch(() => {
+            if (mobileUnlockedAudioEl) {
+              mobileUnlockedAudioEl.muted = false;
+            }
+          });
+      }
+    }
+  } catch {
+    // Non-fatal
+  }
+}
 const reusableVoiceBands: LipSyncVoiceBands = {
   low: 0,
   mid: 0,
@@ -1995,10 +2234,20 @@ export const useCompanionStore = create<CompanionStoreState>()(
         setSeriousColdAngerVoice: (seriousColdAngerVoice) =>
           set({ seriousColdAngerVoice }),
 
-        setYapSpeed: (yapSpeed) =>
-          set({
-            yapSpeed: Math.max(1.0, Math.min(1.5, Number(yapSpeed.toFixed(2)))),
-          }),
+        setYapSpeed: (yapSpeed) => {
+          const clamped = Math.max(1.0, Math.min(1.5, Number(yapSpeed.toFixed(2))));
+          if (activeEqHandle) {
+            try {
+              activeEqHandle.setPlaybackSpeed(clamped);
+            } catch {}
+          }
+          if (activeAudioEl) {
+            try {
+              activeAudioEl.playbackRate = clamped;
+            } catch {}
+          }
+          set({ yapSpeed: clamped });
+        },
 
         setAutoSpeakExplanations: (autoSpeakExplanations) =>
           set({ autoSpeakExplanations }),
@@ -2137,13 +2386,13 @@ export const useCompanionStore = create<CompanionStoreState>()(
           stopAllPlaybackInternal(true);
           set({ browserVoiceUri, isSpeaking: false, isAudioPlaying: false });
         },
-        setVoiceRate: (voiceRate) =>
-          set({
-            voiceRate: Math.max(
-              0.75,
-              Math.min(1.35, Number(voiceRate.toFixed(2)))
-            ),
-          }),
+        setVoiceRate: (voiceRate) => {
+          const clamped = Math.max(
+            0.75,
+            Math.min(1.35, Number(voiceRate.toFixed(2)))
+          );
+          set({ voiceRate: clamped });
+        },
         setVoicePitch: (voicePitch) =>
           set({
             voicePitch: Math.max(
@@ -2204,12 +2453,16 @@ export const useCompanionStore = create<CompanionStoreState>()(
 
         setVoiceCallActive: (voiceCallActive) => {
           if (!voiceCallActive) {
+            turnSequence += 1;
+            isStreamDraining = false;
+            abortActiveChatStreamInternal();
             cancelYapLoopInternal();
             stopAllPlaybackInternal(true);
             set({
               voiceCallActive: false,
               isSpeaking: false,
               isAudioPlaying: false,
+              isThinking: false,
               isTurnActive: false,
               yapPlayback: null,
             });
@@ -2385,11 +2638,13 @@ export const useCompanionStore = create<CompanionStoreState>()(
         stopVoice: () => {
           turnSequence += 1;
           isStreamDraining = false;
+          abortActiveChatStreamInternal();
           cancelYapLoopInternal();
           stopAllPlaybackInternal(true);
           set({
             isSpeaking: false,
             isAudioPlaying: false,
+            isThinking: false,
             isTurnActive: false,
             yapPlayback: null,
           });
@@ -2398,11 +2653,13 @@ export const useCompanionStore = create<CompanionStoreState>()(
         stopYap: () => {
           turnSequence += 1;
           isStreamDraining = false;
+          abortActiveChatStreamInternal();
           cancelYapLoopInternal();
           stopAllPlaybackInternal(true);
           set({
             isSpeaking: false,
             isAudioPlaying: false,
+            isThinking: false,
             isTurnActive: false,
             yapPlayback: null,
           });
@@ -2487,13 +2744,13 @@ export const useCompanionStore = create<CompanionStoreState>()(
         },
 
         speakSegments: async (segments, mode = "deep_yap", startIndex = 0) => {
-          // Normalize & auto-split any oversized segment (>210 chars) so Edge TTS
-          // synthesizes each chunk fast (~4-8s) and prefetch finishes before playback ends!
+          // Normalize & auto-split only truly oversized segments (>340 chars) into smooth
+          // 220–320 char paragraphs so long explanations flow seamlessly without choppy cuts!
           const cleanSegments: CompanionSpeechSegment[] = [];
           for (const rawSeg of segments) {
             const trimmed = rawSeg.text.trim();
             if (!trimmed) continue;
-            if (trimmed.length <= 210) {
+            if (trimmed.length <= 340) {
               cleanSegments.push(rawSeg);
             } else {
               const splitSubs = buildSegmentsFromText(trimmed, {
@@ -2506,9 +2763,9 @@ export const useCompanionStore = create<CompanionStoreState>()(
                   ...sub,
                   label: rawSeg.label || sub.label,
                   pose: normalizeVisualPoseId(rawSeg.pose),
-                  speechTone: normalizeSpeechTone(rawSeg.speechTone),
+                  speechTone: sub.speechTone,
                   gesture: rawSeg.gesture || sub.gesture,
-                  pauseMs: rawSeg.pauseMs ?? sub.pauseMs,
+                  pauseMs: 45,
                 });
               }
             }
@@ -2519,6 +2776,25 @@ export const useCompanionStore = create<CompanionStoreState>()(
           stopAllPlaybackInternal(true);
           const mySession = yapSessionSeq;
           const start = Math.max(0, Math.min(cleanSegments.length - 1, startIndex));
+
+          // Lock ONE consistent tone & ONE consistent TTS provider for the ENTIRE explanation
+          // so Makima's voice, pitch, and tempo never switch or jump mid-lecture!
+          const firstTone = normalizeSpeechTone(cleanSegments[start]?.speechTone);
+          const lockedLectureTone: SpeechTone =
+            firstTone === "stern" || firstTone === "shy" ? firstTone : "calm";
+
+          const initSt = get();
+          const initSrc = normalizeVoiceSource(initSt.voiceSource);
+          let lockedProviderOverride: "gemini" | "neural" | "elevenlabs" | undefined =
+            initSrc === "gemini" &&
+            cleanSegments.length > 1 &&
+            !initSt.useGeminiForLongExplain
+              ? "neural"
+              : initSrc === "gemini" ||
+                  initSrc === "neural" ||
+                  initSrc === "elevenlabs"
+                ? initSrc
+                : undefined;
 
           const waitIfPaused = async () => {
             if (!yapPausedFlag) return;
@@ -2549,14 +2825,14 @@ export const useCompanionStore = create<CompanionStoreState>()(
 
             const seg = cleanSegments[i];
             const segPose = normalizeVisualPoseId(seg.pose);
-            const segTone = normalizeSpeechTone(seg.speechTone);
+            const visualTone = normalizeSpeechTone(seg.speechTone);
             const segGesture = seg.gesture || "soft_nod";
             const segPoseKey = mapVisualPoseToPoseKey(
               segPose,
               segGesture,
-              segTone === "teasing"
+              visualTone === "teasing"
                 ? "tease"
-                : segTone === "proud"
+                : visualTone === "proud"
                 ? "proud"
                 : "happy"
             );
@@ -2569,16 +2845,16 @@ export const useCompanionStore = create<CompanionStoreState>()(
               pose: segPoseKey,
               gesture: segGesture,
               emotion:
-                segTone === "stern"
+                visualTone === "stern"
                   ? "angry"
-                  : segTone === "teasing"
+                  : visualTone === "teasing"
                   ? "tease"
-                  : segTone === "proud"
+                  : visualTone === "proud"
                   ? "proud"
-                  : segTone === "affectionate"
+                  : visualTone === "affectionate"
                   ? "happy"
                   : "relaxed",
-              speechTone: segTone,
+              speechTone: lockedLectureTone,
               visualPoseOverride: s.manualPoseLocked
                 ? s.visualPoseOverride
                 : segPose,
@@ -2599,56 +2875,22 @@ export const useCompanionStore = create<CompanionStoreState>()(
               },
             }));
 
-            // Compute consistent TTS provider once for BOTH prefetch and playback (prevents Gemini quota leak & cache miss)
-            const stSeg = get();
-            const srcSeg = normalizeVoiceSource(stSeg.voiceSource);
-            const segProviderOverride =
-              srcSeg === "gemini" &&
-              cleanSegments.length > 1 &&
-              !stSeg.useGeminiForLongExplain
-                ? ("neural" as const)
-                : undefined;
-            const effectiveSegProvider = segProviderOverride ?? srcSeg;
-
-            // Stagger prefetch of segment i+1 by 1.2s so segment i always gets
-            // uncontested priority on Edge TTS (avoids Microsoft Edge concurrent
-            // WebSocket drops) while still warming IndexedDB well before segment i ends!
-            let segPrefetchTimer: number | null = null;
-            const nextSeg = cleanSegments[i + 1];
+            // Lookahead prefetch of segment i+1 (and i+2 if short) using the EXACT locked provider & tone
+            // so the next AudioBuffer is ALREADY decoded in RAM before segment i finishes -> 0ms gap!
             if (
-              nextSeg &&
               !voiceMutedOrPodcast() &&
-              (effectiveSegProvider === "gemini" ||
-                effectiveSegProvider === "neural" ||
-                effectiveSegProvider === "elevenlabs")
+              (lockedProviderOverride === "gemini" ||
+                lockedProviderOverride === "neural" ||
+                lockedProviderOverride === "elevenlabs")
             ) {
-              const nextIsCold =
-                stSeg.angerStage === 3 ||
-                normalizeSpeechTone(nextSeg.speechTone) === "stern";
-              segPrefetchTimer = window.setTimeout(() => {
-                segPrefetchTimer = null;
-                if (mySession !== yapSessionSeq || yapPausedFlag) return;
-                void resolveServerTtsAudio({
-                  text: normalizeForSpeech(nextSeg.text, 620),
-                  provider: effectiveSegProvider,
-                  tone: normalizeSpeechTone(nextSeg.speechTone),
-                  voiceStyle: stSeg.voiceStyle,
-                  seriousColdAnger:
-                    stSeg.seriousColdAngerVoice && stSeg.angerStage === 3,
-                  preset: stSeg.voicePreset,
-                  geminiVoice: stSeg.geminiVoice,
-                  edgeVoice: stSeg.edgeVoice,
-                  rate: Math.max(
-                    0.7,
-                    Math.min(1.35, stSeg.voiceRate + (nextIsCold ? -0.04 : 0))
-                  ),
-                  pitch: Math.max(
-                    0.75,
-                    Math.min(1.3, stSeg.voicePitch + (nextIsCold ? -0.05 : 0))
-                  ),
-                  localTtsUrl: stSeg.localTtsUrl,
-                }).catch(() => {});
-              }, 600);
+              const nextSeg1 = cleanSegments[i + 1];
+              if (nextSeg1) {
+                prefetchCompanionVoiceLine(nextSeg1.text, lockedLectureTone, {
+                  priority: 6,
+                  category: `yap_seg_${i + 1}`,
+                  providerOverride: lockedProviderOverride,
+                });
+              }
             }
 
             if (voiceMutedOrPodcast()) {
@@ -2656,20 +2898,24 @@ export const useCompanionStore = create<CompanionStoreState>()(
               await sleepPause(Math.min(5200, Math.max(2600, seg.text.length * 22)));
             } else {
               try {
-                await get().speakText(seg.text, segTone, {
+                await get().speakText(seg.text, lockedLectureTone, {
                   priority: 6,
                   category: `yap_seg_${i}`,
-                  providerOverride: segProviderOverride,
+                  providerOverride: lockedProviderOverride,
                   suppressPendingDrain: true,
                   isSegmentChunk: true,
                 });
+                // If Gemini fell back to Edge Neural on segment i, lock remaining segments to
+                // Edge Neural so the voice stays 100% consistent instead of flip-flopping!
+                const activeProv = (get().lastActiveTtsProvider ?? "").toLowerCase();
+                if (
+                  lockedProviderOverride === "gemini" &&
+                  activeProv.includes("edge")
+                ) {
+                  lockedProviderOverride = "neural";
+                }
               } catch {
                 // Never abort remaining segments on a transient single-segment glitch
-              } finally {
-                if (segPrefetchTimer !== null) {
-                  window.clearTimeout(segPrefetchTimer);
-                  segPrefetchTimer = null;
-                }
               }
             }
 
@@ -2678,7 +2924,7 @@ export const useCompanionStore = create<CompanionStoreState>()(
             if (mySession !== yapSessionSeq) return;
 
             if (i < cleanSegments.length - 1) {
-              await sleepPause(Math.max(150, Math.min(600, seg.pauseMs || 280)));
+              await sleepPause(45);
             }
           }
 
@@ -2696,6 +2942,7 @@ export const useCompanionStore = create<CompanionStoreState>()(
             typeof window === "undefined" ||
             !state.enabled ||
             activeVoiceSource === "mute" ||
+            state.voiceVolume <= 0.005 ||
             state.isPodcastPlaying
           ) {
             scheduleReturnToIdle(2800);
@@ -2718,6 +2965,50 @@ export const useCompanionStore = create<CompanionStoreState>()(
             });
             if (autoSegments.length > 1) {
               await get().speakSegments(autoSegments, "explain", 0);
+              return;
+            }
+          }
+
+          // Instant Head/Tail Parallel Pipeline for medium voice-overs (150–340 chars):
+          // Speak short Sentence 1 immediately (~400ms TTFA) while Sentence 2+ synthesizes
+          // & pre-decodes in parallel in RAM for a seamless 0ms handoff!
+          if (
+            !options.isSegmentChunk &&
+            fullCleanSpoken.length > 150 &&
+            (activeVoiceSource === "gemini" ||
+              activeVoiceSource === "neural" ||
+              activeVoiceSource === "elevenlabs")
+          ) {
+            const headMatch = fullCleanSpoken.match(/^(.{22,145}?[.!?])\s+([\s\S]{18,})$/);
+            if (headMatch) {
+              const headText = headMatch[1].trim();
+              const tailText = headMatch[2].trim();
+              const headPriorityNum = toNumericPriority(options.priority);
+              const splitTone = normalizeSpeechTone(rawTone);
+              // Fire tail prefetch + pre-decode at t=0ms in parallel with head!
+              prefetchCompanionVoiceLine(tailText, splitTone, {
+                priority: headPriorityNum,
+                category: options.category,
+                providerOverride: options.providerOverride,
+              });
+              const genBeforeHead = speechGeneration;
+              await get().speakText(headText, splitTone, {
+                ...options,
+                suppressPendingDrain: true,
+                isSegmentChunk: true,
+              });
+              // Only continue to tail if nothing preempted head during playback
+              if (
+                speechGeneration === genBeforeHead + 1 &&
+                get().enabled &&
+                !get().isPodcastPlaying &&
+                normalizeVoiceSource(get().voiceSource) !== "mute"
+              ) {
+                await get().speakText(tailText, splitTone, {
+                  ...options,
+                  isSegmentChunk: true,
+                });
+              }
               return;
             }
           }
@@ -2854,7 +3145,7 @@ export const useCompanionStore = create<CompanionStoreState>()(
                     category: nextItem.category,
                   });
                 }
-              }, 360);
+              }, 110);
               return;
             }
 
@@ -2888,7 +3179,7 @@ export const useCompanionStore = create<CompanionStoreState>()(
               activeFetchAbort = controller;
               const timeoutId = window.setTimeout(
                 () => controller.abort(),
-                34_000
+                12_000
               );
 
               const stNow = get();
@@ -2981,16 +3272,17 @@ export const useCompanionStore = create<CompanionStoreState>()(
                 stopMediaOnlyInternal();
 
                 // Primary Web Audio path: single decodeAudioData() -> Anime Brightness Studio EQ -> 3-band FFT Lip-Sync
-                const AudioCtxCtor =
-                  window.AudioContext ||
-                  (
-                    window as unknown as {
-                      webkitAudioContext?: typeof AudioContext;
-                    }
-                  ).webkitAudioContext;
+                if (!activeAudioCtx || activeAudioCtx.state === "closed") {
+                  activeAudioCtx = createInteractiveCompanionAudioContext();
+                }
 
-                if (AudioCtxCtor) {
-                  if (!activeAudioCtx) activeAudioCtx = new AudioCtxCtor();
+                if (activeAudioCtx) {
+                  if (
+                    activeAudioCtx.state === "suspended" ||
+                    (activeAudioCtx.state as string) === "interrupted"
+                  ) {
+                    await activeAudioCtx.resume().catch(() => {});
+                  }
                   const stPlay = get();
                   const handle = await startAudioBlobWithAnimeEq({
                     ctx: activeAudioCtx,
@@ -3045,13 +3337,17 @@ export const useCompanionStore = create<CompanionStoreState>()(
                   }
                 }
 
-                // Fallback HTMLAudioElement path if AudioContext decode failed
+                // Fallback HTMLAudioElement path if AudioContext decode failed or stayed suspended
                 if (myGen !== speechGeneration) return;
                 stopMediaOnlyInternal();
                 const url = URL.createObjectURL(blob);
                 activeAudioUrl = url;
-                const audio = new Audio(url);
+                const audio = mobileUnlockedAudioEl ?? new Audio();
+                audio.muted = false;
                 audio.crossOrigin = "anonymous";
+                audio.setAttribute("playsinline", "true");
+                (audio as HTMLAudioElement & { playsInline?: boolean }).playsInline = true;
+                audio.src = url;
                 audio.volume = Math.max(0, Math.min(1, get().voiceVolume));
                 const stAudio = get();
                 if (stAudio.yapPlayback?.active && stAudio.yapSpeed > 1.01) {
@@ -4022,7 +4318,14 @@ export const useCompanionStore = create<CompanionStoreState>()(
             (attachment
               ? `Tolong jelaskan isi materi dari file "${attachment.name}" secara runtut seperti guru profesional.`
               : "");
-          if (!trimmed || get().isThinking) return;
+          if (!trimmed) return;
+          if (get().isThinking) {
+            if (!options.voiceCall) return;
+            // In live 2-way voice call, a new spoken turn preempts any stalled/in-flight turn cleanly!
+            abortActiveChatStreamInternal();
+            stopAllPlaybackInternal(true);
+            set({ isThinking: false, isSpeaking: false, isAudioPlaying: false });
+          }
 
           const effectiveTeacherMode = Boolean(options.teacherMode || attachment);
           const nowMs = Date.now();
@@ -4534,7 +4837,6 @@ export const useCompanionStore = create<CompanionStoreState>()(
             return;
           }
 
-          const chatStreamStartGen = speechGeneration;
           isStreamDraining = true;
 
           const parseMetaHeader = (
@@ -4621,10 +4923,19 @@ export const useCompanionStore = create<CompanionStoreState>()(
             streamReceipts.push(...instantReceipts);
           }
 
+          abortActiveChatStreamInternal();
+          const streamCtrl = new AbortController();
+          activeChatStreamAbort = streamCtrl;
+          const streamTimeoutId =
+            typeof window !== "undefined"
+              ? window.setTimeout(() => streamCtrl.abort(), 24_000)
+              : null;
+
           try {
             const res = await fetch("/api/ai/companion/stream", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
+              signal: streamCtrl.signal,
               body: JSON.stringify({
                 message: trimmed.slice(0, 3400),
                 voiceCall: Boolean(options.voiceCall),
@@ -4842,23 +5153,43 @@ export const useCompanionStore = create<CompanionStoreState>()(
                 }));
 
                 // Sentence-level streaming TTS: start speaking Sentence 1 immediately while Sentence 2+ streams!
+                // Pass `isSegmentChunk: true` so Sentence 1 is never double-split & always locks consistent voice!
                 if (!firstSentenceTriggered && myTurnSeq === turnSequence) {
-                  const sMatch = fullReply.match(/^(.{22,}?[.!?])\s+/);
+                  const sMatch =
+                    fullReply.match(/^(.{12,}?[.!?])\s+/) ??
+                    fullReply.match(/^(.{42,}?[,;:])\s+/);
                   const stNow = get();
                   const canSpeakNow =
                     stNow.enabled &&
                     !stNow.isPodcastPlaying &&
+                    stNow.voiceVolume > 0.005 &&
+                    (stNow.autoSpeakExplanations || Boolean(options?.voiceCall)) &&
                     normalizeVoiceSource(stNow.voiceSource) !== "mute";
                   if (sMatch && canSpeakNow) {
                     firstSentenceTriggered = true;
                     firstSpokenRaw = sMatch[1].trim();
+                    const srcS1 = normalizeVoiceSource(stNow.voiceSource);
+                    // If user is in deep/long explain mode with Gemini disabled for long replies,
+                    // start Sentence 1 with Edge Neural immediately so voice NEVER changes mid-reply!
+                    const s1ProviderOverride =
+                      srcS1 === "gemini" &&
+                      !stNow.useGeminiForLongExplain &&
+                      (stNow.replyDepthPreference === "yapping_lengkap" ||
+                        options?.forceMode === "explain" ||
+                        options?.forceMode === "deep_yap")
+                        ? ("neural" as const)
+                        : undefined;
                     firstSpokenPromise = get().speakText(
                       firstSpokenRaw,
-                      activeTone,
+                      activeTone === "stern" || activeTone === "shy"
+                        ? activeTone
+                        : "calm",
                       {
                         priority: 6,
                         category: "chat_s1",
+                        providerOverride: s1ProviderOverride,
                         suppressPendingDrain: true,
+                        isSegmentChunk: true,
                       }
                     );
                   }
@@ -4966,58 +5297,80 @@ export const useCompanionStore = create<CompanionStoreState>()(
               const remainingRaw = fullReply.startsWith(firstSpokenRaw)
                 ? fullReply.slice(firstSpokenRaw.length).trim()
                 : "";
-              // Prefetch sentence 2+ into IndexedDB cache while sentence 1 plays for zero pause gap!
-              const srcNow = normalizeVoiceSource(get().voiceSource);
+              const steadyChatTone: SpeechTone =
+                activeTone === "stern" || activeTone === "shy"
+                  ? activeTone
+                  : "calm";
+              const stPrefetch = get();
+              const srcNow = normalizeVoiceSource(stPrefetch.voiceSource);
+              const isMultiSegRemain = remainingRaw.length > 320;
+              const remainSegs = isMultiSegRemain
+                ? buildSegmentsFromText(remainingRaw, {
+                    mode: "explain",
+                    defaultPose: metaVisualPose ?? "encourage",
+                    defaultTone: steadyChatTone,
+                  })
+                : null;
+
+              // Match exact provider used for remaining playback so prefetch is a 100% cache hit
+              // and voice stays consistent across the entire reply!
+              const remainProviderOverride: "gemini" | "neural" | "elevenlabs" | undefined =
+                srcNow === "gemini" &&
+                isMultiSegRemain &&
+                !stPrefetch.useGeminiForLongExplain
+                  ? "neural"
+                  : srcNow === "gemini" ||
+                      srcNow === "neural" ||
+                      srcNow === "elevenlabs"
+                    ? srcNow
+                    : undefined;
+
+              // Prefetch the very next chunk (either full remainingRaw or Segment 0 of remainSegs)
+              // while Sentence 1 is still speaking -> 0ms pause gap!
+              const nextPrefetchText = remainSegs
+                ? remainSegs[0]?.text ?? ""
+                : remainingRaw;
               if (
-                remainingRaw.length >= 4 &&
-                remainingRaw.length <= 280 &&
-                (srcNow === "gemini" ||
-                  srcNow === "neural" ||
-                  srcNow === "elevenlabs") &&
-                !get().isPodcastPlaying
+                nextPrefetchText.length >= 4 &&
+                remainProviderOverride &&
+                !stPrefetch.isPodcastPlaying
               ) {
-                const stPrefetch = get();
-                void resolveServerTtsAudio({
-                  text: normalizeForSpeech(remainingRaw),
-                  provider: srcNow,
-                  tone: activeTone,
-                  preset: stPrefetch.voicePreset,
-                  voiceStyle: stPrefetch.voiceStyle,
-                  geminiVoice: stPrefetch.geminiVoice,
-                  edgeVoice: stPrefetch.edgeVoice,
-                  seriousColdAnger: stPrefetch.seriousColdAngerVoice,
-                  localTtsUrl: stPrefetch.localTtsUrl,
-                  rate: stPrefetch.voiceRate,
-                  pitch: stPrefetch.voicePitch,
-                }).catch(() => {});
+                prefetchCompanionVoiceLine(nextPrefetchText, steadyChatTone, {
+                  priority: 6,
+                  category: remainSegs ? "yap_seg_0" : "chat_s2",
+                  providerOverride: remainProviderOverride,
+                });
               }
 
               await firstSpokenPromise;
 
+              // Check `myTurnSeq === turnSequence` (not fragile `+ 1` gen arithmetic) so
+              // Sentence 2+ NEVER gets silently dropped after Sentence 1 finishes!
               if (
                 myTurnSeq === turnSequence &&
                 remainingRaw.length >= 4 &&
-                speechGeneration === chatStreamStartGen + 1 &&
                 get().enabled &&
                 !get().isPodcastPlaying &&
+                get().voiceVolume > 0.005 &&
+                (get().autoSpeakExplanations || Boolean(options?.voiceCall)) &&
                 normalizeVoiceSource(get().voiceSource) !== "mute"
               ) {
-                if (remainingRaw.length > 280) {
-                  const segs = buildSegmentsFromText(remainingRaw, {
-                    mode: "explain",
-                    defaultPose: metaVisualPose ?? "encourage",
-                    defaultTone: activeTone,
-                  });
-                  await get().speakSegments(segs, "explain", 0);
+                if (remainSegs && remainSegs.length > 1) {
+                  await get().speakSegments(remainSegs, "explain", 0);
                 } else {
-                  await get().speakText(remainingRaw, activeTone, {
+                  await get().speakText(remainingRaw, steadyChatTone, {
                     priority: 6,
                     category: "chat_s2",
+                    providerOverride: remainProviderOverride,
                     suppressPendingDrain: true,
+                    isSegmentChunk: true,
                   });
                 }
               }
-            } else if (myTurnSeq === turnSequence) {
+            } else if (
+              myTurnSeq === turnSequence &&
+              (get().autoSpeakExplanations || Boolean(options?.voiceCall))
+            ) {
               await get().speakText(fullReply, activeTone, {
                 priority: 6,
                 category: "chat",
@@ -5089,9 +5442,15 @@ export const useCompanionStore = create<CompanionStoreState>()(
               });
             }
           } finally {
+            if (streamTimeoutId !== null && typeof window !== "undefined") {
+              window.clearTimeout(streamTimeoutId);
+            }
+            if (activeChatStreamAbort === streamCtrl) {
+              activeChatStreamAbort = null;
+            }
             isStreamDraining = false;
             if (myTurnSeq === turnSequence) {
-              set({ isTurnActive: false });
+              set({ isThinking: false, isTurnActive: false });
             }
             options.onSpeechDone?.();
           }
@@ -5100,7 +5459,7 @@ export const useCompanionStore = create<CompanionStoreState>()(
     },
     {
       name: "albetlearn-companion-makima-v3",
-      storage: createJSONStorage(() => localStorage),
+      storage: createJSONStorage(() => safeBrowserStorage),
       skipHydration: true,
       partialize: (state) => ({
         enabled: state.enabled,
