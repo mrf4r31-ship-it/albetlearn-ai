@@ -1,12 +1,16 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createEmptyCard } from "ts-fsrs";
 import {
+  BookOpen,
   CheckCircle2,
+  ClipboardPaste,
   ClipboardPlus,
   Layers,
   ListChecks,
+  Mic,
+  MicOff,
   Plus,
   Sparkles,
   Trash2,
@@ -72,6 +76,19 @@ export function QuickCaptureTab({
   const [nodes, setNodes] = useState<ConceptNode[]>([]);
   const [draft, setDraft] = useState("");
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [isDictating, setIsDictating] = useState(false);
+  const speechRef = useRef<{ stop: () => void } | null>(null);
+
+  useEffect(() => {
+    return () => {
+      try {
+        speechRef.current?.stop();
+      } catch {
+        // Ignore
+      }
+      speechRef.current = null;
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -181,6 +198,15 @@ export function QuickCaptureTab({
     const targetNode = nodes[0];
     const nowMs = Date.now();
     const { front, back } = deriveCardFromSnippet(trimmed, activeModule.title);
+    const clozeMatches = Array.from(front.matchAll(/\{\{([^}]+)\}\}/g)).map(
+      (m) => m[1].trim()
+    );
+    const safeQuestion =
+      clozeMatches.length > 0
+        ? front.replace(/\{\{([^}]+)\}\}/g, "____")
+        : front;
+    const safeAnswer =
+      clozeMatches.length > 0 ? clozeMatches.join("; ") : back;
 
     const quiz: QuizItem = {
       id: `${activeModule.id}__cap_quiz_${nowMs}`,
@@ -188,8 +214,8 @@ export function QuickCaptureTab({
       nodeId: targetNode?.id ?? `${activeModule.id}__node-1`,
       format: "esai",
       difficulty: "medium",
-      question: front,
-      correctAnswer: back,
+      question: safeQuestion,
+      correctAnswer: safeAnswer,
       explanation: `Berdasarkan catatan Quick Capture Anda: ${trimmed}`,
       attempts: 0,
       correctCount: 0,
@@ -223,23 +249,146 @@ export function QuickCaptureTab({
     );
   };
 
+  const handlePasteClipboard = async () => {
+    try {
+      const clip = (await navigator.clipboard.readText()).trim();
+      if (!clip) {
+        showNotice("Clipboard sedang kosong.");
+        return;
+      }
+      setDraft((prev) => (prev.trim() ? `${prev}\n${clip}` : clip));
+    } catch {
+      showNotice("Gunakan Ctrl+V / Tempel langsung di kotak teks.");
+    }
+  };
+
+  const handleToggleDictation = () => {
+    if (isDictating) {
+      try {
+        speechRef.current?.stop();
+      } catch {
+        // Ignore
+      }
+      speechRef.current = null;
+      setIsDictating(false);
+      return;
+    }
+    const w = window as unknown as {
+      SpeechRecognition?: new () => {
+        lang: string;
+        continuous: boolean;
+        interimResults: boolean;
+        onresult: ((ev: { resultIndex: number; results: ArrayLike<{ isFinal: boolean; 0?: { transcript?: string } }> }) => void) | null;
+        onerror: (() => void) | null;
+        onend: (() => void) | null;
+        start: () => void;
+        stop: () => void;
+      };
+      webkitSpeechRecognition?: new () => {
+        lang: string;
+        continuous: boolean;
+        interimResults: boolean;
+        onresult: ((ev: { resultIndex: number; results: ArrayLike<{ isFinal: boolean; 0?: { transcript?: string } }> }) => void) | null;
+        onerror: (() => void) | null;
+        onend: (() => void) | null;
+        start: () => void;
+        stop: () => void;
+      };
+    };
+    const Ctor = w.SpeechRecognition ?? w.webkitSpeechRecognition;
+    if (!Ctor) {
+      showNotice("Browser belum mendukung dikte suara. Gunakan Chrome/Edge.");
+      return;
+    }
+    try {
+      const rec = new Ctor();
+      rec.lang = "id-ID";
+      rec.continuous = true;
+      rec.interimResults = false;
+      rec.onresult = (ev) => {
+        const parts: string[] = [];
+        for (let i = ev.resultIndex; i < ev.results.length; i++) {
+          const r = ev.results[i];
+          if (r?.isFinal && r[0]?.transcript) {
+            parts.push(r[0].transcript.trim());
+          }
+        }
+        if (parts.length > 0) {
+          setDraft((prev) => (prev.trim() ? `${prev} ${parts.join(" ")}` : parts.join(" ")));
+        }
+      };
+      rec.onerror = () => {
+        setIsDictating(false);
+        speechRef.current = null;
+      };
+      rec.onend = () => {
+        setIsDictating(false);
+        speechRef.current = null;
+      };
+      speechRef.current = rec;
+      rec.start();
+      setIsDictating(true);
+    } catch {
+      setIsDictating(false);
+      showNotice("Gagal mengakses mikrofon.");
+    }
+  };
+
+  const handleAppendToSource = async (text: string) => {
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    const base = activeModule.sourceText?.trim() || "";
+    const combined = base
+      ? `${base}\n\n--- [Dari Tempel Cepat] ---\n${trimmed}`.slice(0, 120_000)
+      : trimmed;
+    await db.modules.update(activeModule.id, {
+      sourceText: combined,
+      rawContentLength: combined.length,
+      updatedAt: Date.now(),
+    });
+    showNotice("Potongan ditambahkan ke Dokumen Sumber modul.");
+    await onDataUpdated();
+  };
+
   return (
     <section className="space-y-4">
       {/* Quick Capture Composer */}
       <form
         onSubmit={(e) => void handleSaveCapture(e)}
-        className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-4 sm:p-5 space-y-3"
+        className="bento-card p-4 sm:p-5 space-y-3"
       >
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <ClipboardPlus className="h-4 w-4 text-[var(--highlight)]" />
             <h2 className="text-sm font-bold text-[var(--text-primary)]">
               Tempel Cepat (Quick Capture)
             </h2>
           </div>
-          <span className="font-mono text-[10px] text-[var(--text-muted)]">
-            Dukung LaTeX $...$ &amp; Cloze &#123;&#123;...&#125;&#125;
-          </span>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => void handlePasteClipboard()}
+              className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-2 py-1 text-[11px] font-semibold text-[var(--text-secondary)] hover:border-[var(--highlight)] hover:text-[var(--text-primary)]"
+            >
+              <ClipboardPaste className="h-3 w-3 text-[var(--highlight)]" />
+              <span>Clipboard</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleToggleDictation}
+              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold ${
+                isDictating
+                  ? "border-[var(--status-danger)] bg-[var(--status-danger-soft)] text-[var(--status-danger)]"
+                  : "border-[var(--border-subtle)] bg-[var(--surface-bg)] text-[var(--text-secondary)] hover:border-[var(--highlight)] hover:text-[var(--text-primary)]"
+              }`}
+            >
+              {isDictating ? <MicOff className="h-3 w-3" /> : <Mic className="h-3 w-3 text-[var(--highlight)]" />}
+              <span>{isDictating ? "Stop" : "Suara"}</span>
+            </button>
+            <span className="hidden sm:inline font-mono text-[10px] text-[var(--text-muted)]">
+              LaTeX $...$ · Cloze &#123;&#123;...&#125;&#125;
+            </span>
+          </div>
         </div>
 
         <textarea
@@ -321,7 +470,7 @@ export function QuickCaptureTab({
             {captures.map((cap) => (
               <article
                 key={cap.id}
-                className="flex flex-col justify-between rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-4"
+                className="bento-card flex flex-col justify-between p-4"
               >
                 <div>
                   <div className="mb-2 flex items-center justify-between gap-2">
@@ -365,6 +514,14 @@ export function QuickCaptureTab({
                   >
                     <ListChecks className="h-3 w-3 text-[var(--highlight)]" />
                     <span>Ubah jadi Soal</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleAppendToSource(cap.text)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-2.5 py-1 text-[11px] font-semibold text-[var(--text-secondary)] hover:border-[var(--highlight)] hover:text-[var(--text-primary)]"
+                  >
+                    <BookOpen className="h-3 w-3" />
+                    <span>Ke Sumber</span>
                   </button>
                   {onAskTutor && (
                     <button

@@ -137,7 +137,8 @@ export async function propagateFireCredit(
       Number((previousMastery + info.credit).toFixed(4))
     );
     const actualDelta = Number((newMastery - previousMastery).toFixed(4));
-    const credited = Math.max(actualDelta, info.credit);
+    if (actualDelta < MIN_PROPAGATION_CREDIT) continue;
+    const credited = actualDelta;
 
     const updated: ConceptNode = {
       ...node,

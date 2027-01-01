@@ -513,9 +513,18 @@ export async function appendSourceToModuleInDb(
       .filter((s): s is string => Boolean(s && s.trim()))
       .join("\n\n")
       .slice(0, 6000),
-    mnemonics: Array.from(
-      new Set([...(existing.mnemonics ?? []), ...(output.mnemonics ?? [])])
-    ).slice(0, 10),
+    mnemonics: (() => {
+      const merged = [...(existing.mnemonics ?? []), ...(output.mnemonics ?? [])];
+      const seen = new Set<string>();
+      return merged
+        .filter((item) => {
+          const key = (item?.concept ?? "").trim().toLowerCase();
+          if (!key || seen.has(key)) return false;
+          seen.add(key);
+          return true;
+        })
+        .slice(0, 10);
+    })(),
     rawContentLength: (existing.rawContentLength ?? 0) + options.rawContentLength,
     nodeCount: existing.nodeCount + newNodes.length,
     flashcardCount: existing.flashcardCount + newFlashcards.length,

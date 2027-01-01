@@ -545,6 +545,7 @@
     }
   },
   "notes": {
-    "teaseRightEdge": "Padded +40px transparent margin & 10px edge feather applied to prevent WebGL UV smear; source elbow outer curve remains cropped in raw artwork."
+    "elbowsRepaired": "Completed outer elbows cleanly on tease, smug, and annoyed (all 16 base/blink/talking variants) within 836x1344 with >=10px transparent margin and zero face/rig shift.",
+    "mouthCleanup": "Removed residual smile-corner whiskers on O-viseme sprites and calibrated 3/4 side profile mouth UV + independent mouthTiltDeg to eliminate double-mouth artifacts."
   }
 }

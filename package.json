@@ -7,7 +7,8 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test:e2e": "e2e run"
   },
   "dependencies": {
     "@ai-sdk/google": "^4.0.149",
@@ -41,12 +42,14 @@
     "zustand": "^5.1.1"
   },
   "devDependencies": {
+    "@e2e-dev/web": "^0.17.2",
     "@playwright/test": "^1.66.1",
     "@tailwindcss/turbopack": "4.3.3",
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "@types/three": "^0.188.0",
+    "e2e": "^0.26.1",
     "eslint": "^10",
     "eslint-config-next": "16.5.3",
     "tailwindcss": "4.3.3",

@@ -140,13 +140,15 @@ export function CramMode({
     return () => window.clearInterval(interval);
   }, [drillState]);
 
-  // Finish drill cleanly once timer reaches 0 (single XP award even in StrictMode)
+  // Finish drill cleanly once timer reaches 0 (StrictMode-safe: ref only guards XP, never blocks transition!)
   useEffect(() => {
-    if (drillState !== "running" || secondsLeft > 0 || drillAwardedRef.current) {
+    if (drillState !== "running" || secondsLeft > 0) {
       return;
     }
-    drillAwardedRef.current = true;
-    useSettingsStore.getState().awardXp(20, "Selesai Drill Cram H-1");
+    if (!drillAwardedRef.current) {
+      drillAwardedRef.current = true;
+      useSettingsStore.getState().awardXp(20, "Selesai Drill Cram H-1");
+    }
     const t = window.setTimeout(() => setDrillState("finished"), 0);
     return () => window.clearTimeout(t);
   }, [drillState, secondsLeft]);
@@ -287,6 +289,13 @@ export function CramMode({
             lastReviewedAt: nowMs,
             updatedAt: nowMs,
           });
+          setNodes((prev) =>
+            prev.map((n) =>
+              n.id === node.id
+                ? { ...n, masteryScore: bktAfter, lastReviewedAt: nowMs, updatedAt: nowMs }
+                : n
+            )
+          );
         }
 
         await db.studyLogs.put({
@@ -365,7 +374,7 @@ export function CramMode({
       <div
         role="tablist"
         aria-label="Sub-mode Cram H-1"
-        className="grid grid-cols-3 gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-1.5"
+        className="tab-tray grid w-full grid-cols-3"
       >
         {(
           [
@@ -398,21 +407,11 @@ export function CramMode({
               role="tab"
               aria-selected={active}
               onClick={() => setSubTab(tab.id)}
-              className={`flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 rounded-lg px-1.5 sm:px-2.5 py-2 text-[11px] sm:text-xs font-bold transition-colors ${
-                active
-                  ? "bg-[var(--accent-bg)] text-[var(--accent-fg)]"
-                  : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-              }`}
+              className="tab-item justify-center"
             >
-              <Icon className="h-4 w-4 shrink-0" />
+              <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
               <span className="truncate">{tab.label}</span>
-              <span
-                className={`hidden sm:inline rounded px-1.5 py-0.5 font-mono text-[10px] ${
-                  active
-                    ? "bg-[var(--accent-fg)]/15"
-                    : "bg-[var(--surface-bg)] text-[var(--text-muted)]"
-                }`}
-              >
+              <span className="hidden sm:inline rounded bg-[var(--surface-bg)] px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-[var(--text-muted)]">
                 {tab.count}
               </span>
             </button>
@@ -426,10 +425,10 @@ export function CramMode({
           {activeModule.cramSummary && (() => {
             const cramItems = activeModule.cramSummary
               .split(/\n+|(?=\s*•\s+)/)
-              .map((line) => line.replace(/^\s*[•\-*]\s*/, "").trim())
+              .map((line) => line.replace(/^\s*(?:•\s*|[-*]\s+)/, "").trim())
               .filter((line) => line.length >= 6);
             return (
-              <section className="game-hud-panel rounded-2xl p-5">
+              <section className="bento-card rpg-frame p-5">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 font-mono text-[10px] font-bold uppercase tracking-widest text-[var(--highlight)]">
                     <Sparkles className="h-3.5 w-3.5" />

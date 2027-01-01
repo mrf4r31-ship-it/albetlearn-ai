@@ -20,7 +20,7 @@ import {
 import { ModuleQuizSchema } from "@/lib/ai/schemas";
 import type { QuizDifficulty, QuizDifficultySetting } from "@/lib/db/dexie";
 
-export const maxDuration = 60;
+export const maxDuration = 120;
 
 const FocusNodeSchema = z.object({
   id: z.string().min(1),
@@ -35,7 +35,7 @@ const QuizGenRequestSchema = z
   .object({
     moduleTitle: z.string().min(1).optional(),
     moduleText: z.string().max(12_000).optional(),
-    count: z.number().int().min(3).max(30).default(10),
+    count: z.number().int().min(3).max(100).default(10),
     difficulty: z.enum(["easy", "medium", "hard", "adaptive"]).default("medium"),
     subjectDomain: z
       .enum([
@@ -50,13 +50,27 @@ const QuizGenRequestSchema = z
     subjectInstruction: z.string().optional(),
     focusNodes: z.array(FocusNodeSchema).min(1).optional(),
     weakNodes: z.array(FocusNodeSchema).min(1).optional(),
-    existingQuestions: z.array(z.string()).max(60).optional(),
+    existingQuestions: z.array(z.string()).max(150).optional(),
     language: z.enum(["id", "en", "bilingual"]).optional(),
-    quizFormat: z.enum(["pilihan_ganda", "esai", "campuran"]).optional(),
+    quizFormat: z
+      .enum([
+        "pilihan_ganda",
+        "benar_salah",
+        "esai",
+        "studi_kasus",
+        "campuran",
+      ])
+      .optional(),
     settings: z
       .object({
         language: z.enum(["id", "en", "bilingual"]),
-        quizFormat: z.enum(["pilihan_ganda", "esai", "campuran"]),
+        quizFormat: z.enum([
+          "pilihan_ganda",
+          "benar_salah",
+          "esai",
+          "studi_kasus",
+          "campuran",
+        ]),
         depth: z.enum(["ringkas", "seimbang", "mendalam"]).optional(),
         tutorStyle: z.enum(["socratic", "langsung", "analogi"]).optional(),
       })
@@ -171,14 +185,20 @@ export async function POST(req: Request) {
 
     const actor = await resolveActorQuota(req);
 
-    // Note: include existingQuestions count + difficulty + count in cache key
+    const existingFingerprint = existingQuestions
+      .slice(-40)
+      .map((q) => q.trim().toLowerCase().slice(0, 48))
+      .join("|");
+
+    // Note: include existingQuestions fingerprint + count + difficulty + format in cache key
     const cacheKey = computeAiCacheKey([
-      "quiz-gen-v2",
+      "quiz-gen-v3",
       actor.userId || "guest",
       moduleTitle,
       targetNodes.map((n) => `${n.id}:${Math.round(n.masteryScore * 10)}`).join(","),
       String(count),
       difficulty,
+      existingFingerprint,
       String(existingQuestions.length),
       language,
       quizFormat,
@@ -215,9 +235,13 @@ export async function POST(req: Request) {
     const formatRule =
       quizFormat === "pilihan_ganda"
         ? "Seluruh soal WAJIB bertipe 'pilihan_ganda' dengan tepat 4 opsi masuk akal dan pengecoh berbasis miskonsepsi nyata."
-        : quizFormat === "esai"
-          ? "Seluruh soal WAJIB bertipe 'esai' atau 'studi_kasus' dengan options kosong [] dan correctAnswer berupa kunci rubrik padat."
-          : "Campur tipe soal secara seimbang ('pilihan_ganda', 'benar_salah', 'esai', 'studi_kasus').";
+        : quizFormat === "benar_salah"
+          ? "Seluruh soal WAJIB bertipe 'benar_salah' dengan options persis ['Benar', 'Salah'] (atau ['True', 'False'] jika English) dan correctAnswer persis salah satunya."
+          : quizFormat === "esai"
+            ? "Seluruh soal WAJIB bertipe 'esai' dengan options kosong [] dan correctAnswer berupa kunci rubrik padat."
+            : quizFormat === "studi_kasus"
+              ? "Seluruh soal WAJIB bertipe 'studi_kasus' berbasis skenario analisis nyata HOTS dengan options kosong [] dan correctAnswer berupa kunci rubrik komprehensif."
+              : "Campur tipe soal secara seimbang ('pilihan_ganda', 'benar_salah', 'esai', 'studi_kasus').";
 
     const difficultyRule = buildDifficultyPrompt(difficulty, targetNodes);
 
@@ -235,9 +259,14 @@ export async function POST(req: Request) {
     const nodeLookup = new Map(targetNodes.map((n) => [n.id, n]));
     const fallbackNode = targetNodes[0];
 
-    // Split into 2 sequential batches when count > 15 to avoid token truncation & cross-batch duplicates
-    const batchSizes =
-      count > 15 ? [Math.ceil(count / 2), count - Math.ceil(count / 2)] : [count];
+    // Split into batches of max 15 questions (supports up to 100 questions cleanly without token truncation!)
+    const batchSizes: number[] = [];
+    let remaining = count;
+    while (remaining > 0) {
+      const nextChunk = Math.min(15, remaining);
+      batchSizes.push(nextChunk);
+      remaining -= nextChunk;
+    }
 
     const buildSystemPrompt = (batchCount: number) =>
       [
@@ -320,14 +349,68 @@ export async function POST(req: Request) {
             }
             seenIds.add(uniqueId);
 
+            const forcedType: OfflineQuizItem["type"] =
+              quizFormat === "campuran" ? rawQ.type : quizFormat;
+            const normalizedOptions =
+              forcedType === "benar_salah"
+                ? language === "en"
+                  ? ["True", "False"]
+                  : ["Benar", "Salah"]
+                : forcedType === "esai" || forcedType === "studi_kasus"
+                  ? []
+                  : Array.isArray(rawQ.options) && rawQ.options.length >= 2
+                    ? rawQ.options
+                    : [
+                        rawQ.correctAnswer.trim(),
+                        "Alternatif pengecoh A",
+                        "Alternatif pengecoh B",
+                        "Alternatif pengecoh C",
+                      ];
+
+            let normalizedCorrect = rawQ.correctAnswer.trim();
+            if (forcedType === "benar_salah") {
+              const lowerAns = normalizedCorrect.toLowerCase();
+              const isFalse =
+                /\b(salah|false|tidak\s*benar|keliru|incorrect|no)\b/.test(lowerAns) &&
+                !/\b(tidak\s*salah)\b/.test(lowerAns);
+              normalizedCorrect = isFalse
+                ? normalizedOptions[1]
+                : normalizedOptions[0];
+            } else if (
+              forcedType === "pilihan_ganda" &&
+              normalizedOptions.length >= 2
+            ) {
+              const exact = normalizedOptions.find(
+                (o) => o.trim().toLowerCase() === normalizedCorrect.toLowerCase()
+              );
+              if (exact) {
+                normalizedCorrect = exact;
+              } else {
+                const letterMatch = normalizedCorrect.match(/^([A-D])(?:[.)\s:]|$)/i);
+                const letterIdx = letterMatch
+                  ? letterMatch[1].toUpperCase().charCodeAt(0) - 65
+                  : -1;
+                if (letterIdx >= 0 && letterIdx < normalizedOptions.length) {
+                  normalizedCorrect = normalizedOptions[letterIdx];
+                } else {
+                  const partial = normalizedOptions.find(
+                    (o) =>
+                      o.toLowerCase().includes(normalizedCorrect.toLowerCase()) ||
+                      normalizedCorrect.toLowerCase().includes(o.toLowerCase())
+                  );
+                  normalizedCorrect = partial ?? normalizedOptions[0];
+                }
+              }
+            }
+
             accumulated.push({
               id: uniqueId,
               nodeId: matchedNode.id,
-              type: rawQ.type,
+              type: forcedType,
               difficulty: resolvedDiff,
               question: rawQ.question.trim(),
-              options: Array.isArray(rawQ.options) ? rawQ.options : [],
-              correctAnswer: rawQ.correctAnswer.trim(),
+              options: normalizedOptions,
+              correctAnswer: normalizedCorrect,
               explanation: rawQ.explanation.trim(),
             });
           }

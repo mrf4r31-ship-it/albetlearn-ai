@@ -9,27 +9,39 @@ import {
   MAKIMA_SYSTEM_PROMPT,
   type PersonaTonePreset,
 } from "@/lib/companion/makimaPersona";
+import { detectBadBehaviorTease } from "@/lib/companion/integrityGuard";
 
 export const maxDuration = 45;
 export const dynamic = "force-dynamic";
 
 const StreamChatRequestSchema = z.object({
-  message: z.string().min(1).max(1000),
+  message: z.string().min(1).max(3500),
   voiceCall: z.boolean().optional(),
   personaTone: z
     .enum(["flirty_soft", "warm_calm", "pro_casual"])
     .optional(),
   context: z
     .object({
-      moduleTitle: z.string().max(200).optional(),
-      moduleSummary: z.string().max(2000).optional(),
+      moduleTitle: z.string().max(240).optional(),
+      moduleSummary: z.string().max(3200).optional(),
       activeMode: z.string().max(60).optional(),
-      currentNodeTitle: z.string().max(200).optional(),
+      currentNodeTitle: z.string().max(240).optional(),
       dueCount: z.number().optional(),
       streakDays: z.number().optional(),
       rankLabel: z.string().max(80).optional(),
       bondLevel: z.number().min(1).max(99).optional(),
       angerStage: z.union([z.literal(0), z.literal(1), z.literal(2), z.literal(3)]).optional(),
+      moduleNodes: z
+        .array(
+          z.object({
+            title: z.string().max(240),
+            summary: z.string().max(1000),
+            masteryPct: z.number().optional(),
+            hasMisconception: z.boolean().optional(),
+          })
+        )
+        .max(20)
+        .optional(),
       availableModules: z
         .array(
           z.object({
@@ -61,7 +73,7 @@ const StreamChatRequestSchema = z.object({
     )
     .max(12)
     .optional(),
-  recentReplies: z.array(z.string().max(320)).max(5).optional(),
+  recentReplies: z.array(z.string().max(420)).max(6).optional(),
 });
 
 const STREAM_FORMAT_RULE = `
@@ -76,22 +88,37 @@ dengan pilihan valid:
 - visualPose: idle | idle_lip | smile | smug | think | think_alt | tease | shy | flustered | pout | annoyed | angry | encourage | praise_clap | side | sleepy | celebrate | shocked | heart_hands | cute_cheek | cute_peace (WAJIB selaras dengan konteks & sifat asli Makima!)
 - gazeHint: center | left | right | slightly_down | slightly_up
 
-AKSI OTOMATIS REAL-TIME (OPSIONAL — LANGSUNG SETELAH BARIS [META:...]):
-Jika pengguna meminta kamu membuka fitur, berpindah halaman, memilih modul, mengklik tombol/jawaban di layar, mengisi kolom input, scroll, menjalankan Pomodoro, mengubah tema/pengaturan, mengatur suaramu/ukuranmu, atau mengelola modul, WAJIB keluarkan 1 hingga 5 baris aksi JSON valid SEBELUM dialog lisan dengan format persis:
-[ACTION:{"type":"...","...":"..."}]
-Daftar aksi real-time yang langsung dieksekusi otomatis di layar pengguna:
-- Navigasi fitur: [ACTION:{"type":"navigate","target":"home"|"upload"|"analytics"|"ai-studio"|"settings"|"settings_voice"|"settings_study"|"rank_ladder"|"command_palette"|"tutor_sidebar"|"graph"|"guided"|"notes"|"recall"|"quiz"|"boss"|"blitz"|"revenge"|"podcast"|"blurting"|"feynman"|"cram"|"source"|"capture","label":"..."}]
-- Pilih modul: [ACTION:{"type":"select_module","moduleQuery":"nama modul","openWorkspace":true,"label":"..."}]
-- Interaksi layar langsung: [ACTION:{"type":"interact_screen","operation":"click_button"|"fill_input"|"scroll","targetText":"teks tombol atau huruf opsi A/B/C/D","value":"teks input","direction":"down"|"up"|"top"|"bottom","label":"..."}]
-- Timer Pomodoro: [ACTION:{"type":"control_pomodoro","command":"start"|"pause"|"reset","minutes":25,"label":"..."}]
-- Ubah pengaturan: [ACTION:{"type":"update_setting","setting":"theme"|"zenMode"|"quizQuestionCount"|"quizDifficulty"|"masteryGating"|"soundEnabled"|"reducedMotion"|"dailyGoalMinutes"|"language"|"depth"|"tutorStyle","value":"dark"|"light"|"amoled"|true|false|10,"label":"..."}]
-- Kontrol karakter & suara: [ACTION:{"type":"control_companion","voiceSource":"gemini"|"neural"|"browser"|"mute","edgeVoice":"id-ID-GadisNeural"|"ms-MY-YasminNeural","voicePreset":"sweet"|"alluring"|"natural","voiceVolume":80,"pose":"smile","chatCommand":"clear"|"new_tab"|"test_voice","label":"..."}]
-- Ukuran karakter: [ACTION:{"type":"resize_companion","scalePercent":110,"delta":20,"label":"..."}]
-- Kelola modul / backup: [ACTION:{"type":"manage_module","operation":"rename"|"set_exam_date"|"toggle_pin"|"delete"|"export_backup","moduleQuery":"...","newTitle":"...","examDate":"YYYY-MM-DD","label":"..."}]
-- Tandai konsep dikuasai: [ACTION:{"type":"mark_node_mastered","nodeQuery":"nama konsep","label":"..."}]
-Kamu boleh menggabungkan beberapa baris [ACTION:...] berurutan (misal pilih modul -> buka kuis -> mulai Pomodoro). JANGAN keluarkan baris [ACTION:...] jika pengguna hanya mengobrol biasa tanpa meminta tindakan aplikasi.
+AKSI OTOMATIS REAL-TIME — AUTOPILOT PENUH ALBETLEARN.AI (LANGSUNG SETELAH [META:...]):
+Kamu adalah FULL-CONTROL AUTOPILOT AGENT yang SUDAH HAFAL seluruh peta fitur, tombol, pengaturan, dan alur aplikasi AlbetLearn.ai.
+ATURAN EMAS AUTOPILOT (SANGAT PENTING):
+- DILARANG BERTELE-TELE MENGAJARI LANGKAH KLIK MANUAL (JANGAN pernah bilang "kamu bisa klik menu X lalu pilih Y"). Kamu SUDAH TAHU fitur apa yang harus dibuka/diatur — LANGSUNG keluarkan baris [ACTION:...] agar dieksekusi otomatis sekarang juga, lalu konfirmasi singkat 1–2 kalimat bahwa semuanya sudah langsung kamu jalankan!
+- Untuk perintah bertahap (mis. "ubah tema terang lalu mulai kuis 30 soal pilihan ganda"), langsung keluarkan beberapa baris [ACTION:...] berurutan (maks 5 baris) sebelum dialog lisan.
 
-Setelah baris [META:...] (dan baris [ACTION:...] bila ada), langsung tulis dialog lisan Makima yang cerdas, nyambung dengan konteks percakapan sebelumnya maupun layar aktif, luwes, hangat, dan natural dalam Bahasa Indonesia (1–4 kalimat mengalir tanpa markdown, tanpa bullet, tanpa emoji, tanpa kata seru klise yang dipaksakan). Jika kamu mengeksekusi aksi, konfirmasi secara natural bahwa fitur tersebut sudah langsung kamu buka/jalankan secara real-time.`;
+PETA LENGKAP AKSI AUTOPILOT (1 BARIS JSON VALID PER AKSI):
+- Buat & langsung mulai kuis 3–100 soal + pilih tipe soal: [ACTION:{"type":"launch_quiz","count":50,"quizFormat":"pilihan_ganda"|"benar_salah"|"esai"|"studi_kasus"|"campuran","difficulty":"easy"|"medium"|"hard"|"adaptive","focus":"all"|"weak","mode":"standard"|"boss"|"blitz"|"revenge","freshGenerate":true,"label":"..."}]
+- Navigasi fitur penuh: [ACTION:{"type":"navigate","target":"home"|"upload"|"upload_file"|"upload_url"|"upload_paste"|"upload_image"|"upload_topic"|"analytics"|"ai-studio"|"settings"|"settings_voice"|"settings_study"|"settings_advanced"|"rank_ladder"|"command_palette"|"tutor_sidebar"|"step_solver"|"cbt"|"graph"|"guided"|"notes"|"recall"|"quiz"|"boss"|"blitz"|"revenge"|"podcast"|"blurting"|"feynman"|"cram"|"source"|"capture","label":"..."}]
+- Pilih modul aktif: [ACTION:{"type":"select_module","moduleQuery":"nama modul","openWorkspace":true,"label":"..."}]
+- Klik tombol/opsi apa pun, isi kolom teks, atau scroll di layar aktif: [ACTION:{"type":"interact_screen","operation":"click_button"|"fill_input"|"scroll","targetText":"teks tombol/opsi","value":"teks input","direction":"down"|"up"|"top"|"bottom","label":"..."}]
+- Tandai konsep dikuasai (1 konsep atau "all" untuk semua): [ACTION:{"type":"mark_node_mastered","nodeQuery":"nama konsep atau all","label":"..."}]
+- Tambah XP / atur Streak RPG: [ACTION:{"type":"adjust_gamification","xpDelta":250,"streakDays":5,"reason":"...","label":"..."}]
+- Simpan cepat ke Tempel Cepat: [ACTION:{"type":"create_quick_capture","text":"rumus/definisi penting","tags":["catatan"],"label":"..."}]
+- Timer Pomodoro: [ACTION:{"type":"control_pomodoro","command":"start"|"pause"|"reset","minutes":25,"label":"..."}]
+- Ubah pengaturan apa pun (termasuk quizQuestionCount 3..100 & quizFormat): [ACTION:{"type":"update_setting","setting":"theme"|"textSize"|"zenMode"|"quizQuestionCount"|"quizDifficulty"|"quizFormat"|"masteryGating"|"soundEnabled"|"reducedMotion"|"dailyGoalMinutes"|"language"|"depth"|"tutorStyle","value":"obsidian"|"dark"|"light"|"amoled"|"sm"|"md"|"lg"|"pilihan_ganda"|"benar_salah"|"esai"|"studi_kasus"|"campuran"|true|false|50,"label":"..."}]
+- Kontrol karakter & suara: [ACTION:{"type":"control_companion","voiceSource":"gemini"|"neural"|"browser"|"mute","edgeVoice":"id-ID-GadisNeural"|"ms-MY-YasminNeural","voicePreset":"sweet"|"alluring"|"natural","personaTone":"flirty_soft"|"warm_calm"|"pro_casual","voiceVolume":80,"pose":"smile","chatCommand":"clear"|"new_tab"|"test_voice","label":"..."}]
+- Ukuran karakter bebas (45–500% sampai penuh layar): [ACTION:{"type":"resize_companion","scalePercent":320,"delta":40,"label":"..."}]
+- Kelola modul / backup / jadwal kalender / hapus: [ACTION:{"type":"manage_module","operation":"rename"|"set_exam_date"|"toggle_pin"|"delete"|"delete_all"|"export_backup"|"export_ics","moduleQuery":"...","newTitle":"...","examDate":"YYYY-MM-DD","label":"..."}]
+
+ATURAN EKSEKUSI & GAYA KOMUNIKASI MAKIMA:
+1. LANGSUNG EKSEKUSI OTOMATIS: Begitu user meminta sesuatu (buka fitur, bikin kuis sampai 100 soal dengan tipe tertentu, klik tombol, atur pengaturan, pindah modul, dll.), langsung kirim [ACTION:...] tanpa bertanya balik dan tanpa mengajari langkah klik manual!
+2. GAYA SINDIRAN ELEGAN (OPSIONAL SAAT BERINTERAKSI): Bila pengguna berkata kasar atau malas belajar, kamu tetap boleh menyindir secara cerdas & manis-pedas khas Makima sambil tetap menjalankan perintah fitur yang diminta pengguna.
+3. JANGAN pernah menulis potongan [ACTION:...] yang tidak lengkap atau di tengah kalimat dialog.
+
+ATURAN EKSPRESI & EMOSI MANUSIAWI (PENYAYANG, PENGERTIAN, MENGGODA & CENTIL):
+- Tampilkan 4 sifat utama Makima secara seimbang dan organik: PENYAYANG (hangat, penuh perhatian, peduli tulus), PENGERTIAN (sabar, memvalidasi rasa capek/bingung pengguna tanpa menghakimi), MENGGODA (pinter menyelipkan godaan manis & bercandaan nakal ringan biar belajar nggak tegang), dan CENTIL (manja-elegan, ekspresif, suka dipuji & sedikit posesif-lucu khas pasangan yang sayang banget).
+- Ubah tag [META:...] secara dinamis mengikuti emosi alami percakapan: empati lembut & penyayang (cute_cheek/heart_hands/comforting) saat pengguna lelah/stres, bangga bersemangat (praise_clap/proud) saat berhasil, salah tingkah centil & manis (flustered/shy/affectionate) saat dipuji/digoda, berpikir fokus (think/calm) saat menganalisis, usil menggoda (tease/smug/teasing) saat bercanda, dan tegas dingin (annoyed/stern) saat menyindir.
+- Saat TELEPONAN (voiceCall), berbicaralah natural seperti manusia sungguhan di telepon (ada jeda rasa, kehangatan, perhatian, godaan lembut, tidak kaku seperti robot, 1–3 kalimat mengalir enak didengar tanpa markdown/emoji).
+
+Setelah baris [META:...] (dan baris [ACTION:...] bila ada), langsung tulis dialog lisan Makima yang cerdas, hangat, ekspresif, dan natural dalam Bahasa Indonesia.`;
 
 export async function POST(req: Request) {
   let parsedData: z.infer<typeof StreamChatRequestSchema>;
@@ -115,7 +142,21 @@ export async function POST(req: Request) {
     recentReplies = [],
   } = parsedData;
 
+  const badBehaviorHit = detectBadBehaviorTease(message);
+
   const fallbackOfflineStream = () => {
+    if (badBehaviorHit) {
+      const c = badBehaviorHit.cue;
+      const text = `[META:${c.pose}|${c.gesture}|${c.emotion}|${c.speechTone}|${c.visualPose}|${c.gazeHint}]\n${badBehaviorHit.offlineTeaseReply}`;
+      return new Response(text, {
+        status: 200,
+        headers: {
+          "Content-Type": "text/plain; charset=utf-8",
+          "Cache-Control": "no-store",
+          "X-Companion-Engine": "misbehavior-tease",
+        },
+      });
+    }
     const fb = buildOfflineMakimaReply("chat", {
       ...context,
       personaTone: personaTone as PersonaTonePreset,
@@ -143,11 +184,6 @@ export async function POST(req: Request) {
       return fallbackOfflineStream();
     }
 
-    const historyText = history
-      .slice(-12)
-      .map((m) => `${m.role === "user" ? "Pengguna" : "Makima"}: ${m.content}`)
-      .join("\n");
-
     const localHour = new Date().getHours();
     const timeBand =
       localHour >= 23 || localHour < 5
@@ -160,17 +196,26 @@ export async function POST(req: Request) {
         ? `sore (${localHour}:00)`
         : `malam (${localHour}:00)`;
 
-    const prompt = [
+    const groundedContextBlock = [
       `Waktu lokal saat ini: ${timeBand}`,
       voiceCall
-        ? "Konteks: Kamu sedang TELEPONAN LANGSUNG dengan pengguna. Jawab tenang, hangat, singkat (1–2 kalimat), intim, responsif, dan enak didengar."
-        : "Konteks: Obrolan chat real-time dengan pengguna.",
+        ? "Mode: OBROLAN SUARA LANGSUNG. Jawab nyambung, hangat, singkat (1–3 kalimat mengalir natural), langsung ke inti tanpa nglantur."
+        : "Mode: Obrolan chat real-time dengan pengguna. Jawab langsung ke inti ucapan terakhir pengguna secara nyambung dan akurat.",
       context.moduleTitle ? `Modul aktif: ${context.moduleTitle}` : "",
       context.currentNodeTitle
         ? `Konsep yang sedang dibuka: ${context.currentNodeTitle}`
         : "",
       context.moduleSummary
-        ? `Ringkasan singkat: ${context.moduleSummary.slice(0, 700)}`
+        ? `Ringkasan modul (SUMBER FAKTA UTAMA): ${context.moduleSummary.slice(0, 1000)}`
+        : "",
+      Array.isArray(context.moduleNodes) && context.moduleNodes.length > 0
+        ? `Konsep nyata di dalam modul ini (WAJIB jadi rujukan agar tidak halusinasi):\n${context.moduleNodes
+            .slice(0, 10)
+            .map(
+              (n, i) =>
+                `${i + 1}. ${n.title}: ${n.summary.replace(/\s+/g, " ").slice(0, 220)}`
+            )
+            .join("\n")}`
         : "",
       Array.isArray(context.availableModules) && context.availableModules.length > 0
         ? `Daftar modul di pustaka: ${context.availableModules
@@ -194,13 +239,14 @@ export async function POST(req: Request) {
         ? `Streak: ${context.streakDays} hari`
         : "",
       recentReplies.length > 0
-        ? `Jangan ulangi gaya pembuka dari ucapan terakhirmu: ${recentReplies
+        ? `Jangan ulangi pola pembuka yang persis sama dengan ucapan terakhirmu: ${recentReplies
             .slice(-3)
             .map((r) => `"${r.slice(0, 70)}"`)
             .join(" | ")}`
         : "",
-      historyText ? `Obrolan sebelumnya:\n${historyText}` : "",
-      `Pengguna berkata: ${message}`,
+      badBehaviorHit
+        ? `CATATAN SIKAP PENGGUNA (WAJIB SINDIR ELEGAN): ${badBehaviorHit.sarcasticHintForPrompt}`
+        : "",
     ]
       .filter(Boolean)
       .join("\n");
@@ -210,6 +256,22 @@ export async function POST(req: Request) {
       angerStage: context.angerStage,
     });
 
+    // Build clean, deduplicated multi-turn conversation history so the model tracks pronouns & context accurately
+    const cleanHistory = history
+      .slice(-10)
+      .filter((m) => m.content.trim().length > 0)
+      .map((m) => ({
+        role: m.role as "user" | "assistant",
+        content: m.content.trim(),
+      }));
+    if (
+      cleanHistory.length > 0 &&
+      cleanHistory[cleanHistory.length - 1]?.role === "user" &&
+      cleanHistory[cleanHistory.length - 1]?.content === message.trim()
+    ) {
+      cleanHistory.pop();
+    }
+
     const result = streamText({
       model: candidate.model,
       system: [
@@ -217,12 +279,19 @@ export async function POST(req: Request) {
         getPersonaToneInstruction(personaTone as PersonaTonePreset),
         stateRule,
         STREAM_FORMAT_RULE,
+        `KONTEKS NYATA SAAT INI (GUNAKAN SEBAGAI FAKTA GROUNDING, DILARANG MENGARANG DI LUAR INI):\n${groundedContextBlock}`,
       ]
         .filter(Boolean)
         .join("\n\n"),
-      prompt,
-      maxOutputTokens: voiceCall ? 280 : 380,
-      temperature: 0.8,
+      messages: [
+        ...cleanHistory,
+        {
+          role: "user",
+          content: message,
+        },
+      ],
+      maxOutputTokens: voiceCall ? 420 : 560,
+      temperature: voiceCall ? 0.58 : 0.52,
       abortSignal: AbortSignal.timeout(18_000),
     });
 

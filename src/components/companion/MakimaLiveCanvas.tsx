@@ -389,6 +389,7 @@ uniform float uMouthSmileBias;
 uniform float uMouthEraseScale;
 uniform float uMouthGuardMinX;
 uniform float uFaceTiltRad;
+uniform float uMouthTiltRad;
 uniform float uSleepyLid;
 uniform float uMoodShadow;
 uniform float uAngerLevel;
@@ -730,31 +731,31 @@ void main() {
   if (uProcMouthOpen > 0.045 && uMouthBox.z > 0.001 && col.a > 0.45 && bangSafe > 0.05) {
     float fingerSafe = smoothstep(uMouthGuardMinX, uMouthGuardMinX + 0.007, faceUv.x) * bangSafe;
     if (fingerSafe > 0.001) {
-      vec2 mDelta = rotateFaceDelta(faceUv - uMouthBox.xy, uFaceTiltRad);
+      vec2 mDelta = rotateFaceDelta(faceUv - uMouthBox.xy, uMouthTiltRad);
       float openAmt = clamp(uProcMouthOpen, 0.0, 1.0);
       float appear = smoothstep(0.045, 0.16, openAmt);
       float roundness = clamp(uMouthRoundness, 0.0, 1.0);
 
       // Pass 1: Clean Lip-Erase blends out original closed smile/smirk/open lines seamlessly into local lip-surround skin!
-      float eraseRx = uMouthBox.z * max(1.35, uMouthEraseScale);
-      float eraseRy = uMouthBox.w * 1.48;
-      vec2 eNorm = vec2(mDelta.x / max(eraseRx, 0.001), (mDelta.y + 0.0012) / max(eraseRy, 0.001));
-      float eraseMask = (1.0 - smoothstep(0.62, 1.02, length(eNorm))) * fingerSafe * appear;
+      float eraseRx = uMouthBox.z * max(1.38, uMouthEraseScale);
+      float eraseRy = uMouthBox.w * 1.72;
+      vec2 eNorm = vec2(mDelta.x / max(eraseRx, 0.001), mDelta.y / max(eraseRy, 0.001));
+      float eraseMask = (1.0 - smoothstep(0.68, 1.02, length(eNorm))) * fingerSafe * appear;
       if (eraseMask > 0.005) {
-        vec2 aboveLipUv = clamp(uMouthBox.xy + unrotateFaceDelta(vec2(mDelta.x * 0.45, eraseRy * 1.08), uFaceTiltRad), vec2(0.02), vec2(0.98));
-        vec2 belowLipUv = clamp(uMouthBox.xy + unrotateFaceDelta(vec2(mDelta.x * 0.35, -eraseRy * 1.15), uFaceTiltRad), vec2(0.02), vec2(0.98));
+        vec2 aboveLipUv = clamp(uMouthBox.xy + unrotateFaceDelta(vec2(mDelta.x * 0.40, eraseRy * 1.18), uMouthTiltRad), vec2(0.02), vec2(0.98));
+        vec2 belowLipUv = clamp(uMouthBox.xy + unrotateFaceDelta(vec2(mDelta.x * 0.30, -eraseRy * 1.22), uMouthTiltRad), vec2(0.02), vec2(0.98));
         vec4 sAbove = texture2D(uTexB, aboveLipUv);
         vec4 sBelow = texture2D(uTexB, belowLipUv);
         vec3 fallbackLipSkin = vec3(0.968, 0.878, 0.842);
         vec3 cAbove = sAbove.a > 0.7 ? (sAbove.rgb / max(sAbove.a, 0.004)) : fallbackLipSkin;
         vec3 cBelow = sBelow.a > 0.7 ? (sBelow.rgb / max(sBelow.a, 0.004)) : fallbackLipSkin;
-        float okA = smoothstep(0.68, 0.86, cAbove.r);
-        float okB = smoothstep(0.68, 0.86, cBelow.r);
+        float okA = smoothstep(0.72, 0.88, cAbove.r);
+        float okB = smoothstep(0.72, 0.88, cBelow.r);
         vec3 cleanA = mix(fallbackLipSkin, cAbove, okA);
         vec3 cleanB = mix(fallbackLipSkin, cBelow, okB);
         float vertMix = clamp(eNorm.y * 0.5 + 0.5, 0.0, 1.0);
         vec3 patchSkin = mix(cleanB, cleanA, vertMix);
-        col.rgb = mix(col.rgb, patchSkin * col.a, eraseMask * 0.96);
+        col.rgb = mix(col.rgb, patchSkin * col.a, eraseMask * 0.99);
       }
 
       // Pass 2: Anime "D" / Crescent / Rounded-"O" Mouth matching Makima's native idle_open_open.webp style
@@ -1372,6 +1373,7 @@ export function MakimaLiveCanvas(props: MakimaLiveCanvasProps) {
       uMouthGuardMinX: gl.getUniformLocation(program, "uMouthGuardMinX"),
       uIsProfile: gl.getUniformLocation(program, "uIsProfile"),
       uFaceTiltRad: gl.getUniformLocation(program, "uFaceTiltRad"),
+      uMouthTiltRad: gl.getUniformLocation(program, "uMouthTiltRad"),
       uProcBlink: gl.getUniformLocation(program, "uProcBlink"),
       uLeftEyeBox: gl.getUniformLocation(program, "uLeftEyeBox"),
       uRightEyeBox: gl.getUniformLocation(program, "uRightEyeBox"),
@@ -1733,13 +1735,21 @@ export function MakimaLiveCanvas(props: MakimaLiveCanvasProps) {
         visemeTimeline = makimaLipSyncChannel.timeline;
       }
 
-      // Trigger subtle ~110ms breath pre-roll & pre-warm pose GPU viseme textures when speech begins
+      // Trigger subtle ~110ms breath pre-roll & pre-warm pose + choreography GPU viseme textures when speech begins
       if (speakingNow && !wasSpeakingPrev) {
         triggerSpeechPreRoll(phys, 0.11);
         if (glStateRef.current) {
-          const preUrls = getPosePrewarmUrls(p.manifest, p.visualPose);
-          for (let i = 0; i < preUrls.length; i++) {
-            glStateRef.current.ensureTextureLoaded(preUrls[i]);
+          const posesToWarm = new Set<VisualPoseId>([p.visualPose]);
+          if (makimaLipSyncChannel.choreography?.beats) {
+            for (const b of makimaLipSyncChannel.choreography.beats) {
+              posesToWarm.add(b.visualPose);
+            }
+          }
+          for (const poseId of posesToWarm) {
+            const preUrls = getPosePrewarmUrls(p.manifest, poseId);
+            for (let i = 0; i < preUrls.length; i++) {
+              glStateRef.current.ensureTextureLoaded(preUrls[i]);
+            }
           }
         }
       }
@@ -1775,7 +1785,7 @@ export function MakimaLiveCanvas(props: MakimaLiveCanvasProps) {
         glStateRef.current?.supportsVertexTexture && activeMaskTex
       );
 
-      // Resolve mid-speech pose choreography before physics & shader eyes
+      // Resolve clause-synced mid-speech pose & kinetic gesture choreography right on live audio progress
       let effectiveVisualPose: VisualPoseId = p.visualPose;
       if (
         speakingNow &&
@@ -1788,11 +1798,19 @@ export function MakimaLiveCanvas(props: MakimaLiveCanvasProps) {
         );
         if (beat) {
           effectiveVisualPose = beat.visualPose;
-          const beatKey = `${beat.atProgress}:${beat.visualPose}`;
+          const beatKey = `${beat.atProgress.toFixed(2)}:${beat.visualPose}:${beat.kineticGesture ?? ""}`;
           if (beatKey !== lastChoreoBeatKeyRef.current) {
             lastChoreoBeatKeyRef.current = beatKey;
-            if (beat.nod && !p.reducedMotion && motionScale > 0.1) {
-              phys.nodSpring.velocity += 22 * motionScale;
+            if (!p.reducedMotion && motionScale > 0.1) {
+              if (beat.kineticGesture) {
+                triggerKineticGesture(phys, beat.kineticGesture, {
+                  force: beat.atProgress === 0,
+                  directionSign: phys.lookX >= 0 ? 1 : -1,
+                });
+              }
+              if (beat.nod) {
+                phys.nodSpring.velocity += 13 * motionScale;
+              }
             }
           }
         }
@@ -2158,6 +2176,10 @@ export function MakimaLiveCanvas(props: MakimaLiveCanvasProps) {
         gl.uniform1f(
           uniforms.uFaceTiltRad,
           (faceRig.tiltDeg * Math.PI) / 180
+        );
+        gl.uniform1f(
+          uniforms.uMouthTiltRad,
+          ((faceRig.mouth.mouthTiltDeg ?? faceRig.tiltDeg) * Math.PI) / 180
         );
         gl.uniform2f(uniforms.uProcBlink, procBlinkL, procBlinkR);
         gl.uniform4f(

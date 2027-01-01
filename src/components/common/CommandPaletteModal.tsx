@@ -72,11 +72,16 @@ export function CommandPaletteModal({
   const [activeIdx, setActiveIdx] = useState(0);
   const [nodes, setNodes] = useState<ConceptNode[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     if (!open) return;
+    previousFocusRef.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
     let active = true;
-    window.setTimeout(() => inputRef.current?.focus(), 20);
+    const timer = window.setTimeout(() => inputRef.current?.focus(), 20);
     db.nodes
       .toArray()
       .then((rows) => {
@@ -87,6 +92,11 @@ export function CommandPaletteModal({
       });
     return () => {
       active = false;
+      window.clearTimeout(timer);
+      const opener = previousFocusRef.current;
+      if (opener && opener.isConnected) {
+        window.requestAnimationFrame(() => opener.focus());
+      }
     };
   }, [open]);
 
@@ -197,7 +207,9 @@ export function CommandPaletteModal({
       onSelect: () => onSelectMode(id),
     }));
 
-    const modItems: CommandPaletteAction[] = modules.map((m) => ({
+    const activeMods = modules.filter((m) => !m.archived);
+    const activeModIdSet = new Set(activeMods.map((m) => m.id));
+    const modItems: CommandPaletteAction[] = activeMods.map((m) => ({
       id: `mod_${m.id}`,
       group: "Modul",
       title: m.title,
@@ -206,14 +218,16 @@ export function CommandPaletteModal({
       onSelect: () => onSelectModule(m.id),
     }));
 
-    const nodeItems: CommandPaletteAction[] = nodes.slice(0, 60).map((n) => ({
-      id: `node_${n.id}`,
-      group: "Konsep & Bab",
-      title: n.title,
-      subtitle: `Latih konsep · ${moduleTitleMap.get(n.moduleId) ?? "Modul"}`,
-      keywords: `${n.title} ${n.summary}`,
-      onSelect: () => onPracticeConcept(n.moduleId, n.id),
-    }));
+    const nodeItems: CommandPaletteAction[] = nodes
+      .filter((n) => activeModIdSet.has(n.moduleId))
+      .map((n) => ({
+        id: `node_${n.id}`,
+        group: "Konsep & Bab",
+        title: n.title,
+        subtitle: `Latih konsep · ${moduleTitleMap.get(n.moduleId) ?? "Modul"}`,
+        keywords: `${n.title} ${n.summary}`,
+        onSelect: () => onPracticeConcept(n.moduleId, n.id),
+      }));
 
     return [...quick, ...modeItems, ...modItems, ...nodeItems];
   }, [
@@ -257,13 +271,23 @@ export function CommandPaletteModal({
         onClose();
       } else if (e.key === "ArrowDown") {
         e.preventDefault();
-        setActiveIdx((i) => (filtered.length > 0 ? (i + 1) % filtered.length : 0));
+        setActiveIdx((i) => {
+          if (filtered.length === 0) return 0;
+          const cur = Math.min(i, filtered.length - 1);
+          return (cur + 1) % filtered.length;
+        });
       } else if (e.key === "ArrowUp") {
         e.preventDefault();
-        setActiveIdx((i) =>
-          filtered.length > 0 ? (i - 1 + filtered.length) % filtered.length : 0
-        );
-      } else if (e.key === "Enter" && filtered[clampedIdx]) {
+        setActiveIdx((i) => {
+          if (filtered.length === 0) return 0;
+          const cur = Math.min(i, filtered.length - 1);
+          return (cur - 1 + filtered.length) % filtered.length;
+        });
+      } else if (
+        e.key === "Enter" &&
+        filtered[clampedIdx] &&
+        !(e.target instanceof HTMLButtonElement)
+      ) {
         e.preventDefault();
         playTick();
         filtered[clampedIdx].onSelect();
@@ -303,8 +327,8 @@ export function CommandPaletteModal({
       />
 
       <div className="relative z-10 flex w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-panel)] shadow-2xl shadow-blue-950/70">
-        <div className="flex items-center gap-2.5 border-b border-[var(--border-subtle)] bg-[var(--surface-bg)] px-4 py-3">
-          <Search className="h-4 w-4 shrink-0 text-[var(--highlight)]" />
+        <div className="flex items-center gap-2.5 border-b border-[var(--border-subtle)] bg-[var(--surface-bg)] px-4 py-3 focus-within:ring-2 focus-within:ring-inset focus-within:ring-[var(--focus-ring)]">
+          <Search className="h-4 w-4 shrink-0 text-[var(--highlight)]" aria-hidden="true" />
           <input
             ref={inputRef}
             type="text"
@@ -324,9 +348,9 @@ export function CommandPaletteModal({
             type="button"
             onClick={onClose}
             aria-label="Tutup pencarian cepat"
-            className="rounded-lg p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+            className="rounded-lg p-1 text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
           >
-            <X className="h-4 w-4" />
+            <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
 
@@ -336,13 +360,19 @@ export function CommandPaletteModal({
               Tidak ada hasil untuk &ldquo;{query}&rdquo;. Coba kata kunci lain.
             </div>
           ) : (
-            <div className="space-y-1">
+            <div
+              role="listbox"
+              aria-label="Daftar perintah dan modul"
+              className="space-y-1"
+            >
               {filtered.map((item, idx) => {
                 const active = idx === clampedIdx;
                 return (
                   <button
                     key={item.id}
                     type="button"
+                    role="option"
+                    aria-selected={active}
                     onMouseEnter={() => setActiveIdx(idx)}
                     onClick={() => {
                       playTick();
@@ -352,7 +382,7 @@ export function CommandPaletteModal({
                     className={`flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-left transition-colors ${
                       active
                         ? "bg-[var(--accent-soft)] text-[var(--text-primary)] ring-1 ring-[var(--highlight)]/45"
-                        : "text-[var(--text-secondary)] hover:bg-[var(--surface-bg)]"
+                        : "text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]"
                     }`}
                   >
                     <div className="flex items-center gap-3 min-w-0">

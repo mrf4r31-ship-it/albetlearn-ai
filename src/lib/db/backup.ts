@@ -39,6 +39,7 @@ const StudyModuleBackupSchema = z.object({
   storagePath: z.string().optional(),
   folder: z.string().optional(),
   pinned: z.boolean().optional(),
+  archived: z.boolean().optional(),
   examDate: z.string().optional(),
   subjectDomain: z
     .enum(["auto", "stem", "programming", "conceptual", "language", "humanities"])

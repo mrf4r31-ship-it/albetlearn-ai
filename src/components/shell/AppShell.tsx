@@ -49,6 +49,7 @@ import { MakimaAiStudio } from "@/components/ai-studio/MakimaAiStudio";
 import {
   registerAppAgentBridge,
   type AgentNavigationTarget,
+  type AppAgentBridge,
 } from "@/lib/companion/agentActions";
 import { AuthProvider, useAuth } from "@/components/auth/AuthProvider";
 import { AuthModal } from "@/components/auth/AuthModal";
@@ -239,7 +240,7 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
           typeof window !== "undefined" &&
           typeof window.matchMedia === "function" &&
           window.matchMedia("(prefers-color-scheme: light)").matches;
-        root.dataset.theme = prefersLight ? "light" : "dark";
+        root.dataset.theme = prefersLight ? "light" : "obsidian";
       } else {
         root.dataset.theme = appearance.theme;
       }
@@ -417,9 +418,13 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
     }
   }, [activeView, activeMode, activeModule?.title]);
 
-  // React to Rank Up, Daily Quest 3/3, and Streak milestones via Makima Companion
+  const lastHandledXpIdRef = useRef<number | null>(null);
+
+  // React to Rank Up, Daily Quest 3/3, and Streak milestones via Makima Companion (deduplicated per event id)
   useEffect(() => {
     if (!lastXpEvent || activeView === "landing") return;
+    if (lastHandledXpIdRef.current === lastXpEvent.id) return;
+    lastHandledXpIdRef.current = lastXpEvent.id;
     const companion = useCompanionStore.getState();
     if (lastXpEvent.rankedUpTo) {
       void companion.triggerReaction(
@@ -467,6 +472,7 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
     }
     setSelectedMode(mode);
     setAllModulesRecall(false);
+    setBacklogBatchLimit(null);
     if (mode !== "recall") setFocusNodeId(null);
     if (mode !== "quiz") setQuizLaunchPreset("standard");
     setActiveView("mode");
@@ -535,6 +541,7 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
     setActiveModuleId(moduleId);
     setFocusNodeId(null);
     setAllModulesRecall(false);
+    setBacklogBatchLimit(null);
     if (!learningModes.recall) {
       useSettingsStore.getState().setLearningModes({ recall: true });
     }
@@ -544,6 +551,7 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
 
   const handlePracticeNode = (nodeId: string) => {
     setAllModulesRecall(false);
+    setBacklogBatchLimit(null);
     setFocusNodeId(nodeId);
     if (!learningModes.recall) {
       useSettingsStore.getState().setLearningModes({ recall: true });
@@ -608,6 +616,8 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
     await refreshDatabase(saved.id);
     setActiveModuleId(saved.id);
     setAllModulesRecall(false);
+    setBacklogBatchLimit(null);
+    setFocusNodeId(null);
     try {
       window.localStorage.setItem(WORKSPACE_ENTERED_KEY, "1");
     } catch {
@@ -656,6 +666,42 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
           setMateriSubTab("upload");
           setActiveView("upload");
           break;
+        case "upload_file":
+        case "upload_url":
+        case "upload_paste":
+        case "upload_image":
+        case "upload_topic": {
+          closeOverlays();
+          setMateriSubTab("upload");
+          setActiveView("upload");
+          const tabKey = target.replace("upload_", "");
+          const fireTab = () =>
+            window.dispatchEvent(
+              new CustomEvent("albetlearn:upload-tab", { detail: { tab: tabKey } })
+            );
+          fireTab();
+          window.setTimeout(fireTab, 160);
+          break;
+        }
+        case "step_solver": {
+          closeOverlays();
+          setMateriSubTab("upload");
+          setActiveView("upload");
+          const fireSolver = () =>
+            window.dispatchEvent(new CustomEvent("albetlearn:open-solver"));
+          fireSolver();
+          window.setTimeout(fireSolver, 160);
+          break;
+        }
+        case "cbt": {
+          closeOverlays();
+          setActiveView("home");
+          const fireCbt = () =>
+            window.dispatchEvent(new CustomEvent("albetlearn:open-cbt"));
+          fireCbt();
+          window.setTimeout(fireCbt, 160);
+          break;
+        }
         case "source":
           closeOverlays();
           setMateriSubTab("source");
@@ -689,6 +735,11 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
           setCommandPaletteOpen(false);
           handleOpenSettings("study");
           break;
+        case "settings_advanced":
+          setRankLadderOpen(false);
+          setCommandPaletteOpen(false);
+          handleOpenSettings("advanced");
+          break;
         case "rank_ladder":
           setSettingsOpen(false);
           setCommandPaletteOpen(false);
@@ -718,12 +769,32 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
           closeOverlays();
           handleStartRevenge(activeModuleIdRef.current ?? undefined);
           break;
-        case "guided":
-        case "graph":
+        case "guided": {
           closeOverlays();
           setQuizLaunchPreset("standard");
           handleSelectMode("graph");
+          const fireGuided = () =>
+            window.dispatchEvent(
+              new CustomEvent("albetlearn:graph-view", {
+                detail: { view: "guided" },
+              })
+            );
+          fireGuided();
+          window.setTimeout(fireGuided, 160);
           break;
+        }
+        case "graph": {
+          closeOverlays();
+          setQuizLaunchPreset("standard");
+          handleSelectMode("graph");
+          const fireMap = () =>
+            window.dispatchEvent(
+              new CustomEvent("albetlearn:graph-view", { detail: { view: "map" } })
+            );
+          fireMap();
+          window.setTimeout(fireMap, 160);
+          break;
+        }
         default:
           closeOverlays();
           setQuizLaunchPreset("standard");
@@ -735,71 +806,139 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
     agentRefreshRef.current = refreshDatabase;
   });
 
-  useEffect(() => {
-    registerAppAgentBridge({
-      navigate: (target) => agentNavRef.current(target),
-      selectModule: (id, openWorkspace) =>
-        agentSelectModRef.current(id, openWorkspace),
-      refreshData: (preferredModuleId) =>
-        agentRefreshRef.current(preferredModuleId),
-      getActiveModuleId: () => activeModuleIdRef.current,
-      resizeCompanion: (scalePercent, delta) => {
-        const comp = useCompanionStore.getState();
-        const target =
-          typeof scalePercent === "number"
-            ? scalePercent
-            : comp.scalePercent + (delta ?? 0);
-        comp.setScalePercent(target);
-        return useCompanionStore.getState().scalePercent;
-      },
-      controlCompanion: (cmd) => {
-        const comp = useCompanionStore.getState();
-        const notes: string[] = [];
-        if (cmd.voiceSource) {
-          comp.setVoiceSource(cmd.voiceSource);
-          notes.push(`sumber suara -> ${cmd.voiceSource}`);
-        }
-        if (cmd.geminiVoice) {
-          comp.setGeminiVoice(cmd.geminiVoice);
-          notes.push(`suara Gemini -> ${cmd.geminiVoice}`);
-        }
-        if (cmd.edgeVoice) {
-          comp.setEdgeVoice(cmd.edgeVoice);
-          notes.push(`suara Edge -> ${cmd.edgeVoice}`);
-        }
-        if (cmd.voicePreset) {
-          comp.setVoicePreset(cmd.voicePreset);
-          notes.push(`vibe -> ${cmd.voicePreset}`);
-        }
-        if (typeof cmd.voiceVolume === "number") {
-          const vol = Math.max(0, Math.min(100, Math.round(cmd.voiceVolume)));
-          comp.setVoiceVolume(vol / 100);
-          notes.push(`volume -> ${vol}%`);
-        }
-        if (cmd.pose) {
-          comp.setVisualPoseOverride(
-            cmd.pose as Parameters<typeof comp.setVisualPoseOverride>[0],
-            true
-          );
-          notes.push(`ekspresi -> ${cmd.pose}`);
-        }
-        if (cmd.chatCommand === "clear") {
-          comp.clearChat();
-          notes.push("riwayat chat dibersihkan");
-        } else if (cmd.chatCommand === "new_tab") {
-          comp.createChatTab();
-          notes.push("tab chat baru dibuka");
-        } else if (cmd.chatCommand === "test_voice") {
-          void comp.testVoice();
-          notes.push("tes suara diputar");
-        }
-        return notes.length > 0
-          ? `Pengaturan Makima diperbarui: ${notes.join(", ")}.`
-          : "Pengaturan Makima diperbarui.";
-      },
-    });
-    return () => registerAppAgentBridge(null);
+  const bridgeInstanceRef = useRef<AppAgentBridge | null>(null);
+
+  const ensureBridgeInstance = useCallback((): AppAgentBridge => {
+    if (!bridgeInstanceRef.current) {
+      bridgeInstanceRef.current = {
+        navigate: (target) => agentNavRef.current(target),
+        selectModule: (id, openWorkspace) =>
+          agentSelectModRef.current(id, openWorkspace),
+        refreshData: (preferredModuleId) =>
+          agentRefreshRef.current(preferredModuleId),
+        getActiveModuleId: () => activeModuleIdRef.current,
+        resizeCompanion: (scalePercent, delta) => {
+          const comp = useCompanionStore.getState();
+          const target =
+            typeof scalePercent === "number"
+              ? scalePercent
+              : comp.scalePercent + (delta ?? 0);
+          comp.setScalePercent(target);
+          return useCompanionStore.getState().scalePercent;
+        },
+        controlCompanion: (cmd) => {
+          const comp = useCompanionStore.getState();
+          const notes: string[] = [];
+          if (cmd.voiceSource) {
+            comp.setVoiceSource(cmd.voiceSource);
+            notes.push(`sumber suara -> ${cmd.voiceSource}`);
+          }
+          if (cmd.geminiVoice) {
+            comp.setGeminiVoice(cmd.geminiVoice);
+            notes.push(`suara Gemini -> ${cmd.geminiVoice}`);
+          }
+          if (cmd.edgeVoice) {
+            comp.setEdgeVoice(cmd.edgeVoice);
+            notes.push(`suara Edge -> ${cmd.edgeVoice}`);
+          }
+          if (cmd.voicePreset) {
+            comp.setVoicePreset(cmd.voicePreset);
+            notes.push(`vibe -> ${cmd.voicePreset}`);
+          }
+          if (cmd.personaTone) {
+            comp.setPersonaTone(cmd.personaTone);
+            notes.push(`gaya bicara -> ${cmd.personaTone}`);
+          }
+          if (typeof cmd.voiceVolume === "number") {
+            const vol = Math.max(0, Math.min(100, Math.round(cmd.voiceVolume)));
+            comp.setVoiceVolume(vol / 100);
+            notes.push(`volume -> ${vol}%`);
+          }
+          if (cmd.pose) {
+            comp.setVisualPoseOverride(
+              cmd.pose as Parameters<typeof comp.setVisualPoseOverride>[0],
+              true
+            );
+            notes.push(`ekspresi -> ${cmd.pose}`);
+          }
+          if (cmd.chatCommand === "clear") {
+            comp.clearChat();
+            notes.push("riwayat chat dibersihkan");
+          } else if (cmd.chatCommand === "new_tab") {
+            comp.createChatTab();
+            notes.push("tab chat baru dibuka");
+          } else if (cmd.chatCommand === "test_voice") {
+            void comp.testVoice();
+            notes.push("tes suara diputar");
+          }
+          return notes.length > 0
+            ? `Pengaturan Makima diperbarui: ${notes.join(", ")}.`
+            : "Pengaturan Makima diperbarui.";
+        },
+      };
+    }
+    return bridgeInstanceRef.current;
   }, []);
+
+  // Keep global bridge permanently alive across React StrictMode & Next.js Turbopack HMR
+  useEffect(() => {
+    registerAppAgentBridge(ensureBridgeInstance());
+  });
+
+  useEffect(() => {
+    const inst = ensureBridgeInstance();
+    registerAppAgentBridge(inst);
+    const handleBridgeEvent = (ev: Event) => {
+      const detail = (
+        ev as CustomEvent<{
+          kind:
+            | "navigate"
+            | "select_module"
+            | "refresh_data"
+            | "resize_companion"
+            | "control_companion";
+          target?: AgentNavigationTarget;
+          moduleId?: string;
+          openWorkspace?: boolean;
+          preferredModuleId?: string;
+          scalePercent?: number;
+          delta?: number;
+          resultScale?: number;
+          cmd?: Parameters<NonNullable<AppAgentBridge["controlCompanion"]>>[0];
+          resultSummary?: string;
+          handled?: boolean;
+        }>
+      ).detail;
+      if (!detail) return;
+      if (detail.kind === "navigate" && detail.target) {
+        agentNavRef.current(detail.target);
+        detail.handled = true;
+      } else if (detail.kind === "select_module" && detail.moduleId) {
+        agentSelectModRef.current(detail.moduleId, detail.openWorkspace);
+        detail.handled = true;
+      } else if (detail.kind === "refresh_data") {
+        void agentRefreshRef.current(detail.preferredModuleId);
+        detail.handled = true;
+      } else if (detail.kind === "resize_companion" && inst.resizeCompanion) {
+        detail.resultScale = inst.resizeCompanion(
+          detail.scalePercent,
+          detail.delta
+        );
+        detail.handled = true;
+      } else if (
+        detail.kind === "control_companion" &&
+        detail.cmd &&
+        inst.controlCompanion
+      ) {
+        detail.resultSummary = inst.controlCompanion(detail.cmd);
+        detail.handled = true;
+      }
+    };
+    window.addEventListener("albetlearn:agent-bridge", handleBridgeEvent);
+    return () => {
+      window.removeEventListener("albetlearn:agent-bridge", handleBridgeEvent);
+    };
+  }, [ensureBridgeInstance]);
 
   const primaryNavItems: {
     id: ShellView;
@@ -845,13 +984,16 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
 
   return (
     <MotionConfig reducedMotion={appearance.reducedMotion ? "always" : "user"}>
+      <a href="#main-content" className="albet-skip-link">
+        Lewati ke konten utama
+      </a>
       <QuickOnboardingModal />
       <div className="game-stage-bg flex min-h-dvh w-full bg-[var(--surface-bg)] text-[var(--text-primary)]">
-        {/* Desktop Slim Game Command Rail (`w-[232px]`): 5 Main Items + RPG Rank Card + Settings */}
+        {/* Desktop Sidebar (`w-[232px]`): 5 Main Items + Compact Rank Card + Settings */}
         {!appearance.zenMode && (
-          <aside className="no-print hidden md:flex md:w-[232px] md:shrink-0 md:flex-col border-r border-[var(--border-subtle)] bg-[var(--surface-panel)]/95 backdrop-blur-md shadow-[4px_0_24px_-16px_rgba(2,6,23,0.7)]">
+          <aside className="no-print hidden md:flex md:w-[232px] md:shrink-0 md:sticky md:top-0 md:h-dvh md:flex-col border-r border-[var(--border-subtle)] bg-[var(--surface-bg)]">
             {/* Brand Emblem */}
-            <div className="flex h-14 items-center border-b border-[var(--divider-subtle)] px-4">
+            <div className="flex h-14 items-center border-b border-[var(--border-subtle)] px-4">
               <button
                 type="button"
                 onClick={() => {
@@ -860,24 +1002,24 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
                 }}
                 className="flex items-center gap-2.5 min-w-0 text-left group"
               >
-                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#3B82F6] to-[#2563EB] text-white shadow-[0_0_16px_-3px_rgba(56,189,248,0.6)] ring-1 ring-[#93C5FD]/40 transition-transform group-hover:scale-105">
-                  <BrainCircuit className="h-4 w-4" />
+                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] text-[var(--highlight)] transition-transform group-hover:scale-105">
+                  <BrainCircuit className="h-4 w-4" aria-hidden="true" />
                 </div>
                 <div className="min-w-0">
-                  <div className="truncate text-sm font-extrabold tracking-tight text-[var(--text-primary)] leading-tight">
+                  <div className="truncate text-sm font-bold tracking-tight text-[var(--text-primary)] leading-tight">
                     AlbetLearn.ai
                   </div>
-                  <div className="font-mono text-[9px] font-bold uppercase tracking-[0.16em] text-[#38BDF8]/80">
-                    Study RPG
+                  <div className="font-mono text-[10px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
+                    STUDY RPG · v2.9
                   </div>
                 </div>
               </button>
             </div>
 
-            {/* 5 Main Game Navigation Items */}
+            {/* 5 Main Navigation Items */}
             <nav
               aria-label="Navigasi Utama"
-              className="flex-1 space-y-1.5 overflow-y-auto px-3 py-4"
+              className="flex-1 space-y-1 overflow-y-auto px-3 py-4"
             >
               {primaryNavItems.map((item) => {
                 const Icon = item.icon;
@@ -886,6 +1028,7 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
                   <button
                     key={item.id}
                     type="button"
+                    aria-current={isActive ? "page" : undefined}
                     data-testid={item.testId}
                     onClick={() => {
                       playTick();
@@ -894,30 +1037,18 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
                       }
                       setActiveView(item.id);
                     }}
-                    className={`relative flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-left text-sm font-semibold transition-all ${
+                    className={`relative flex w-full min-h-[44px] items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-sm font-medium transition-colors ${
                       isActive
-                        ? "game-tab-active"
-                        : "border border-transparent text-[var(--text-secondary)] hover:border-[var(--border-subtle)] hover:bg-white/[0.04] hover:text-[var(--text-primary)]"
+                        ? "border border-[var(--border-subtle)] bg-[var(--surface-panel)] font-semibold text-[var(--text-primary)]"
+                        : "border border-transparent text-[var(--text-muted)] hover:bg-[var(--surface-panel)]/70 hover:text-[var(--text-primary)]"
                     }`}
                   >
-                    {isActive && (
-                      <span
-                        aria-hidden="true"
-                        className="absolute left-0 top-1/2 h-5 w-1 -translate-y-1/2 rounded-r-full bg-[#38BDF8] shadow-[0_0_10px_#38BDF8]"
-                      />
-                    )}
-                    <span className="inline-flex items-center gap-2.5 min-w-0">
-                      <Icon className="h-4 w-4 shrink-0" />
+                    <span className="inline-flex items-center gap-3 min-w-0">
+                      <Icon className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
                       <span className="truncate">{item.label}</span>
                     </span>
                     {item.badge && (
-                      <span
-                        className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] font-bold ${
-                          isActive
-                            ? "bg-white/20 text-white"
-                            : "border border-[var(--border-subtle)] bg-[var(--surface-bg)] text-[var(--text-secondary)]"
-                        }`}
-                      >
+                      <span className="rounded-md bg-[var(--surface-elevated)] px-1.5 py-0.5 font-mono text-[11px] font-medium tabular-nums text-[var(--text-secondary)]">
                         {item.badge}
                       </span>
                     )}
@@ -926,8 +1057,8 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
               })}
             </nav>
 
-            {/* Sidebar Footer: RPG Player Rank Card + Settings */}
-            <div className="space-y-2 border-t border-[var(--divider-subtle)] p-3">
+            {/* Sidebar Footer: Compact Rank Card + Settings */}
+            <div className="space-y-2 border-t border-[var(--border-subtle)] p-3">
               <button
                 type="button"
                 data-testid="player-rpg-card"
@@ -935,7 +1066,7 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
                   playTick();
                   setRankLadderOpen(true);
                 }}
-                className="game-hud-panel w-full rounded-xl p-2.5 text-left transition-all hover:border-[#38BDF8]/45"
+                className="w-full rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-3 text-left transition-colors hover:border-[var(--border-strong)]"
               >
                 <div className="flex items-center gap-2.5 min-w-0">
                   <RankBadge
@@ -947,28 +1078,29 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-1">
                       <span
-                        className="truncate text-xs font-extrabold leading-tight"
+                        className="truncate text-xs font-semibold leading-tight"
                         style={{ color: playerRank.tier.accentColor }}
                       >
                         {playerRank.fullLabel}
                       </span>
-                      <span className="shrink-0 rounded bg-[#2563EB]/20 px-1.5 py-0.5 font-mono text-[9px] font-bold text-[#38BDF8]">
+                      <span className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
                         LV.{gamification.level}
                       </span>
                     </div>
-                    <div className="mt-0.5 font-mono text-[10px] text-[var(--text-secondary)]">
-                      {gamification.xp} XP
-                    </div>
                   </div>
                 </div>
-                <div className="game-progress-track mt-2 h-1.5 w-full overflow-hidden rounded-full">
+                <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[var(--ring-track)]">
                   <div
                     className="h-full rounded-full transition-all duration-300"
                     style={{
                       width: `${Math.max(5, playerRank.progressPct)}%`,
-                      backgroundColor: playerRank.tier.accentColor,
+                      backgroundColor: "var(--ring-fill)",
                     }}
                   />
+                </div>
+                <div className="mt-1.5 flex items-center justify-between font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
+                  <span>{gamification.xp.toLocaleString("id-ID")} XP</span>
+                  <span>{playerRank.lp} / 100 LP</span>
                 </div>
               </button>
 
@@ -979,9 +1111,9 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
                   playTick();
                   handleOpenSettings("general");
                 }}
-                className="flex w-full items-center gap-2.5 rounded-xl border border-transparent px-3 py-2 text-left text-xs font-semibold text-[var(--text-secondary)] transition-colors hover:border-[var(--border-subtle)] hover:bg-white/[0.04] hover:text-[var(--text-primary)]"
+                className="flex min-h-[40px] w-full items-center gap-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-3 py-2 text-left text-xs font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
               >
-                <SlidersHorizontal className="h-4 w-4 shrink-0 text-[var(--highlight)]" />
+                <SlidersHorizontal className="h-3.5 w-3.5 shrink-0 text-[var(--highlight)]" aria-hidden="true" />
                 <span>Pengaturan</span>
               </button>
             </div>
@@ -990,9 +1122,9 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
 
         {/* Main Column */}
         <div className="flex min-w-0 flex-1 flex-col">
-          {/* Ultra-Slim Game Resource Top HUD Bar (`h-14`, zero clipping) */}
-          <header className="sticky top-0 z-30 flex h-14 min-w-0 items-center justify-between gap-2 border-b border-[var(--divider-subtle)] bg-[var(--surface-bg)]/88 px-3 backdrop-blur-md sm:px-5">
-            {/* Left: Mobile/Zen Brand + Active Stage/Module Capsule */}
+          {/* Sticky Top HUD Bar (`h-14`, Clean Obsidian Bento, Max 5 Controls) */}
+          <header className="sticky top-0 z-40 flex h-14 min-w-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--surface-bg)] px-4 md:px-6">
+            {/* Left: Mobile/Zen Brand + Active Module Switcher */}
             <div className="flex min-w-0 flex-1 items-center gap-2">
               <button
                 type="button"
@@ -1002,17 +1134,13 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
                   appearance.zenMode ? "flex" : "flex md:hidden"
                 }`}
               >
-                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#3B82F6] to-[#2563EB] text-white shadow-[0_0_12px_-2px_rgba(56,189,248,0.5)]">
-                  <BrainCircuit className="h-4 w-4" />
+                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] text-[var(--highlight)]">
+                  <BrainCircuit className="h-4 w-4" aria-hidden="true" />
                 </div>
               </button>
 
               {modules.length > 0 ? (
-                <div className="relative flex min-w-0 w-full max-w-[250px] items-center">
-                  <span
-                    aria-hidden="true"
-                    className="pointer-events-none absolute left-2.5 h-2 w-2 rounded-full bg-[#38BDF8] shadow-[0_0_8px_#38BDF8]"
-                  />
+                <div className="relative flex min-w-0 w-full max-w-[185px] sm:max-w-[260px] items-center">
                   <select
                     aria-label="Pilih Modul Aktif"
                     value={activeModule?.id ?? ""}
@@ -1021,27 +1149,29 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
                         handleSelectModule(e.target.value, false);
                       }
                     }}
-                    className="game-hud-pill h-8 w-full max-w-[250px] cursor-pointer appearance-none truncate rounded-xl pl-6 pr-7 text-xs font-bold text-[var(--text-primary)] transition-colors hover:border-[#38BDF8]/50 focus:border-[#38BDF8] focus:outline-none"
+                    className="h-[38px] w-full cursor-pointer appearance-none truncate rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] pl-3 pr-8 text-xs sm:text-sm font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)]"
                   >
-                    {modules.map((mod) => (
-                      <option key={mod.id} value={mod.id}>
-                        {mod.title}
-                      </option>
-                    ))}
+                    {modules
+                      .filter((mod) => !mod.archived || mod.id === activeModule?.id)
+                      .map((mod) => (
+                        <option key={mod.id} value={mod.id}>
+                          {mod.title}
+                        </option>
+                      ))}
                   </select>
-                  <ChevronDown className="pointer-events-none absolute right-2 h-3.5 w-3.5 text-[var(--text-muted)]" />
+                  <ChevronDown className="pointer-events-none absolute right-2.5 h-4 w-4 text-[var(--text-muted)]" aria-hidden="true" />
                 </div>
               ) : (
-                <span className="game-hud-pill inline-flex items-center gap-1.5 truncate max-w-[210px] rounded-xl px-2.5 py-1 text-xs font-semibold text-[var(--text-muted)]">
-                  <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
+                <span className="inline-flex h-[38px] items-center gap-1.5 truncate max-w-[210px] rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-3 text-xs font-medium text-[var(--text-muted)]">
+                  <span className="h-1.5 w-1.5 rounded-full bg-[var(--status-warn)]" aria-hidden="true" />
                   <span>Belum ada modul</span>
                 </span>
               )}
             </div>
 
-            {/* Right: Max 5 Compact Game HUD Controls (Cari, Streak · XP, Timer, Suara, ⋯) */}
-            <div className="flex shrink-0 items-center gap-1.5">
-              {/* 1. Cari (Ctrl+K, icon-only below 1280px) */}
+            {/* Right: Max 5 Compact HUD Controls (Cari, Streak · XP, Pomodoro, Suara, Menu Akun) */}
+            <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+              {/* 1. Cari (Ctrl+K) */}
               <button
                 type="button"
                 data-testid="open-command-palette-btn"
@@ -1051,16 +1181,16 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
                 }}
                 title="Cari cepat (Ctrl+K)"
                 aria-label="Buka Pencarian Cepat Ctrl+K"
-                className="game-hud-pill inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-xl px-2.5 text-xs font-semibold text-[var(--text-secondary)] transition-colors hover:border-[#38BDF8]/50 hover:text-[var(--text-primary)]"
+                className="inline-flex h-[38px] min-w-[38px] shrink-0 items-center justify-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2.5 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
               >
-                <Search className="h-3.5 w-3.5 text-[var(--highlight)]" />
-                <span className="hidden xl:inline">Cari</span>
-                <kbd className="hidden xl:inline rounded bg-[var(--surface-bg)] px-1 py-0.5 font-mono text-[9px] text-[var(--text-muted)]">
+                <Search className="h-4 w-4" aria-hidden="true" />
+                <span className="hidden lg:inline">Cari</span>
+                <kbd className="hidden xl:inline rounded bg-[var(--surface-elevated)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-muted)]">
                   Ctrl K
                 </kbd>
               </button>
 
-              {/* 2. Compact Streak · XP Resource Capsule */}
+              {/* 2. Streak · XP Capsule */}
               <button
                 type="button"
                 data-testid="gamification-badges"
@@ -1070,20 +1200,20 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
                 }}
                 title={`Streak ${gamification.streakDays} hari · ${gamification.xp} XP`}
                 aria-label={`Streak ${gamification.streakDays} hari, ${gamification.xp} XP`}
-                className="game-hud-pill inline-flex h-8 shrink-0 items-center gap-1.5 rounded-xl px-2.5 font-mono text-[11px] font-bold transition-colors hover:border-[#38BDF8]/50"
+                className="inline-flex h-[38px] shrink-0 items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2.5 sm:px-3 font-mono text-xs font-medium tabular-nums text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)]"
               >
-                <span className="inline-flex items-center gap-0.5 text-amber-400">
-                  <Flame className="h-3.5 w-3.5 shrink-0 fill-current" />
+                <span className="inline-flex items-center gap-1 text-[var(--status-warn)]">
+                  <Flame className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   <span>{gamification.streakDays}</span>
                 </span>
-                <span className="text-[var(--text-muted)]">·</span>
-                <span className="text-emerald-400">{gamification.xp} XP</span>
+                <span className="text-[var(--border-strong)]">·</span>
+                <span>{gamification.xp.toLocaleString("id-ID")} XP</span>
               </button>
 
-              {/* 3. Timer Fokus Icon (opens 25:00 popover) */}
+              {/* 3. Pomodoro Timer */}
               <PomodoroPill />
 
-              {/* 4. Suara / Mute Icon */}
+              {/* 4. Suara / Mute */}
               <button
                 type="button"
                 onClick={() => {
@@ -1103,20 +1233,16 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
                     ? "Suara Aktif"
                     : "Suara Senyap"
                 }
-                className={`game-hud-pill inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl transition-colors ${
-                  appearance.soundEnabled
-                    ? "text-[var(--highlight)] hover:border-[#38BDF8]/50"
-                    : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                }`}
+                className="hidden sm:inline-flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)]"
               >
                 {appearance.soundEnabled ? (
-                  <Volume2 className="h-3.5 w-3.5" />
+                  <Volume2 className="h-4 w-4" aria-hidden="true" />
                 ) : (
-                  <VolumeX className="h-3.5 w-3.5" />
+                  <VolumeX className="h-4 w-4 text-[var(--text-muted)]" aria-hidden="true" />
                 )}
               </button>
 
-              {/* 5. Menu ⋯ (Zen Mode, Status AI Cloud, Mode Tamu / Akun, Pengaturan) */}
+              {/* 5. Menu Akun / Pengaturan */}
               <AccountMenu
                 aiStatus={aiStatus}
                 zenMode={appearance.zenMode}
@@ -1149,8 +1275,10 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
 
           {/* Main Workspace */}
           <main
-            className={`flex flex-1 flex-col ${
-              !appearance.zenMode ? "pb-20 md:pb-0" : ""
+            id="main-content"
+            tabIndex={-1}
+            className={`flex flex-1 flex-col outline-none ${
+              !appearance.zenMode ? "pb-32 md:pb-12" : ""
             }`}
           >
             {activeView === "home" ? (
@@ -1163,6 +1291,11 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
                 onStartBossFight={handleStartBossFight}
                 onStartBlitz={handleStartBlitz}
                 onStartRevenge={handleStartRevenge}
+                onOpenCampfire={() => handleSelectMode("podcast")}
+                onToggleZen={() => {
+                  playTick();
+                  updateAppearance({ zenMode: !appearance.zenMode });
+                }}
                 onQuickRefreshModule={handleQuickRefreshModule}
                 onSelectModule={handleSelectModule}
                 onModulesChanged={() => refreshDatabase()}
@@ -1176,11 +1309,11 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
             ) : activeView === "upload" ? (
               <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col">
                 {/* Sub-Tab Strip inside Materi: Unggah & Modul | Sumber | Tempel */}
-                <div className="flex flex-wrap items-center justify-between gap-2 px-4 pt-4 pb-2 sm:px-8">
+                <div className="flex flex-wrap items-center justify-between gap-2 px-4 pt-5 pb-2 sm:px-6">
                   <div
                     role="tablist"
                     aria-label="Sub-tab Materi"
-                    className="game-tab-tray inline-flex items-center gap-1 rounded-2xl p-1"
+                    className="tab-tray"
                   >
                     {(
                       [
@@ -1202,20 +1335,16 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
                             playTick();
                             setMateriSubTab(sub.id);
                           }}
-                          className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold transition-all ${
-                            active
-                              ? "game-tab-active"
-                              : "text-[var(--text-secondary)] hover:bg-white/[0.05] hover:text-[var(--text-primary)]"
-                          }`}
+                          className="tab-item"
                         >
-                          <Icon className="h-3.5 w-3.5" />
+                          <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                           <span>{sub.label}</span>
                         </button>
                       );
                     })}
                   </div>
                   {activeModule && materiSubTab !== "upload" && (
-                    <span className="game-hud-pill truncate max-w-[220px] rounded-xl px-2.5 py-1 text-xs font-semibold text-[var(--text-muted)]">
+                    <span className="truncate max-w-[220px] rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-3 py-1.5 text-xs font-medium text-[var(--text-muted)]">
                       {activeModule.title}
                     </span>
                   )}
@@ -1323,55 +1452,55 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
               playTick();
               updateAppearance({ zenMode: false });
             }}
-            className="no-print fixed bottom-4 left-4 z-40 inline-flex items-center gap-1.5 rounded-full border border-[#38BDF8]/50 bg-[var(--surface-panel)]/95 px-3.5 py-2 text-xs font-bold text-[#38BDF8] shadow-xl backdrop-blur-md transition-colors hover:bg-[#2563EB] hover:text-white"
+            className="no-print btn-secondary fixed bottom-5 left-5 z-40 rounded-full text-xs shadow-xl"
           >
-            <Minimize2 className="h-3.5 w-3.5" />
+            <Minimize2 className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Keluar Zen (Z)</span>
           </button>
         )}
 
-        {/* Mobile Bottom Navigation Bar: 5 Clean Icons (Beranda, Materi, Belajar, Makima, Progres) */}
+        {/* Mobile Floating Pill Dock (< 768px): 5 Clean Touch Targets (>= 44x44px) */}
         {!appearance.zenMode && (
-          <nav
-            aria-label="Navigasi Utama Mobile"
-            data-testid="mobile-bottom-nav"
-            className="no-print fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-[var(--divider-subtle)] bg-[var(--surface-panel)]/95 px-1 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] backdrop-blur-md md:hidden"
+          <div
+            className="no-print pointer-events-none fixed inset-x-0 bottom-4 z-40 flex justify-center px-4 md:hidden"
+            style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
           >
-            {primaryNavItems.map((item) => {
-              const Icon = item.icon;
-              const isActive = activeView === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => {
-                    playTick();
-                    if (item.id === "upload") setMateriSubTab("upload");
-                    setActiveView(item.id);
-                  }}
-                  className={`relative flex min-h-[46px] min-w-0 flex-col items-center justify-center gap-1 rounded-xl px-1 py-1 transition-all ${
-                    isActive
-                      ? "bg-[#2563EB]/20 text-[#38BDF8]"
-                      : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                  }`}
-                >
-                  {isActive && (
-                    <span
+            <nav
+              aria-label="Navigasi Utama Mobile"
+              data-testid="mobile-bottom-nav"
+              className="mobile-pill-dock pointer-events-auto flex w-full max-w-[360px] items-center justify-between px-2.5 py-2"
+            >
+              {primaryNavItems.map((item) => {
+                const Icon = item.icon;
+                const isActive = activeView === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    aria-label={item.label}
+                    title={item.label}
+                    aria-current={isActive ? "page" : undefined}
+                    onClick={() => {
+                      playTick();
+                      if (item.id === "upload") setMateriSubTab("upload");
+                      setActiveView(item.id);
+                    }}
+                    className={`flex h-11 w-12 min-h-[44px] min-w-[44px] items-center justify-center rounded-full transition-colors ${
+                      isActive
+                        ? "bg-[var(--surface-hover)] text-[var(--text-primary)]"
+                        : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    }`}
+                  >
+                    <Icon
+                      className="h-5 w-5 shrink-0"
+                      strokeWidth={isActive ? 2.2 : 1.85}
                       aria-hidden="true"
-                      className="absolute top-0.5 h-0.5 w-6 rounded-full bg-[#38BDF8] shadow-[0_0_8px_#38BDF8]"
                     />
-                  )}
-                  <Icon
-                    className="h-4 w-4 shrink-0"
-                    strokeWidth={isActive ? 2.4 : 1.9}
-                  />
-                  <span className="truncate max-w-full text-[10px] font-semibold leading-none">
-                    {item.label}
-                  </span>
-                </button>
-              );
-            })}
-          </nav>
+                  </button>
+                );
+              })}
+            </nav>
+          </div>
         )}
 
         {/* Settings Studio Slide-Over (4 Tabs, Auto-Save) */}

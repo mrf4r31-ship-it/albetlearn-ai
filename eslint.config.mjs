@@ -15,6 +15,9 @@ const eslintConfig = defineConfig([
     "public/pdf.worker.min.mjs",
     "playwright-report/**",
     "test-results/**",
+    ".e2e/**",
+    ".agents/**",
+    ".agent/**",
   ]),
 ]);
 

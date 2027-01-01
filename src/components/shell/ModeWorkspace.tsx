@@ -1,12 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
+  ArrowRight,
   BookOpen,
   ChevronDown,
   ChevronUp,
   FileUp,
-  MoreHorizontal,
   SlidersHorizontal,
   Sparkles,
   Swords,
@@ -104,12 +104,10 @@ export function ModeWorkspace({
 }: ModeWorkspaceProps) {
   const { cognitive, appearance } = useSettingsStore();
   const [summaryOpen, setSummaryOpen] = useState(false);
-  const [moreTabsOpen, setMoreTabsOpen] = useState(false);
   const [moduleNodes, setModuleNodes] = useState<ConceptNode[]>([]);
   const [sourceVerifyQuery, setSourceVerifyQuery] = useState<string>("");
   const [activeNodeTitle, setActiveNodeTitle] = useState<string | null>(null);
   const [guidedJumpNodeId, setGuidedJumpNodeId] = useState<string | null>(null);
-  const moreDropdownRef = useRef<HTMLDivElement>(null);
 
   const handleJumpToGuidedNode = useCallback(
     (nodeId: string) => {
@@ -136,31 +134,8 @@ export function ModeWorkspace({
     [onSwitchMode, onVerifyInSource]
   );
 
-  // Close `Lainnya ▾` dropdown on outside click / Escape
-  useEffect(() => {
-    if (!moreTabsOpen) return;
-    const onPointerDown = (e: MouseEvent) => {
-      if (
-        moreDropdownRef.current &&
-        !moreDropdownRef.current.contains(e.target as Node)
-      ) {
-        setMoreTabsOpen(false);
-      }
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setMoreTabsOpen(false);
-    };
-    window.addEventListener("mousedown", onPointerDown);
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      window.removeEventListener("mousedown", onPointerDown);
-      window.removeEventListener("keydown", onKeyDown);
-    };
-  }, [moreTabsOpen]);
-
-  // Persistent Split-Screen AI Tutor Sidebar state
+  // Persistent Split-Screen AI Tutor Sidebar state (opened on demand via Tutor AI button)
   const [tutorOpen, setTutorOpen] = useState(false);
-  const [userClosedTutor, setUserClosedTutor] = useState(false);
   const [pendingTutorPrompt, setPendingTutorPrompt] = useState<{
     id: number;
     text: string;
@@ -177,23 +152,9 @@ export function ModeWorkspace({
     if (!openTutorSignal) return;
     const id = window.requestAnimationFrame(() => {
       setTutorOpen(true);
-      setUserClosedTutor(false);
     });
     return () => window.cancelAnimationFrame(id);
   }, [openTutorSignal]);
-
-  // Auto-open Tutor AI sidebar on wide desktop (xl >= 1280px) for Catatan
-  useEffect(() => {
-    if (!activeMode || userClosedTutor) return;
-    const isDesktopWide =
-      typeof window !== "undefined" && window.innerWidth >= 1280;
-    if (isDesktopWide && activeMode === "notes") {
-      const id = window.requestAnimationFrame(() => {
-        setTutorOpen(true);
-      });
-      return () => window.cancelAnimationFrame(id);
-    }
-  }, [activeMode, userClosedTutor]);
 
   useEffect(() => {
     let wasDesktopWide =
@@ -210,22 +171,15 @@ export function ModeWorkspace({
   }, []);
 
   const handleToggleTutor = () => {
-    setTutorOpen((prev) => {
-      const next = !prev;
-      if (!next) setUserClosedTutor(true);
-      else setUserClosedTutor(false);
-      return next;
-    });
+    setTutorOpen((prev) => !prev);
   };
 
   const handleCloseTutor = () => {
     setTutorOpen(false);
-    setUserClosedTutor(true);
   };
 
   const handleAskTutor = useCallback((prompt: string) => {
     setTutorOpen(true);
-    setUserClosedTutor(false);
     setPendingTutorPrompt({ id: Date.now(), text: prompt });
   }, []);
 
@@ -286,207 +240,235 @@ export function ModeWorkspace({
     : LEARNING_MODE_MAP[activeMode];
 
   const isBossActive = activeMode === "quiz" && initialQuizPracticeMode === "boss";
-  const activeExtraTab = EXTRA_STUDY_TABS.find((t) => t.id === activeMode);
+
+  // Structured next-step flow: Peta -> Catatan -> Flashcard -> Kuis -> Boss
+  const nextStructuredStep: {
+    label: string;
+    action: () => void;
+  } | null =
+    activeMode === "graph"
+      ? { label: "Lanjut: Catatan", action: () => onSwitchMode("notes") }
+      : activeMode === "notes"
+        ? { label: "Lanjut: Flashcard", action: () => onSwitchMode("recall") }
+        : activeMode === "recall"
+          ? { label: "Lanjut: Kuis", action: () => onSwitchMode("quiz") }
+          : activeMode === "quiz" && !isBossActive && onStartBossFight
+            ? { label: "Tantang Boss", action: onStartBossFight }
+            : null;
 
   return (
     <div className="flex w-full flex-1 items-start">
       {/* Main Content Column */}
-      <div className="mx-auto flex min-w-0 w-full max-w-5xl flex-1 flex-col gap-5 px-4 py-4 sm:px-6 sm:py-5">
-        {/* Game Stage Ribbon inside Belajar: Peta · Catatan · Flashcard · Kuis · Boss · Lainnya ▾ */}
+      <div className="mx-auto flex min-w-0 w-full max-w-5xl flex-1 flex-col gap-3 px-4 py-3 sm:px-6 sm:py-4">
+        {/* Clean Full-Visibility Study Mode Bar (strict single-row horizontal scroll on narrow/tablet, full clean row on desktop) */}
         {!appearance.zenMode && (
-          <div className="no-print flex flex-wrap items-center justify-between gap-2">
-            <nav
-              aria-label="Tab Alur Belajar"
-              data-testid="belajar-horizontal-tabs"
-              className="game-tab-tray flex min-w-0 flex-wrap items-center gap-1 rounded-2xl p-1"
-            >
-              {(
-                [
-                  { id: "graph" as const, label: "Peta" },
-                  { id: "notes" as const, label: "Catatan" },
-                  { id: "recall" as const, label: "Flashcard" },
-                  { id: "quiz" as const, label: "Kuis" },
-                ] as const
-              ).map((tab) => {
-                const isActive =
-                  tab.id === "quiz"
-                    ? activeMode === "quiz" && !isBossActive
-                    : activeMode === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    data-testid={`belajar-tab-${tab.id}`}
-                    onClick={() => onSwitchMode(tab.id)}
-                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold transition-all ${
-                      isActive
-                        ? "game-tab-active"
-                        : "text-[var(--text-secondary)] hover:bg-white/[0.06] hover:text-[var(--text-primary)]"
-                    }`}
-                  >
-                    <ModeIcon mode={tab.id} className="h-3.5 w-3.5 shrink-0" />
-                    <span>{tab.label}</span>
-                  </button>
-                );
-              })}
-
-              {/* Boss Tab */}
-              <button
-                type="button"
-                data-testid="belajar-tab-boss"
-                onClick={() => {
-                  playTick();
-                  if (onStartBossFight) {
-                    onStartBossFight();
-                  } else {
-                    onSwitchMode("quiz");
-                  }
-                }}
-                className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold transition-all ${
-                  isBossActive
-                    ? "game-btn-amber border-amber-300/60 shadow-sm"
-                    : "text-amber-300/90 hover:bg-amber-500/12 hover:text-amber-200"
-                }`}
+          <div className="no-print space-y-2">
+            {/* Row 1: Structured Core Flow (1.Peta · 2.Catatan · 3.Flashcard · 4.Kuis · 5.Boss) */}
+            <div className="flex items-center justify-between gap-2">
+              <nav
+                aria-label="Tab Alur Belajar"
+                data-testid="belajar-horizontal-tabs"
+                className="tab-tray albet-no-scrollbar w-full flex-nowrap lg:w-auto"
               >
-                <Swords className="h-3.5 w-3.5 shrink-0" />
-                <span>Boss</span>
-              </button>
+                {(
+                  [
+                    { id: "graph" as const, step: "1", label: "Peta" },
+                    { id: "notes" as const, step: "2", label: "Catatan" },
+                    { id: "recall" as const, step: "3", label: "Flashcard" },
+                    { id: "quiz" as const, step: "4", label: "Kuis" },
+                  ] as const
+                ).map((tab) => {
+                  const isActive =
+                    tab.id === "quiz"
+                      ? activeMode === "quiz" && !isBossActive
+                      : activeMode === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      aria-current={isActive ? "page" : undefined}
+                      data-testid={`belajar-tab-${tab.id}`}
+                      onClick={() => onSwitchMode(tab.id)}
+                      className="tab-item shrink-0 px-2.5 sm:px-3"
+                    >
+                      <span
+                        className={`hidden sm:inline-flex h-4 w-4 items-center justify-center rounded-full font-mono text-[10px] font-bold ${
+                          isActive
+                            ? "bg-[var(--accent-bg)] text-[var(--accent-fg)]"
+                            : "bg-[var(--surface-bg)] text-[var(--text-muted)]"
+                        }`}
+                      >
+                        {tab.step}
+                      </span>
+                      <ModeIcon mode={tab.id} className="h-3.5 w-3.5 shrink-0" />
+                      <span>{tab.label}</span>
+                    </button>
+                  );
+                })}
 
-              {/* Dropdown Lainnya ▾ (Podcast, Blurting, Feynman, Mode H-1) */}
-              <div ref={moreDropdownRef} className="relative">
+                {/* Step 5: Boss Tab */}
                 <button
                   type="button"
-                  data-testid="belajar-tab-more"
-                  aria-expanded={moreTabsOpen}
+                  aria-current={isBossActive ? "page" : undefined}
+                  data-testid="belajar-tab-boss"
                   onClick={() => {
                     playTick();
-                    setMoreTabsOpen((v) => !v);
+                    if (onStartBossFight) {
+                      onStartBossFight();
+                    } else {
+                      onSwitchMode("quiz");
+                    }
                   }}
-                  className={`inline-flex shrink-0 items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-bold transition-all ${
-                    activeExtraTab
-                      ? "game-tab-active"
-                      : "text-[var(--text-secondary)] hover:bg-white/[0.06] hover:text-[var(--text-primary)]"
+                  className={`tab-item shrink-0 px-2.5 sm:px-3 ${
+                    isBossActive
+                      ? "!border-[var(--status-danger)] !bg-[var(--status-danger-soft)] !text-[var(--status-danger)]"
+                      : "!text-[var(--status-danger)]"
                   }`}
                 >
-                  {activeExtraTab ? (
-                    <>
-                      <ModeIcon
-                        mode={activeExtraTab.id}
-                        className="h-3.5 w-3.5 shrink-0"
-                      />
-                      <span>{activeExtraTab.label}</span>
-                    </>
-                  ) : (
-                    <>
-                      <MoreHorizontal className="h-3.5 w-3.5 shrink-0" />
-                      <span>Lainnya</span>
-                    </>
-                  )}
-                  <ChevronDown className="h-3 w-3 opacity-80" />
+                  <Swords className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>Boss</span>
                 </button>
+              </nav>
 
-                {moreTabsOpen && (
-                  <div
-                    data-testid="belajar-tab-more-menu"
-                    className="game-hud-panel absolute left-0 top-11 z-40 w-44 space-y-0.5 rounded-2xl p-1.5 shadow-2xl"
+              {/* Desktop Right Contextual Actions (hidden below lg so tab tray stays strictly single-row!) */}
+              <div className="hidden lg:flex shrink-0 items-center gap-1.5">
+                {activeModule && (
+                  <button
+                    type="button"
+                    onClick={() => setSummaryOpen((prev) => !prev)}
+                    aria-label="Tampilkan atau sembunyikan ringkasan modul"
+                    aria-expanded={summaryOpen}
+                    title="Ringkasan modul"
+                    className={`btn-secondary min-h-[38px] px-3 text-xs ${
+                      summaryOpen
+                        ? "border-[var(--border-strong)] text-[var(--highlight)]"
+                        : ""
+                    }`}
                   >
-                    {EXTRA_STUDY_TABS.map((item) => {
-                      const active = activeMode === item.id;
-                      return (
-                        <button
-                          key={item.id}
-                          type="button"
-                          data-testid={`belajar-extra-${item.id}`}
-                          onClick={() => {
-                            setMoreTabsOpen(false);
-                            onSwitchMode(item.id);
-                          }}
-                          className={`flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-bold transition-all ${
-                            active
-                              ? "game-tab-active"
-                              : "text-[var(--text-secondary)] hover:bg-white/[0.06] hover:text-[var(--text-primary)]"
-                          }`}
-                        >
-                          <ModeIcon mode={item.id} className="h-3.5 w-3.5 shrink-0" />
-                          <span>{item.label}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
+                    <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Ringkasan</span>
+                    {summaryOpen ? (
+                      <ChevronUp className="h-3 w-3" aria-hidden="true" />
+                    ) : (
+                      <ChevronDown className="h-3 w-3" aria-hidden="true" />
+                    )}
+                  </button>
                 )}
+                <TutorToggleButton open={tutorOpen} onClick={handleToggleTutor} />
               </div>
-            </nav>
+            </div>
 
-            {/* Right Clean Contextual HUD Actions */}
-            <div className="flex shrink-0 items-center gap-1.5">
-              {activeModule && (
+            {/* Row 2: Visible Practice Modes Strip (strictly single-row horizontal strip at every viewport) */}
+            <div className="flex items-center justify-between gap-2">
+              <div
+                role="navigation"
+                aria-label="Mode Latihan Tambahan"
+                data-testid="belajar-extra-modes-strip"
+                className="albet-no-scrollbar flex min-w-0 flex-1 flex-nowrap items-center gap-1.5 overflow-x-auto"
+              >
+                <span className="hidden sm:inline shrink-0 font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)] mr-0.5">
+                  Latihan:
+                </span>
+                {EXTRA_STUDY_TABS.map((item) => {
+                  const active = activeMode === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      aria-current={active ? "page" : undefined}
+                      data-testid={`belajar-extra-${item.id}`}
+                      onClick={() => {
+                        playTick();
+                        onSwitchMode(item.id);
+                      }}
+                      className={`inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-xl border px-2.5 py-1 text-xs font-medium transition-colors ${
+                        active
+                          ? "border-[var(--accent-bg)] bg-[var(--accent-soft)] font-semibold text-[var(--text-primary)]"
+                          : "border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      <ModeIcon mode={item.id} className="h-3.5 w-3.5 shrink-0" />
+                      <span>{item.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {nextStructuredStep && activeModule && (
                 <button
                   type="button"
-                  onClick={() => setSummaryOpen((prev) => !prev)}
-                  aria-expanded={summaryOpen}
-                  className={`game-hud-pill inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-bold transition-colors ${
-                    summaryOpen
-                      ? "border-[#38BDF8]/60 text-[#38BDF8]"
-                      : "text-[var(--text-secondary)] hover:border-[#38BDF8]/40 hover:text-[var(--text-primary)]"
-                  }`}
+                  data-testid="belajar-next-step-btn"
+                  onClick={() => {
+                    playTick();
+                    nextStructuredStep.action();
+                  }}
+                  className="hidden lg:inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-3 py-1 text-xs font-semibold text-[var(--highlight)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--surface-hover)]"
                 >
-                  <BookOpen className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">Ringkasan</span>
-                  {summaryOpen ? (
-                    <ChevronUp className="h-3 w-3" />
-                  ) : (
-                    <ChevronDown className="h-3 w-3" />
-                  )}
+                  <span>{nextStructuredStep.label}</span>
+                  <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
               )}
-              <TutorToggleButton open={tutorOpen} onClick={handleToggleTutor} />
             </div>
           </div>
         )}
 
-        {/* Clean 1-Line Stage Header + Collapsible Summary Drawer */}
+        {/* Clean Compact Stage Header (on mobile, Ringkasan + Tutor AI sit inline beside title to save vertical space!) */}
         {!appearance.zenMode && (
-          <div className="no-print space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <span className="inline-flex h-2 w-2 rounded-full bg-[#38BDF8] shadow-[0_0_8px_#38BDF8]" />
-                  <h1 className="text-lg font-extrabold tracking-tight text-[var(--text-primary)] sm:text-xl">
-                    {isBossActive ? "Boss Bab" : meta.label}
-                  </h1>
-                </div>
-                <p className="mt-0.5 text-xs sm:text-sm text-[var(--text-secondary)] line-clamp-1">
-                  {meta.tagline}
-                </p>
+          <div className="no-print space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-2">
+                <h1 className="truncate text-lg font-bold tracking-tight text-[var(--text-primary)] sm:text-xl">
+                  {isBossActive ? "Boss Bab" : meta.label}
+                </h1>
+                {activeModule && (
+                  <span className="hidden md:inline truncate max-w-[240px] font-mono text-[11px] text-[var(--text-muted)]">
+                    · {activeModule.title}
+                  </span>
+                )}
               </div>
-              {activeModule && (
-                <span className="game-hud-pill truncate max-w-[240px] rounded-xl px-3 py-1 font-mono text-[11px] font-semibold text-[var(--text-secondary)]">
-                  {activeModule.title}
-                </span>
-              )}
+              <div className="flex lg:hidden shrink-0 items-center gap-1.5">
+                {activeModule && (
+                  <button
+                    type="button"
+                    onClick={() => setSummaryOpen((prev) => !prev)}
+                    aria-label="Tampilkan atau sembunyikan ringkasan modul"
+                    aria-expanded={summaryOpen}
+                    title="Ringkasan modul"
+                    className={`btn-secondary min-h-[34px] px-2.5 text-xs ${
+                      summaryOpen
+                        ? "border-[var(--border-strong)] text-[var(--highlight)]"
+                        : ""
+                    }`}
+                  >
+                    <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span className="hidden sm:inline">Ringkasan</span>
+                  </button>
+                )}
+                <TutorToggleButton open={tutorOpen} onClick={handleToggleTutor} />
+              </div>
             </div>
 
             {summaryOpen && activeModule && (
-              <div className="game-hud-panel rounded-2xl p-4 space-y-3">
+              <div className="bento-card p-4 space-y-3">
                 <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
                   {activeModule.summary}
                 </p>
 
                 {moduleNodes.length > 0 && (
-                  <div className="flex flex-wrap gap-1.5 border-t border-[var(--divider-subtle)] pt-3">
+                  <div className="flex flex-wrap gap-1.5 border-t border-[var(--border-subtle)] pt-3">
                     {moduleNodes.map((node) => {
                       const pct = Math.round(node.masteryScore * 100);
                       const dotColor = node.hasMisconception
-                        ? "#ef4444"
+                        ? "var(--status-danger)"
                         : node.masteryScore >= cognitive.bktThreshold
-                        ? "#22c55e"
-                        : "#38bdf8";
+                        ? "var(--status-ok)"
+                        : "var(--highlight)";
                       return (
                         <button
                           key={node.id}
                           type="button"
                           onClick={() => onPracticeNode(node.id)}
-                          className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-2.5 py-1 text-[11px] font-semibold text-[var(--text-primary)] transition-colors hover:border-[#38BDF8]/60"
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)]"
                         >
                           <span
                             className="h-2 w-2 rounded-full shrink-0"
@@ -495,7 +477,7 @@ export function ModeWorkspace({
                           <span className="max-w-[180px] truncate">
                             {node.title}
                           </span>
-                          <span className="font-mono text-[10px] text-[var(--text-muted)]">
+                          <span className="font-mono text-[10px] tabular-nums text-[var(--text-muted)]">
                             {pct}%
                           </span>
                         </button>
@@ -631,32 +613,31 @@ export function ModeWorkspace({
           </>
         ) : (
           /* Clean Empty Module State */
-          <section className="mx-auto my-8 flex w-full max-w-lg flex-col items-center rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-8 text-center">
-            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#2563EB]/15 text-[#38BDF8]">
-              <Sparkles className="h-5 w-5" />
+          <section className="bento-card mx-auto my-8 flex w-full max-w-lg flex-col items-center p-8 text-center">
+            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--accent-soft)] text-[var(--highlight)]">
+              <Sparkles className="h-5 w-5" aria-hidden="true" />
             </div>
             <h2 className="mt-4 text-base font-bold text-[var(--text-primary)]">
-              Belum ada materi untuk dipelajari
+              Belum ada materi aktif
             </h2>
-            <p className="mt-1.5 text-sm text-[var(--text-secondary)]">
-              Unggah PDF, PPTX, link YouTube, atau muat Modul Demo di tab{" "}
-              <strong>Materi</strong> untuk mulai belajar.
+            <p className="mt-1 text-xs text-[var(--text-muted)]">
+              Unggah materi atau muat Modul Demo di tab Materi.
             </p>
             <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
               <button
                 type="button"
                 onClick={onOpenUploadHub}
-                className="inline-flex items-center gap-2 rounded-xl bg-[#2563EB] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#1D4ED8]"
+                className="btn-primary px-4 text-xs"
               >
-                <FileUp className="h-3.5 w-3.5" />
+                <FileUp className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Buka Materi</span>
               </button>
               <button
                 type="button"
                 onClick={onGoHome}
-                className="inline-flex items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-4 py-2.5 text-xs font-semibold text-[var(--text-primary)]"
+                className="btn-secondary px-4 text-xs"
               >
-                <span>Kembali ke Beranda</span>
+                <span>Ke Beranda</span>
               </button>
             </div>
           </section>

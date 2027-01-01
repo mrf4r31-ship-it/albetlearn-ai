@@ -130,15 +130,37 @@ export function FeynmanTutor({
   );
 
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
+  const evalAbortRef = useRef<AbortController | null>(null);
   const turnStartRef = useRef<number>(0);
 
-  // Ensure voice recognition stops cleanly on unmount
+  const detachAndStopVoice = useCallback(() => {
+    const rec = recognitionRef.current;
+    recognitionRef.current = null;
+    if (rec) {
+      rec.onresult = null;
+      rec.onerror = null;
+      rec.onend = null;
+      try {
+        rec.stop();
+      } catch {}
+    }
+    setIsListening(false);
+    setInterimText("");
+  }, []);
+
+  // Ensure voice recognition & in-flight evaluation stop cleanly on unmount
   useEffect(() => {
     return () => {
-      try {
-        recognitionRef.current?.stop();
-      } catch {
-        // ignore stop errors on unmount
+      evalAbortRef.current?.abort();
+      const rec = recognitionRef.current;
+      recognitionRef.current = null;
+      if (rec) {
+        rec.onresult = null;
+        rec.onerror = null;
+        rec.onend = null;
+        try {
+          rec.stop();
+        } catch {}
       }
     };
   }, []);
@@ -153,14 +175,22 @@ export function FeynmanTutor({
 
   useEffect(() => {
     let active = true;
-    // Stop active voice & reset Socratic state cleanly when switching modules
-    try {
-      recognitionRef.current?.stop();
-    } catch {}
+    // Stop active voice & in-flight evaluation cleanly when switching modules
+    evalAbortRef.current?.abort();
+    const rec = recognitionRef.current;
     recognitionRef.current = null;
+    if (rec) {
+      rec.onresult = null;
+      rec.onerror = null;
+      rec.onend = null;
+      try {
+        rec.stop();
+      } catch {}
+    }
     loadData()
       .then(({ modNodes, modEdges }) => {
         if (!active) return;
+        setSubmitting(false);
         setIsListening(false);
         setInterimText("");
         setVoiceError(null);
@@ -171,15 +201,16 @@ export function FeynmanTutor({
         setMasteryBoostBanner(null);
         setNodes(modNodes);
         setEdges(modEdges);
+        const cog = useSettingsStore.getState().cognitive;
         const gatingConfig = {
-          masteryGating: cognitive.masteryGating,
-          bktThreshold: cognitive.bktThreshold,
+          masteryGating: cog.masteryGating,
+          bktThreshold: cog.bktThreshold,
         };
         const firstUnlocked =
           modNodes.find(
             (n) =>
               getPrerequisiteStatus(n.id, modNodes, modEdges, gatingConfig)
-                .unlocked && n.masteryScore < cognitive.bktThreshold
+                .unlocked && n.masteryScore < cog.bktThreshold
           ) ??
           modNodes.find(
             (n) =>
@@ -202,7 +233,7 @@ export function FeynmanTutor({
     return () => {
       active = false;
     };
-  }, [loadData, cognitive.masteryGating, cognitive.bktThreshold]);
+  }, [loadData]);
 
   const gatingConfig = useMemo(
     () => ({
@@ -303,7 +334,9 @@ export function FeynmanTutor({
 
   const handleSelectNode = useCallback(
     (nodeId: string) => {
-      stopVoice();
+      evalAbortRef.current?.abort();
+      detachAndStopVoice();
+      setSubmitting(false);
       setSelectedNodeId(nodeId);
       setTurns([]);
       setLatestEvaluation(null);
@@ -312,18 +345,26 @@ export function FeynmanTutor({
       setMasteryBoostBanner(null);
       turnStartRef.current = new Date().getTime();
     },
-    [stopVoice]
+    [detachAndStopVoice]
   );
 
   const handleEvaluate = async () => {
     if (!selectedNode || submitting) return;
-    const explanation = inputText.trim();
-    if (explanation.length < 10) {
+    const combinedRaw = [inputText.trim(), interimText.trim()]
+      .filter(Boolean)
+      .join(" ")
+      .trim();
+    if (combinedRaw.length < 10) {
       setApiError("Jelaskan minimal 10 karakter dengan bahasa Anda sendiri.");
       return;
     }
+    const explanation = combinedRaw;
 
-    stopVoice();
+    detachAndStopVoice();
+    setInputText(explanation);
+    evalAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    evalAbortRef.current = ctrl;
     setSubmitting(true);
     setApiError(null);
     setMasteryBoostBanner(null);
@@ -337,6 +378,7 @@ export function FeynmanTutor({
       const res = await fetch("/api/ai/feynman", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: ctrl.signal,
         body: JSON.stringify({
           moduleTitle: activeModule.title,
           subjectDomain: activeModule.subjectDomain ?? "auto",
@@ -347,7 +389,10 @@ export function FeynmanTutor({
           node: {
             id: selectedNode.id,
             title: selectedNode.title,
-            microLesson: selectedNode.microLesson || selectedNode.summary,
+            microLesson:
+              selectedNode.microLesson ||
+              selectedNode.summary ||
+              selectedNode.title,
             workedExample: selectedNode.workedExample,
             masteryScore: selectedNode.masteryScore,
           },
@@ -600,7 +645,7 @@ export function FeynmanTutor({
             {/* Active Concept Prompt Banner */}
             <section
               data-testid="feynman-sidang-panel"
-              className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-5 space-y-3"
+              className="bento-card rpg-frame p-5 space-y-3"
             >
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>

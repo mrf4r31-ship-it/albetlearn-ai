@@ -125,6 +125,7 @@ function splitSentences(text: string): string[] {
   return text
     .replace(/\r\n/g, "\n")
     .replace(INLINE_PAGE_MARKER_REGEX, " ")
+    .replace(/\s*[•▪◦●‣]\s*/g, "\n")
     .split(/(?<=[.!?])\s+|\n+/)
     .map((s) => s.replace(/\s+/g, " ").trim())
     .filter((s) => s.length >= 18);
@@ -561,7 +562,12 @@ export function generateOfflineQuizBatch(params: {
   difficulty?: QuizDifficultySetting;
   existingQuestions?: string[];
   language: "id" | "en" | "bilingual";
-  quizFormat: "pilihan_ganda" | "esai" | "campuran";
+  quizFormat:
+    | "pilihan_ganda"
+    | "benar_salah"
+    | "esai"
+    | "studi_kasus"
+    | "campuran";
   subjectDomain?: SubjectDomainHint;
 }): OfflineQuizItem[] {
   const {
@@ -572,7 +578,7 @@ export function generateOfflineQuizBatch(params: {
     difficulty = "medium",
     existingQuestions = [],
   } = params;
-  const count = Math.min(30, Math.max(1, params.count ?? 5));
+  const count = Math.min(100, Math.max(1, params.count ?? 5));
   const isEn = language === "en";
   const usedStems = new Set(
     existingQuestions.map((q) => q.trim().toLowerCase())
@@ -596,9 +602,12 @@ export function generateOfflineQuizBatch(params: {
     let type: OfflineQuizItem["type"];
     if (quizFormat === "pilihan_ganda") {
       type = "pilihan_ganda";
+    } else if (quizFormat === "benar_salah") {
+      type = "benar_salah";
     } else if (quizFormat === "esai") {
-      type =
-        itemDifficulty === "hard" || i % 2 === 1 ? "studi_kasus" : "esai";
+      type = "esai";
+    } else if (quizFormat === "studi_kasus") {
+      type = "studi_kasus";
     } else {
       const cycle: OfflineQuizItem["type"][] =
         itemDifficulty === "hard"
@@ -1207,35 +1216,71 @@ export function generateOfflinePodcastScript(params: {
   moduleSummary: string;
   nodes: { title: string; microLesson: string; workedExample?: string }[];
   language?: "id" | "en" | "bilingual";
+  style?: "makima_host" | "classic_duo";
 }): OfflinePodcastResult {
-  const { moduleTitle, moduleSummary, nodes, language = "id" } = params;
+  const {
+    moduleTitle,
+    moduleSummary,
+    nodes,
+    language = "id",
+    style = "makima_host",
+  } = params;
   const isEn = language === "en";
+  const isMakimaHost = style === "makima_host";
   const picked = nodes.slice(0, 4);
 
   const segments: OfflinePodcastResult["segments"] = [
     {
       id: "seg-intro",
-      title: isEn ? "Opening & Big Picture" : "Pembukaan & Gambaran Besar",
+      title: isEn
+        ? "Opening & Big Picture"
+        : isMakimaHost
+          ? "Sapaan Studio Makima & Peta Besar"
+          : "Pembukaan & Gambaran Besar",
       summaryPoints: [
         moduleTitle,
         moduleSummary.slice(0, 110) + (moduleSummary.length > 110 ? "..." : ""),
       ],
-      lines: [
-        {
-          id: "l-intro-1",
-          speaker: "Host",
-          text: isEn
-            ? `Welcome back to AlbetLearn Podcast! Today we're unpacking "${moduleTitle}". Honestly, at first glance this topic feels pretty dense. Where should we start?`
-            : `Halo pendengar AlbetLearn Podcast! Hari ini kita bakal ngobrol santai soal "${moduleTitle}". Jujur, kalau baca teks panjangnya lumayan bikin pusing ya. Mulai dari mana dulu nih, Mentor?`,
-        },
-        {
-          id: "l-intro-2",
-          speaker: "Mentor",
-          text: isEn
-            ? `Great question! Think of it like looking at a city map before zooming into street level. In short: ${moduleSummary}`
-            : `Pertanyaan bagus! Bayangkan seperti melihat peta kota dulu sebelum masuk ke gang kecil. Intinya begini: ${moduleSummary}`,
-        },
-      ],
+      lines: isMakimaHost
+        ? [
+            {
+              id: "l-intro-1",
+              speaker: "Host",
+              text: isEn
+                ? `Welcome to AlbetLearn Live Studio with me, Makima! Relax your shoulders, grab a drink, and let's unpack "${moduleTitle}" together without any exam stress.`
+                : `Halo, selamat datang di Studio Podcast AlbetLearn bareng aku, Makima! Sini santai dulu, tarik napas, jangan pasang muka tegang gitu dong. Hari ini kita bedah "${moduleTitle}" pelan-pelan biar langsung nyantol di kepala.`,
+            },
+            {
+              id: "l-intro-2",
+              speaker: "Mentor",
+              text: isEn
+                ? `Honestly Makima, the syllabus for "${moduleTitle}" looks intimidating. Can you give us the big picture in plain language first?`
+                : `Jujur nih Makima, pas lihat materi "${moduleTitle}" bawaannya pengin rebahan dulu. Gambaran besarnya biar gampang kebayang itu kayak gimana sih?`,
+            },
+            {
+              id: "l-intro-3",
+              speaker: "Host",
+              text: isEn
+                ? `Haha, no napping on my watch! Think of it like a city map before zooming into tiny alleys. Simply put: ${moduleSummary}`
+                : `Hehe, ketahuan kan mau kabur rebahan. Tenang, aku jelasin kayak lihat peta kota dari atas dulu biar nggak nyasar. Inti besarnya begini: ${moduleSummary}`,
+            },
+          ]
+        : [
+            {
+              id: "l-intro-1",
+              speaker: "Host",
+              text: isEn
+                ? `Welcome back to AlbetLearn Podcast! Today we're unpacking "${moduleTitle}". Honestly, at first glance this topic feels pretty dense. Where should we start?`
+                : `Halo pendengar AlbetLearn Podcast! Hari ini kita bakal ngobrol santai soal "${moduleTitle}". Jujur, kalau baca teks panjangnya lumayan bikin pusing ya. Mulai dari mana dulu nih, Mentor?`,
+            },
+            {
+              id: "l-intro-2",
+              speaker: "Mentor",
+              text: isEn
+                ? `Great question! Think of it like looking at a city map before zooming into street level. In short: ${moduleSummary}`
+                : `Pertanyaan bagus! Bayangkan seperti melihat peta kota dulu sebelum masuk ke gang kecil. Intinya begini: ${moduleSummary}`,
+            },
+          ],
     },
   ];
 
@@ -1253,40 +1298,75 @@ export function generateOfflinePodcastScript(params: {
             ? `Real-world mental model for ${node.title}`
             : `Analogi & penerapan nyata ${node.title}`,
       ],
-      lines: [
-        {
-          id: `l-${idx + 1}-1`,
-          speaker: "Host",
-          text: isEn
-            ? `Now let's tackle "${node.title}". Why do learners often get tripped up by this part?`
-            : `Sekarang kita masuk ke bagian "${node.title}". Bagian ini sering banget bikin ketuker saat ujian, sebenarnya cara kerja intinya gimana sih?`,
-        },
-        {
-          id: `l-${idx + 1}-2`,
-          speaker: "Mentor",
-          text: isEn
-            ? `Here is the key idea: ${cleanLesson}`
-            : `Kuncinya sederhana kok: ${cleanLesson}`,
-        },
-        {
-          id: `l-${idx + 1}-3`,
-          speaker: "Host",
-          text: isEn
-            ? `Wait, could you give a concrete real-life example so it sticks faster?`
-            : `Biar makin nempel di kepala, ada analogi atau contoh nyata yang gampang dibayangin nggak?`,
-        },
-        {
-          id: `l-${idx + 1}-4`,
-          speaker: "Mentor",
-          text: cleanExample
-            ? isEn
-              ? `Sure! Look at this example: ${cleanExample}`
-              : `Ada banget! Coba bayangkan contoh ini: ${cleanExample}`
-            : isEn
-              ? `Think of "${node.title}" like training a muscle: short, focused repetitions beat cramming everything in one night.`
-              : `Bayangkan "${node.title}" seperti menyusun pondasi rumah: kalau prinsip dasarnya kokoh, konsep lanjutannya bakal jauh lebih mudah dipahami.`,
-        },
-      ],
+      lines: isMakimaHost
+        ? [
+            {
+              id: `l-${idx + 1}-1`,
+              speaker: "Mentor",
+              text: isEn
+                ? `Okay, next up is "${node.title}". Why do so many people get tangled up on this part during tests?`
+                : `Oke lanjut ke "${node.title}" nih. Kenapa sih banyak orang sering ketuker atau malah nge-blank pas bagian ini keluar di soal?`,
+            },
+            {
+              id: `l-${idx + 1}-2`,
+              speaker: "Host",
+              text: isEn
+                ? `Because people try to memorize the jargon instead of the logic! Listen closely, the heart of "${node.title}" is actually super clean: ${cleanLesson}`
+                : `Soalnya kebanyakan orang langsung hafal istilah rumitnya tanpa paham logikanya. Sini dengerin baik-baik ya, inti dari "${node.title}" itu sebenarnya rapi banget: ${cleanLesson}`,
+            },
+            {
+              id: `l-${idx + 1}-3`,
+              speaker: "Mentor",
+              text: isEn
+                ? `Ooh, that clicks way better! Got a fun real-life analogy so it stays glued in memory?`
+                : `Wih, langsung agak terang nih! Biar makin lengket di ingatan, ada contoh nyata atau analogi santainya nggak, Makima?`,
+            },
+            {
+              id: `l-${idx + 1}-4`,
+              speaker: "Host",
+              text: cleanExample
+                ? isEn
+                  ? `Of course I do! Picture this everyday case: ${cleanExample}. See? Way less scary than a textbook paragraph.`
+                  : `Pasti ada dong, buat kamu apa sih yang nggak. Coba bayangkan contoh ini: ${cleanExample}. Nah, jauh lebih ramah di otak daripada paragraf buku tebal, kan?`
+                : isEn
+                  ? `Think of "${node.title}" like learning your favorite song chorus—once you feel the rhythm of the core idea, every verse falls into place effortlessly.`
+                  : `Bayangkan "${node.title}" itu kayak menghafal reff lagu favoritmu: sekali kamu tangkap irama logika dasarnya, detail lainnya bakal ikut mengalir sendiri tanpa perlu dihafal kaku.`,
+            },
+          ]
+        : [
+            {
+              id: `l-${idx + 1}-1`,
+              speaker: "Host",
+              text: isEn
+                ? `Now let's tackle "${node.title}". Why do learners often get tripped up by this part?`
+                : `Sekarang kita masuk ke bagian "${node.title}". Bagian ini sering banget bikin ketuker saat ujian, sebenarnya cara kerja intinya gimana sih?`,
+            },
+            {
+              id: `l-${idx + 1}-2`,
+              speaker: "Mentor",
+              text: isEn
+                ? `Here is the key idea: ${cleanLesson}`
+                : `Kuncinya sederhana kok: ${cleanLesson}`,
+            },
+            {
+              id: `l-${idx + 1}-3`,
+              speaker: "Host",
+              text: isEn
+                ? `Wait, could you give a concrete real-life example so it sticks faster?`
+                : `Biar makin nempel di kepala, ada analogi atau contoh nyata yang gampang dibayangin nggak?`,
+            },
+            {
+              id: `l-${idx + 1}-4`,
+              speaker: "Mentor",
+              text: cleanExample
+                ? isEn
+                  ? `Sure! Look at this example: ${cleanExample}`
+                  : `Ada banget! Coba bayangkan contoh ini: ${cleanExample}`
+                : isEn
+                  ? `Think of "${node.title}" like training a muscle: short, focused repetitions beat cramming everything in one night.`
+                  : `Bayangkan "${node.title}" seperti menyusun pondasi rumah: kalau prinsip dasarnya kokoh, konsep lanjutannya bakal jauh lebih mudah dipahami.`,
+            },
+          ],
     });
   });
 
@@ -1301,22 +1381,39 @@ export function generateOfflinePodcastScript(params: {
         ? "Continue to Blurting or Active Recall FSRS"
         : "Lanjut ke mode Blurting atau Active Recall FSRS",
     ],
-    lines: [
-      {
-        id: "l-outro-1",
-        speaker: "Host",
-        text: isEn
-          ? `That actually makes so much more sense now! What's our best next move right after listening?`
-          : `Wah, ternyata kalau dibahas pakai analogi begini langsung kebayang jelas ya! Habis dengerin ini, langkah paling ampuh buat ngunci ingatan apa nih?`,
-      },
-      {
-        id: "l-outro-2",
-        speaker: "Mentor",
-        text: isEn
-          ? `Jump straight into Blurting Mode for 3 minutes and write down everything you remember from "${moduleTitle}"—that locks it into long-term memory!`
-          : `Langsung buka tab Blurting selama 3 menit, lalu tulis semua hal yang barusan kita obrolin tentang "${moduleTitle}" tanpa menyontek. Dijamin langsung nempel!`,
-      },
-    ],
+    lines: isMakimaHost
+      ? [
+          {
+            id: "l-outro-1",
+            speaker: "Mentor",
+            text: isEn
+              ? `That actually makes so much more sense now, Makima! What's our best next move right after listening?`
+              : `Wah, ternyata kalau dibahas bareng Makima pakai analogi begini langsung kebayang jelas ya! Habis dengerin ini, langkah paling ampuh buat ngunci ingatan apa nih?`,
+          },
+          {
+            id: "l-outro-2",
+            speaker: "Host",
+            text: isEn
+              ? `Jump straight into Blurting Mode for 3 minutes and write down everything you remember from "${moduleTitle}"—or hop over to Podcast Interaktif so we can quiz each other live!`
+              : `Langsung buka tab Blurting selama 3 menit, tulis semua yang kamu ingat tentang "${moduleTitle}" tanpa menyontek — atau pindah ke Podcast Interaktif biar kita tanya jawab santai bareng aku!`,
+          },
+        ]
+      : [
+          {
+            id: "l-outro-1",
+            speaker: "Host",
+            text: isEn
+              ? `That actually makes so much more sense now! What's our best next move right after listening?`
+              : `Wah, ternyata kalau dibahas pakai analogi begini langsung kebayang jelas ya! Habis dengerin ini, langkah paling ampuh buat ngunci ingatan apa nih?`,
+          },
+          {
+            id: "l-outro-2",
+            speaker: "Mentor",
+            text: isEn
+              ? `Jump straight into Blurting Mode for 3 minutes and write down everything you remember from "${moduleTitle}"—that locks it into long-term memory!`
+              : `Langsung buka tab Blurting selama 3 menit, lalu tulis semua hal yang barusan kita obrolin tentang "${moduleTitle}" tanpa menyontek. Dijamin langsung nempel!`,
+          },
+        ],
   });
 
   return {
@@ -1387,6 +1484,13 @@ export function evaluateOfflineBlurting(params: {
     }
   }
 
+  const realCorrectCount = alreadyCorrect.length;
+  const total = Math.max(1, targetNodes.length);
+  const rawScore = Math.round(
+    ((realCorrectCount * 1 + needsDeepening.length * 0.5) / total) * 100
+  );
+  const score = Math.min(100, Math.max(realCorrectCount === 0 && needsDeepening.length === 0 ? 10 : 15, rawScore));
+
   if (alreadyCorrect.length === 0 && userText.trim().length >= 30) {
     alreadyCorrect.push(
       isEn
@@ -1395,17 +1499,11 @@ export function evaluateOfflineBlurting(params: {
     );
   }
 
-  const total = Math.max(1, targetNodes.length);
-  const rawScore = Math.round(
-    ((alreadyCorrect.length * 1 + needsDeepening.length * 0.5) / total) * 100
-  );
-  const score = Math.min(100, Math.max(15, rawScore));
-
   return {
     score,
     summaryFeedback: isEn
-      ? `You recalled ${alreadyCorrect.length} core concepts clearly, with ${needsDeepening.length} to deepen and ${missedConcepts.length} missed items ready for Flashcards.`
-      : `Anda sudah mengingat ${alreadyCorrect.length} konsep dengan baik, ${needsDeepening.length} perlu diperdalam, dan ${missedConcepts.length} konsep terlewat siap dijadikan Flashcard.`,
+      ? `You recalled ${realCorrectCount} core concepts clearly, with ${needsDeepening.length} to deepen and ${missedConcepts.length} missed items ready for Flashcards.`
+      : `Anda sudah mengingat ${realCorrectCount} konsep dengan baik, ${needsDeepening.length} perlu diperdalam, dan ${missedConcepts.length} konsep terlewat siap dijadikan Flashcard.`,
     alreadyCorrect,
     needsDeepening,
     missedConcepts,

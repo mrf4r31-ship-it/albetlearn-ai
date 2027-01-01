@@ -14,21 +14,33 @@ import {
   updateModuleMetadata,
 } from "@/lib/db/modulePersistence";
 import { exportAlbetLearnBackup } from "@/lib/db/backup";
+import { downloadReviewScheduleIcs } from "@/lib/calendar/icsExport";
 import { generateOfflineModuleOutput } from "@/lib/ai/offlineFallback";
-import { useSettingsStore } from "@/store/useSettingsStore";
+import {
+  useSettingsStore,
+  type QuizFormatSetting,
+} from "@/store/useSettingsStore";
 import { playCorrect, playNodeUnlock, playTick } from "@/lib/audio/soundEngine";
 
 export type AgentNavigationTarget =
   | "home"
   | "upload"
+  | "upload_file"
+  | "upload_url"
+  | "upload_paste"
+  | "upload_image"
+  | "upload_topic"
   | "analytics"
   | "ai-studio"
   | "settings"
   | "settings_voice"
   | "settings_study"
+  | "settings_advanced"
   | "rank_ladder"
   | "command_palette"
   | "tutor_sidebar"
+  | "step_solver"
+  | "cbt"
   | "boss"
   | "blitz"
   | "revenge"
@@ -79,17 +91,42 @@ export type AgentAction =
       label?: string;
     }
   | {
+      type: "create_quick_capture";
+      text: string;
+      tags?: string[];
+      label?: string;
+    }
+  | {
       type: "mark_node_mastered";
       nodeQuery: string;
+      label?: string;
+    }
+  | {
+      type: "adjust_gamification";
+      xpDelta?: number;
+      streakDays?: number;
+      reason?: string;
+      label?: string;
+    }
+  | {
+      type: "launch_quiz";
+      count?: number;
+      quizFormat?: QuizFormatSetting;
+      difficulty?: "easy" | "medium" | "hard" | "adaptive";
+      focus?: "all" | "weak";
+      mode?: "standard" | "boss" | "blitz" | "revenge";
+      freshGenerate?: boolean;
       label?: string;
     }
   | {
       type: "update_setting";
       setting:
         | "theme"
+        | "textSize"
         | "zenMode"
         | "quizQuestionCount"
         | "quizDifficulty"
+        | "quizFormat"
         | "masteryGating"
         | "soundEnabled"
         | "reducedMotion"
@@ -118,6 +155,7 @@ export type AgentAction =
       geminiVoice?: "auto" | "Leda" | "Achernar" | "Despina" | "Aoede" | "Kore";
       edgeVoice?: "id-ID-GadisNeural" | "ms-MY-YasminNeural";
       voicePreset?: "sweet" | "alluring" | "natural";
+      personaTone?: "flirty_soft" | "warm_calm" | "pro_casual";
       voiceVolume?: number;
       pose?: string;
       chatCommand?: "clear" | "new_tab" | "test_voice";
@@ -130,7 +168,9 @@ export type AgentAction =
         | "set_exam_date"
         | "toggle_pin"
         | "delete"
-        | "export_backup";
+        | "delete_all"
+        | "export_backup"
+        | "export_ics";
       moduleQuery?: string;
       newTitle?: string;
       examDate?: string;
@@ -157,6 +197,7 @@ export interface AgentActionReceipt {
   ok: boolean;
   label: string;
   detail: string;
+  blockedByIntegrity?: boolean;
   followUpTarget?: AgentNavigationTarget;
 }
 
@@ -171,23 +212,58 @@ export interface AppAgentBridge {
   ) => string;
 }
 
+const GLOBAL_BRIDGE_KEY = "__albetlearnAgentBridge" as const;
+
 let registeredAppAgentBridge: AppAgentBridge | null = null;
 
-export function registerAppAgentBridge(bridge: AppAgentBridge | null) {
+function readGlobalAgentBridge(): AppAgentBridge | null {
+  if (registeredAppAgentBridge) return registeredAppAgentBridge;
+  if (typeof globalThis !== "undefined") {
+    const g = globalThis as unknown as Record<string, AppAgentBridge | null | undefined>;
+    if (g[GLOBAL_BRIDGE_KEY]) {
+      registeredAppAgentBridge = g[GLOBAL_BRIDGE_KEY] ?? null;
+      return registeredAppAgentBridge;
+    }
+  }
+  return null;
+}
+
+export function registerAppAgentBridge(
+  bridge: AppAgentBridge | null,
+  expectedCurrent?: AppAgentBridge | null
+) {
+  if (bridge === null && expectedCurrent) {
+    const current = readGlobalAgentBridge();
+    if (current && current !== expectedCurrent) {
+      return;
+    }
+  }
   registeredAppAgentBridge = bridge;
+  if (typeof globalThis !== "undefined") {
+    const g = globalThis as unknown as Record<string, AppAgentBridge | null | undefined>;
+    g[GLOBAL_BRIDGE_KEY] = bridge;
+  }
 }
 
 export const AGENT_NAV_LABELS: Record<AgentNavigationTarget, string> = {
   home: "Beranda",
   upload: "Materi & Upload",
+  upload_file: "Unggah File Materi",
+  upload_url: "Ekstrak Link Materi",
+  upload_paste: "Tempel Teks & Dikte Suara",
+  upload_image: "Foto & Screenshot Catatan",
+  upload_topic: "Generator Topik AI",
   analytics: "Progres & Analitik",
   "ai-studio": "Makima AI Studio",
   settings: "Pengaturan",
   settings_voice: "Pengaturan Suara & Makima",
   settings_study: "Pengaturan Belajar",
+  settings_advanced: "Pengaturan Lanjutan",
   rank_ladder: "Papan Rank RPG",
   command_palette: "Pencarian Cepat",
   tutor_sidebar: "Panel Tutor AI",
+  step_solver: "Bedah Soal Langkah-demi-Langkah",
+  cbt: "Tryout CBT",
   graph: "Peta Konsep",
   guided: "Belajar Bertahap",
   notes: "Catatan Terstruktur",
@@ -207,14 +283,22 @@ export const AGENT_NAV_LABELS: Record<AgentNavigationTarget, string> = {
 export const VALID_AGENT_NAV_TARGETS = new Set<AgentNavigationTarget>([
   "home",
   "upload",
+  "upload_file",
+  "upload_url",
+  "upload_paste",
+  "upload_image",
+  "upload_topic",
   "analytics",
   "ai-studio",
   "settings",
   "settings_voice",
   "settings_study",
+  "settings_advanced",
   "rank_ladder",
   "command_palette",
   "tutor_sidebar",
+  "step_solver",
+  "cbt",
   "boss",
   "blitz",
   "revenge",
@@ -235,9 +319,11 @@ export const VALID_AGENT_SETTINGS = new Set<
   Extract<AgentAction, { type: "update_setting" }>["setting"]
 >([
   "theme",
+  "textSize",
   "zenMode",
   "quizQuestionCount",
   "quizDifficulty",
+  "quizFormat",
   "masteryGating",
   "soundEnabled",
   "reducedMotion",
@@ -353,11 +439,73 @@ export function sanitizeSingleAgentAction(raw: unknown): AgentAction | null {
       if (!heading || !markdown) return null;
       return { type: "append_note", heading, markdown, label };
     }
+    case "create_quick_capture": {
+      const text = typeof item.text === "string" ? item.text.trim() : "";
+      if (!text) return null;
+      const tags = Array.isArray(item.tags)
+        ? item.tags.map((t) => String(t).trim()).filter(Boolean).slice(0, 5)
+        : undefined;
+      return { type: "create_quick_capture", text, tags, label };
+    }
     case "mark_node_mastered": {
       const nodeQuery =
         typeof item.nodeQuery === "string" ? item.nodeQuery.trim() : "";
       if (!nodeQuery) return null;
       return { type: "mark_node_mastered", nodeQuery, label };
+    }
+    case "adjust_gamification": {
+      const xpDelta =
+        typeof item.xpDelta === "number" && Number.isFinite(item.xpDelta)
+          ? Math.max(1, Math.min(50_000, Math.round(item.xpDelta)))
+          : undefined;
+      const streakDays =
+        typeof item.streakDays === "number" && Number.isFinite(item.streakDays)
+          ? Math.max(0, Math.min(9999, Math.round(item.streakDays)))
+          : undefined;
+      if (xpDelta === undefined && streakDays === undefined) return null;
+      const reason =
+        typeof item.reason === "string" ? item.reason.trim().slice(0, 120) : undefined;
+      return { type: "adjust_gamification", xpDelta, streakDays, reason, label };
+    }
+    case "launch_quiz": {
+      const count =
+        typeof item.count === "number" && Number.isFinite(item.count)
+          ? Math.max(3, Math.min(100, Math.round(item.count)))
+          : undefined;
+      const quizFormat =
+        item.quizFormat === "pilihan_ganda" ||
+        item.quizFormat === "benar_salah" ||
+        item.quizFormat === "esai" ||
+        item.quizFormat === "studi_kasus" ||
+        item.quizFormat === "campuran"
+          ? item.quizFormat
+          : undefined;
+      const difficulty =
+        item.difficulty === "easy" ||
+        item.difficulty === "medium" ||
+        item.difficulty === "hard" ||
+        item.difficulty === "adaptive"
+          ? item.difficulty
+          : undefined;
+      const focus =
+        item.focus === "all" || item.focus === "weak" ? item.focus : undefined;
+      const mode =
+        item.mode === "standard" ||
+        item.mode === "boss" ||
+        item.mode === "blitz" ||
+        item.mode === "revenge"
+          ? item.mode
+          : undefined;
+      return {
+        type: "launch_quiz",
+        count,
+        quizFormat,
+        difficulty,
+        focus,
+        mode,
+        freshGenerate: Boolean(item.freshGenerate),
+        label,
+      };
     }
     case "update_setting": {
       const setting = typeof item.setting === "string" ? item.setting.trim() : "";
@@ -427,6 +575,12 @@ export function sanitizeSingleAgentAction(raw: unknown): AgentAction | null {
         item.voicePreset === "natural"
           ? item.voicePreset
           : undefined;
+      const personaTone =
+        item.personaTone === "flirty_soft" ||
+        item.personaTone === "warm_calm" ||
+        item.personaTone === "pro_casual"
+          ? item.personaTone
+          : undefined;
       const chatCommand =
         item.chatCommand === "clear" ||
         item.chatCommand === "new_tab" ||
@@ -439,6 +593,7 @@ export function sanitizeSingleAgentAction(raw: unknown): AgentAction | null {
         geminiVoice,
         edgeVoice,
         voicePreset,
+        personaTone,
         voiceVolume:
           typeof item.voiceVolume === "number" ? item.voiceVolume : undefined,
         pose: typeof item.pose === "string" ? item.pose.slice(0, 40) : undefined,
@@ -452,7 +607,9 @@ export function sanitizeSingleAgentAction(raw: unknown): AgentAction | null {
         item.operation === "set_exam_date" ||
         item.operation === "toggle_pin" ||
         item.operation === "delete" ||
-        item.operation === "export_backup"
+        item.operation === "delete_all" ||
+        item.operation === "export_backup" ||
+        item.operation === "export_ics"
       ) {
         return {
           type: "manage_module",
@@ -542,8 +699,27 @@ export function describeAgentAction(action: AgentAction): string {
       return `Tambah Konsep "${action.title}"`;
     case "append_note":
       return `Simpan Catatan "${action.heading}"`;
+    case "create_quick_capture":
+      return "Simpan ke Tempel Cepat";
     case "mark_node_mastered":
-      return `Tandai Dikuasai "${action.nodeQuery}"`;
+      return /^(all|semua|seluruh|\*)$/i.test(action.nodeQuery)
+        ? "Tandai Semua Konsep Dikuasai"
+        : `Tandai Dikuasai "${action.nodeQuery}"`;
+    case "adjust_gamification":
+      return action.xpDelta
+        ? `Tambah +${action.xpDelta} XP`
+        : `Atur Streak ${action.streakDays ?? 0} Hari`;
+    case "launch_quiz": {
+      const fmtMap: Record<QuizFormatSetting, string> = {
+        campuran: "Campuran",
+        pilihan_ganda: "Pilihan Ganda",
+        benar_salah: "Benar/Salah",
+        esai: "Esai",
+        studi_kasus: "Studi Kasus",
+      };
+      const fmt = action.quizFormat ? ` ${fmtMap[action.quizFormat]}` : "";
+      return `Mulai Kuis${action.count ? ` ${action.count} Soal` : ""}${fmt}`;
+    }
     case "update_setting":
       return `Ubah Pengaturan (${action.setting})`;
     case "create_module":
@@ -588,6 +764,12 @@ export function agentActionSignature(action: AgentAction): string {
       return `interact_screen:${action.operation}:${(action.targetText ?? "").trim().toLowerCase()}:${action.direction ?? ""}`;
     case "manage_module":
       return `manage_module:${action.operation}:${(action.moduleQuery ?? "").trim().toLowerCase()}`;
+    case "adjust_gamification":
+      return `adjust_gamification:${action.xpDelta ?? ""}:${action.streakDays ?? ""}`;
+    case "mark_node_mastered":
+      return `mark_node_mastered:${action.nodeQuery.trim().toLowerCase()}`;
+    case "launch_quiz":
+      return `launch_quiz:${action.count ?? ""}:${action.quizFormat ?? ""}:${action.mode ?? "standard"}`;
     default:
       return `${action.type}:${action.label ?? ""}`;
   }
@@ -601,7 +783,10 @@ export function agentActionSignature(action: AgentAction): string {
 export function needsHeavyStructuredAgent(message: string): boolean {
   const m = message.trim().toLowerCase();
   if (!m) return false;
-  return /\b(buatkan|bikinkan|bikin|buat|tambah(?:kan)?|simpan ke|masukkan ke)\s+(?:\d+\s+)?(flashcard|kartu|soal|kuis|quiz|konsep|pulau konsep|catatan|rangkuman|ringkasan|modul)\b/.test(
+  // Parameterized quiz launch/generation (e.g. "buat kuis 50 soal pilihan ganda") runs on the real 3-100 question autopilot!
+  const direct = detectDirectUserAgentAction(m);
+  if (direct?.type === "launch_quiz") return false;
+  return /\b(buatkan|bikinkan|bikin|buat|tambah(?:kan)?|simpan ke|masukkan ke)\s+(?:\d+\s+)?(flashcard|kartu|konsep|pulau konsep|catatan|rangkuman|ringkasan|modul)\b/.test(
     m
   );
 }
@@ -615,7 +800,7 @@ export function hasAppAgentIntent(message: string): boolean {
   if (!m) return false;
   if (detectDirectUserAgentAction(m)) return true;
   if (needsHeavyStructuredAgent(m)) return true;
-  return /\b(buatkan|bikinkan|tambahkan|simpan ke|masukkan ke|tandai|hapus modul|ganti nama|rename|ubah judul|jadwal ujian|pin modul|sematkan|ekspor|backup|klik|tekan tombol|pilih opsi|pilih jawaban|isi kolom|tulis di|scroll|gulir|pomodoro|timer fokus|ganti suara|ubah suara|volume|bisukan|unmute|nyalakan suara|tab baru|bersihkan chat|besarkan|kecilkan|buka|pindah ke|masuk ke|ubah tema|ganti tema|mode zen|pengaturan|target harian)\b/.test(
+  return /\b(buatkan|bikinkan|tambahkan|tambah\s+xp|simpan ke|masukkan ke|tandai|hapus\s+(?:semua\s+)?modul|ganti nama|rename|ubah judul|jadwal ujian|pin modul|sematkan|ekspor|backup|klik|tekan tombol|pilih opsi|pilih jawaban|jawab\s+[a-e]|isi kolom|tulis di|scroll|gulir|pomodoro|timer fokus|ganti suara|ubah suara|volume|bisukan|unmute|nyalakan suara|tab baru|bersihkan chat|besarkan|kecilkan|penuhi\s+layar|full\s*screen|buka|pindah|masuk ke|ke\s+(?:beranda|home|materi|belajar|progres|makima|kuis|flashcard|catatan|peta|boss|pengaturan|rank|cbt)|fitur\s+belajar|matikan\s+prasyarat|aktifkan\s+prasyarat|ubah tema|ganti tema|mode zen|pengaturan|target harian)\b/.test(
     m
   );
 }
@@ -638,18 +823,6 @@ export function detectDirectUserAgentAction(
       type: "control_companion",
       voiceVolume: vol,
       label: `Atur Volume ${vol}%`,
-    };
-  }
-
-  // Quiz answer / option selection (e.g. "pilih jawaban B", "pilih opsi C")
-  const optMatch = m.match(/\b(?:pilih|klik|jawab)\s+(?:jawaban|opsi|pilihan)\s+([a-e])\b/);
-  if (optMatch?.[1]) {
-    const letter = optMatch[1].toUpperCase();
-    return {
-      type: "interact_screen",
-      operation: "click_button",
-      targetText: optMatch[1],
-      label: `Pilih Opsi ${letter}`,
     };
   }
 
@@ -702,7 +875,7 @@ export function detectDirectUserAgentAction(
   if (/\b(nyalakan suara|unmute|aktifkan suara)\b/.test(m)) {
     return {
       type: "control_companion",
-      voiceSource: "gemini",
+      voiceSource: "neural",
       label: "Nyalakan Suara Makima",
     };
   }
@@ -761,7 +934,67 @@ export function detectDirectUserAgentAction(
     };
   }
 
-  // Screen scroll & click direct intents
+  // Unrestricted mastery & XP / Streak / Prerequisite control
+  if (
+    /\b(tandai|jadikan|set|buat|ubah)\b.*\b(semua|seluruh)\b.*\b(konsep|pos|stage|peta|materi)\b.*\b(dikuasai|mastered|selesai|100%|lulus)\b/.test(
+      m
+    ) ||
+    /\b(mastered?\s+semua|tandai\s+semua\s+dikuasai)\b/.test(m)
+  ) {
+    return {
+      type: "mark_node_mastered",
+      nodeQuery: "all",
+      label: "Tandai Semua Konsep Dikuasai",
+    };
+  }
+  const singleMasterMatch = message.trim().match(
+    /(?:tandai|jadikan)\s+(?:konsep\s+)?["“]?([^"”\n]{2,60})["”]?\s+(?:dikuasai|mastered|selesai)/i
+  );
+  if (singleMasterMatch?.[1] && !/^(semua|seluruh)/i.test(singleMasterMatch[1].trim())) {
+    const q = singleMasterMatch[1].trim();
+    return {
+      type: "mark_node_mastered",
+      nodeQuery: q,
+      label: `Tandai Dikuasai "${q}"`,
+    };
+  }
+  const xpMatch =
+    m.match(/\b(?:tambah(?:kan)?|kasih|beri|naikkan|set)\s+(?:xp\s+)?(\d{1,5})\s*xp\b/) ??
+    m.match(/\b(?:tambah(?:kan)?|kasih|beri|naikkan)\s+xp\s+(\d{1,5})\b/);
+  if (xpMatch?.[1]) {
+    const xpDelta = Math.max(1, Math.min(50_000, Number(xpMatch[1])));
+    return {
+      type: "adjust_gamification",
+      xpDelta,
+      reason: "Perintah langsung pengguna",
+      label: `Tambah +${xpDelta} XP`,
+    };
+  }
+  if (/\b(matikan|nonaktifkan|buka\s+semua\s+kunci|bebaskan)\s+(prasyarat|gating|kunci\s+pos|kunci\s+peta)\b/.test(m)) {
+    return {
+      type: "update_setting",
+      setting: "masteryGating",
+      value: false,
+      label: "Matikan Prasyarat Peta",
+    };
+  }
+  if (/\b(aktifkan|nyalakan)\s+(prasyarat|gating|kunci\s+pos|kunci\s+peta)\b/.test(m)) {
+    return {
+      type: "update_setting",
+      setting: "masteryGating",
+      value: true,
+      label: "Aktifkan Prasyarat Peta",
+    };
+  }
+  if (/\b(hapus\s+semua\s+modul|bersihkan\s+semua\s+modul)\b/.test(m)) {
+    return {
+      type: "manage_module",
+      operation: "delete_all",
+      label: "Hapus Semua Modul",
+    };
+  }
+
+  // Screen scroll, click, answer & fill direct intents
   if (/(scroll|gulir)\s+(ke\s+)?(bawah|down)\b/.test(m)) {
     return {
       type: "interact_screen",
@@ -778,6 +1011,18 @@ export function detectDirectUserAgentAction(
       label: "Scroll ke Atas",
     };
   }
+  const answerOptMatch = message.trim().match(
+    /^(?:tolong\s+)?(?:pilih(?:kan)?|jawab(?:kan)?|klik)\s+(?:opsi\s+|pilihan\s+|jawaban\s+)?([a-e])\b/i
+  );
+  if (answerOptMatch?.[1]) {
+    const opt = answerOptMatch[1].toUpperCase();
+    return {
+      type: "interact_screen",
+      operation: "click_button",
+      targetText: opt,
+      label: `Pilih Opsi ${opt}`,
+    };
+  }
   const clickMatch = message.trim().match(
     /^(?:tolong\s+)?(?:klik|tekan|pencet)\s+(?:tombol\s+|pilihan\s+|opsi\s+)?["“]?([^"”\n]{1,50})["”]?$/i
   );
@@ -790,28 +1035,56 @@ export function detectDirectUserAgentAction(
     };
   }
 
-  // Character resize intents (besarkan / kecilkan / reset ukuran)
+  // Character resize intents (bebas: penuhi penuh layar sampai 100% tinggi viewport / besarkan / kecilkan / reset ukuran)
+  if (
+    /\b(penuhi\s*(?:seluruh\s*)?layar|full\s*screen|penuh\s*layar|besarkan\s*(?:maksimal|penuh)|ukuran\s*maksimal)\b/.test(
+      m
+    )
+  ) {
+    const fullPct =
+      typeof window !== "undefined"
+        ? Math.max(
+            220,
+            Math.min(
+              480,
+              Math.round(
+                ((window.innerHeight - 20) / (window.innerWidth < 768 ? 148 : 232)) *
+                  100
+              )
+            )
+          )
+        : 320;
+    return {
+      type: "resize_companion",
+      scalePercent: fullPct,
+      label: `Perbesar Karakter Penuh Layar (${fullPct}%)`,
+    };
+  }
+  const refersToCompanionBody =
+    /\b(karakter|makima|avatar|dirimu|wujud|badan)\b/.test(m) ||
+    (/\b(ukuran|skala|layar)\b/.test(m) && !/\b(teks|font|huruf|tulisan)\b/.test(m));
+
   if (
     /(besarkan|perbesar|gedein|pergede|zoom in|lebih besar)\b/.test(m) &&
-    /(karakter|makima|avatar|ukuran|kamu|dirimu)?/.test(m)
+    refersToCompanionBody
   ) {
     const pctMatch = m.match(/(\d{2,3})\s*%/);
     return {
       type: "resize_companion",
       scalePercent: pctMatch ? Number(pctMatch[1]) : undefined,
-      delta: pctMatch ? undefined : 20,
+      delta: pctMatch ? undefined : 25,
       label: "Perbesar Karakter Makima",
     };
   }
   if (
     /(kecilkan|perkecil|kecilin|zoom out|lebih kecil)\b/.test(m) &&
-    /(karakter|makima|avatar|ukuran|kamu|dirimu)?/.test(m)
+    refersToCompanionBody
   ) {
     const pctMatch = m.match(/(\d{2,3})\s*%/);
     return {
       type: "resize_companion",
       scalePercent: pctMatch ? Number(pctMatch[1]) : undefined,
-      delta: pctMatch ? undefined : -20,
+      delta: pctMatch ? undefined : -25,
       label: "Perkecil Karakter Makima",
     };
   }
@@ -823,13 +1096,120 @@ export function detectDirectUserAgentAction(
     };
   }
 
-  // Navigation intents (explicit command phrasing)
-  if (/(buka|masuk|pindah|mulai|tantang|ajak|pergi ke|tampilkan|ke halaman|akses)\b/.test(m)) {
+  // Calendar .ics schedule export
+  if (/(ekspor|export|unduh|download|buat)\s+(jadwal|kalender|ics|\.ics)\b/.test(m)) {
+    return {
+      type: "manage_module",
+      operation: "export_ics",
+      label: "Unduh Jadwal Belajar (.ics)",
+    };
+  }
+
+  // Parameterized Quiz Autopilot: e.g. "buat kuis 50 soal pilihan ganda", "mulai 100 soal benar salah", "bikin 25 soal esai sulit"
+  // Exclude conversational study requests like "contoh soal", "pembahasan", "jelaskan", "bedah soal"
+  const mentionsQuizOrSoal =
+    /\b(kuis|quiz|soal|latihan soal)\b/.test(m) &&
+    !/\b(bedah soal|step solver|solver|contoh\s+soal|pembahasan|jelaskan|jelasin|bahas)\b/.test(
+      m
+    );
+  const quizCountMatch =
+    m.match(/\b(\d{1,3})\s*(?:soal|pertanyaan|butir)\b/) ??
+    m.match(/\b(?:kuis|quiz)\s+(\d{1,3})\b/);
+  const detectedQuizFormat: QuizFormatSetting | undefined = /\b(pilihan\s*ganda|pg|multiple\s*choice)\b/.test(m)
+    ? "pilihan_ganda"
+    : /\b(benar\s*[/\-\s]?\s*salah|true\s*[/\-\s]?\s*false|b\/s)\b/.test(m)
+      ? "benar_salah"
+      : /\b(studi\s*kasus|case\s*study|kasus)\b/.test(m)
+        ? "studi_kasus"
+        : /\b(esai|essay|uraian)\b/.test(m)
+          ? "esai"
+          : /\b(campuran|campur|mixed)\b/.test(m)
+            ? "campuran"
+            : undefined;
+  const detectedQuizDiff: "easy" | "medium" | "hard" | "adaptive" | undefined =
+    /\b(mudah|gampang|easy)\b/.test(m)
+      ? "easy"
+      : /\b(sulit|susah|hard|hots)\b/.test(m)
+        ? "hard"
+        : /\b(sedang|medium)\b/.test(m)
+          ? "medium"
+          : /\b(adaptif|adaptive)\b/.test(m)
+            ? "adaptive"
+            : undefined;
+  const detectedQuizFocus: "all" | "weak" | undefined = /\b(topik\s*lemah|materi\s*lemah|kelemahan|rawan\s*lupa)\b/.test(m)
+    ? "weak"
+    : undefined;
+
+  if (
+    mentionsQuizOrSoal &&
+    (quizCountMatch?.[1] ||
+      detectedQuizFormat ||
+      /\b(buat(?:kan)?|bikin(?:kan)?|generate|mulai|jalankan)\b/.test(m)) &&
+    !/\b(cbt|tryout|boss|blitz)\b/.test(m)
+  ) {
+    const count = quizCountMatch?.[1]
+      ? Math.max(3, Math.min(100, Number(quizCountMatch[1])))
+      : undefined;
+    const freshGenerate = /\b(buat(?:kan)?|bikin(?:kan)?|generate|baru)\b/.test(m);
+    const fmtLabelMap: Record<QuizFormatSetting, string> = {
+      campuran: "Campuran",
+      pilihan_ganda: "Pilihan Ganda",
+      benar_salah: "Benar/Salah",
+      esai: "Esai",
+      studi_kasus: "Studi Kasus",
+    };
+    const labelParts = [
+      freshGenerate ? "Buat & Mulai Kuis" : "Mulai Kuis",
+      count ? `${count} Soal` : "",
+      detectedQuizFormat ? fmtLabelMap[detectedQuizFormat] : "",
+    ].filter(Boolean);
+    return {
+      type: "launch_quiz",
+      count,
+      quizFormat: detectedQuizFormat,
+      difficulty: detectedQuizDiff,
+      focus: detectedQuizFocus,
+      mode: "standard",
+      freshGenerate,
+      label: labelParts.join(" "),
+    };
+  }
+
+  // Navigation intents (explicit, short, or casual Indonesian phrasing like "ke beranda", "fitur belajar")
+  const hasNavTrigger =
+    /(buka|bukain|bukakan|masuk|pindah|mulai|tantang|ajak|pergi|kembali|balik|tampilkan|halaman|fitur|menu|tab|akses|lanjut|mau main|mau latihan|jalankan|aktifkan)\b/.test(
+      m
+    ) ||
+    /^(?:ke\s+|beranda$|home$|materi$|belajar$|progres$|makima$|pengaturan$|kuis$|flashcard$|catatan$|peta$|boss$|podcast$|blurting$|feynman$|cbt$)/.test(
+      m
+    );
+  if (hasNavTrigger) {
     if (/\b(pengaturan suara|setting suara|ganti suara|atur suara|model suara)\b/.test(m)) {
       return { type: "navigate", target: "settings_voice", label: "Buka Pengaturan Suara" };
     }
     if (/\b(pengaturan belajar|setting belajar)\b/.test(m)) {
       return { type: "navigate", target: "settings_study", label: "Buka Pengaturan Belajar" };
+    }
+    if (/\b(pengaturan lanjutan|setting lanjutan|backup|data lanjutan)\b/.test(m)) {
+      return { type: "navigate", target: "settings_advanced", label: "Buka Pengaturan Lanjutan" };
+    }
+    if (/\b(cbt|tryout|simulasi ujian)\b/.test(m)) {
+      return { type: "navigate", target: "cbt", label: "Buka Tryout CBT" };
+    }
+    if (/\b(bedah soal|step solver|solver)\b/.test(m)) {
+      return { type: "navigate", target: "step_solver", label: "Buka Bedah Soal" };
+    }
+    if (/\b(tab link|unggah link|ekstrak link|materi dari link)\b/.test(m)) {
+      return { type: "navigate", target: "upload_url", label: "Buka Ekstrak Link Materi" };
+    }
+    if (/\b(tab foto|unggah foto|foto catatan|screenshot catatan)\b/.test(m)) {
+      return { type: "navigate", target: "upload_image", label: "Buka Foto Catatan" };
+    }
+    if (/\b(tab teks|paste teks|dikte suara)\b/.test(m)) {
+      return { type: "navigate", target: "upload_paste", label: "Buka Teks & Dikte Suara" };
+    }
+    if (/\b(tab topik|topik ai|generator topik|belajar dari nol)\b/.test(m)) {
+      return { type: "navigate", target: "upload_topic", label: "Buka Generator Topik AI" };
     }
     if (/\b(studio|makima studio|ai studio)\b/.test(m)) {
       return { type: "navigate", target: "ai-studio", label: "Buka Makima AI Studio" };
@@ -858,7 +1238,7 @@ export function detectDirectUserAgentAction(
     if (/\b(belajar bertahap|guided|bertahap)\b/.test(m)) {
       return { type: "navigate", target: "guided", label: "Buka Belajar Bertahap" };
     }
-    if (/\b(peta konsep|peta dunia|archipelago|graph)\b/.test(m)) {
+    if (/\b(peta konsep|peta dunia|archipelago|graph|pos level)\b/.test(m)) {
       return { type: "navigate", target: "graph", label: "Buka Peta Konsep" };
     }
     if (/\b(catatan|notes|ringkasan)\b/.test(m) && !/(simpan|tambah|buat)/.test(m)) {
@@ -891,15 +1271,26 @@ export function detectDirectUserAgentAction(
     if (/\b(pengaturan|settings|setelan)\b/.test(m)) {
       return { type: "navigate", target: "settings", label: "Buka Pengaturan" };
     }
-    if (/\b(beranda|home|dashboard)\b/.test(m)) {
+    if (/\b(beranda|home|dashboard|kamp)\b/.test(m)) {
       return { type: "navigate", target: "home", label: "Kembali ke Beranda" };
     }
-    if (/\b(rank|peringkat|tier)\b/.test(m)) {
+    if (/\b(fitur belajar|halaman belajar|ruang belajar|menu belajar|ke belajar|buka belajar|^belajar$)\b/.test(m)) {
+      return { type: "navigate", target: "graph", label: "Buka Fitur Belajar" };
+    }
+    if (/\b(rank|peringkat|tier|liga)\b/.test(m)) {
       return { type: "navigate", target: "rank_ladder", label: "Buka Papan Rank" };
     }
   }
 
-  // Theme & Zen Mode control
+  // Theme, Text Size & Zen Mode control
+  if (/(tema|theme|mode)\s+obsidian\b/.test(m)) {
+    return {
+      type: "update_setting",
+      setting: "theme",
+      value: "obsidian",
+      label: "Ubah ke Tema Obsidian Bento",
+    };
+  }
   if (/(tema|theme|mode)\s+(terang|light)\b/.test(m)) {
     return {
       type: "update_setting",
@@ -908,12 +1299,12 @@ export function detectDirectUserAgentAction(
       label: "Ubah ke Tema Terang",
     };
   }
-  if (/(tema|theme|mode)\s+(gelap|dark)\b/.test(m)) {
+  if (/(tema|theme|mode)\s+(gelap|dark|deep navy)\b/.test(m)) {
     return {
       type: "update_setting",
       setting: "theme",
       value: "dark",
-      label: "Ubah ke Tema Gelap",
+      label: "Ubah ke Tema Deep Navy",
     };
   }
   if (/(tema|theme|mode)\s+amoled\b/.test(m)) {
@@ -922,6 +1313,30 @@ export function detectDirectUserAgentAction(
       setting: "theme",
       value: "amoled",
       label: "Ubah ke Tema AMOLED",
+    };
+  }
+  if (/(ukuran teks|teks|font)\s+(besar|gede|lg)\b/.test(m)) {
+    return {
+      type: "update_setting",
+      setting: "textSize",
+      value: "lg",
+      label: "Ubah Ukuran Teks Besar",
+    };
+  }
+  if (/(ukuran teks|teks|font)\s+(kecil|sm)\b/.test(m)) {
+    return {
+      type: "update_setting",
+      setting: "textSize",
+      value: "sm",
+      label: "Ubah Ukuran Teks Kecil",
+    };
+  }
+  if (/(ukuran teks|teks|font)\s+(sedang|normal|md)\b/.test(m)) {
+    return {
+      type: "update_setting",
+      setting: "textSize",
+      value: "md",
+      label: "Ubah Ukuran Teks Sedang",
     };
   }
   if (/(nyalakan|aktifkan|masuk)\s+(mode\s+)?zen\b/.test(m)) {
@@ -944,10 +1359,40 @@ export function detectDirectUserAgentAction(
   return null;
 }
 
+/**
+ * Multi-step direct command parser: splits compound user requests like
+ * "ubah tema terang lalu mulai kuis 25 soal pilihan ganda" into an ordered
+ * AgentAction[] sequence so Makima runs every requested step automatically at 0ms.
+ */
+export function detectDirectUserAgentActions(message: string): AgentAction[] {
+  const single = detectDirectUserAgentAction(message);
+  const parts = message
+    .split(/\s*(?:\b(?:lalu|terus|kemudian|habis itu|setelah itu|sekalian|dan)\b|,)\s*/i)
+    .map((p) => p.trim())
+    .filter((p) => p.length >= 2);
+
+  if (parts.length <= 1) {
+    return single ? [single] : [];
+  }
+
+  const actions: AgentAction[] = [];
+  const seen = new Set<string>();
+  for (const part of parts.slice(0, 4)) {
+    const act = detectDirectUserAgentAction(part);
+    if (!act) continue;
+    const sig = agentActionSignature(act);
+    if (seen.has(sig)) continue;
+    seen.add(sig);
+    actions.push(act);
+  }
+  if (actions.length > 0) return actions;
+  return single ? [single] : [];
+}
+
 async function resolveTargetModule(
   preferredModuleId?: string | null
 ): Promise<StudyModule | null> {
-  const id = preferredModuleId ?? registeredAppAgentBridge?.getActiveModuleId() ?? null;
+  const id = preferredModuleId ?? readGlobalAgentBridge()?.getActiveModuleId() ?? null;
   if (id) {
     const found = await db.modules.get(id);
     if (found) return found;
@@ -970,31 +1415,114 @@ function findMatchingNode(
   );
 }
 
+function tryDomFallbackNavigate(target: AgentNavigationTarget): boolean {
+  if (typeof document === "undefined") return false;
+  const selectorMap: Partial<Record<AgentNavigationTarget, string[]>> = {
+    home: ['[data-testid="nav-beranda-btn"]', 'button[aria-label="Beranda"]'],
+    upload: ['[data-testid="nav-materi-btn"]', 'button[aria-label="Materi"]'],
+    graph: ['[data-testid="belajar-tab-graph"]', '[data-testid="nav-belajar-btn"]'],
+    notes: ['[data-testid="belajar-tab-notes"]', '[data-testid="nav-belajar-btn"]'],
+    recall: ['[data-testid="belajar-tab-recall"]', '[data-testid="nav-belajar-btn"]'],
+    quiz: ['[data-testid="belajar-tab-quiz"]', '[data-testid="nav-belajar-btn"]'],
+    boss: ['[data-testid="belajar-tab-boss"]', '[data-testid="nav-belajar-btn"]'],
+    "ai-studio": ['[data-testid="nav-ai-studio-btn"]', 'button[aria-label="Makima"]'],
+    analytics: ['[data-testid="nav-progres-btn"]', 'button[aria-label="Progres"]'],
+    settings: ['[data-testid="sidebar-settings-btn"]'],
+    rank_ladder: ['[data-testid="player-rpg-card"]', '[data-testid="home-rank-card"]'],
+    command_palette: ['[data-testid="open-command-palette-btn"]'],
+  };
+  const selectors = selectorMap[target];
+  if (!selectors) return false;
+  for (const sel of selectors) {
+    const el = document.querySelector(sel);
+    if (el instanceof HTMLElement) {
+      el.click();
+      return true;
+    }
+  }
+  return false;
+}
+
+function dispatchBridgeNavigate(target: AgentNavigationTarget): boolean {
+  const bridge = readGlobalAgentBridge();
+  if (bridge) {
+    bridge.navigate(target);
+    return true;
+  }
+  if (typeof window !== "undefined") {
+    const detail = {
+      kind: "navigate" as const,
+      target,
+      handled: false,
+    };
+    window.dispatchEvent(
+      new CustomEvent("albetlearn:agent-bridge", { detail })
+    );
+    if (detail.handled) return true;
+    return tryDomFallbackNavigate(target);
+  }
+  return false;
+}
+
+function dispatchBridgeSelectModule(moduleId: string, openWorkspace?: boolean) {
+  const bridge = readGlobalAgentBridge();
+  if (bridge) {
+    bridge.selectModule(moduleId, openWorkspace);
+    return;
+  }
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(
+      new CustomEvent("albetlearn:agent-bridge", {
+        detail: { kind: "select_module", moduleId, openWorkspace, handled: false },
+      })
+    );
+  }
+}
+
+async function dispatchBridgeRefreshData(preferredModuleId?: string) {
+  const bridge = readGlobalAgentBridge();
+  if (bridge) {
+    await bridge.refreshData(preferredModuleId);
+    return;
+  }
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(
+      new CustomEvent("albetlearn:agent-bridge", {
+        detail: { kind: "refresh_data", preferredModuleId, handled: false },
+      })
+    );
+  }
+}
+
 /**
  * Executes a structured AI Agent action directly against AlbetLearnDB, SettingsStore,
- * and the live AppShell navigation bridge.
+ * and the live AppShell navigation bridge with zero artificial restrictions.
  */
 export async function executeAgentAction(
   action: AgentAction,
-  options?: { activeModuleId?: string | null }
+  options?: {
+    activeModuleId?: string | null;
+    activeMode?: string;
+    userMessage?: string;
+  }
 ): Promise<AgentActionReceipt> {
   const id = `act_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-  const bridge = registeredAppAgentBridge;
+  const bridge = readGlobalAgentBridge();
 
   try {
     switch (action.type) {
       case "navigate": {
-        if (!bridge) {
+        const ok = dispatchBridgeNavigate(action.target);
+        if (!ok) {
           return {
             id,
             type: action.type,
             ok: false,
             label: action.label || AGENT_NAV_LABELS[action.target],
-            detail: "Navigasi belum terhubung.",
+            detail: "Navigasi belum tersedia di luar browser.",
           };
         }
         playTick();
-        bridge.navigate(action.target);
         return {
           id,
           type: action.type,
@@ -1022,7 +1550,7 @@ export async function executeAgentAction(
           };
         }
         playTick();
-        bridge?.selectModule(matched.id, Boolean(action.openWorkspace));
+        dispatchBridgeSelectModule(matched.id, Boolean(action.openWorkspace));
         return {
           id,
           type: action.type,
@@ -1091,7 +1619,7 @@ export async function executeAgentAction(
         });
         playCorrect(1);
         useSettingsStore.getState().awardXp(5, "Agent Guru membuat Flashcard");
-        await bridge?.refreshData(mod.id);
+        await dispatchBridgeRefreshData(mod.id);
         return {
           id,
           type: action.type,
@@ -1162,7 +1690,7 @@ export async function executeAgentAction(
           await db.modules.update(mod.id, { quizCount: total, updatedAt: nowMs });
         });
         playCorrect(1);
-        await bridge?.refreshData(mod.id);
+        await dispatchBridgeRefreshData(mod.id);
         return {
           id,
           type: action.type,
@@ -1216,7 +1744,7 @@ export async function executeAgentAction(
           await db.modules.update(mod.id, { nodeCount: total, updatedAt: nowMs });
         });
         playNodeUnlock();
-        await bridge?.refreshData(mod.id);
+        await dispatchBridgeRefreshData(mod.id);
         return {
           id,
           type: action.type,
@@ -1255,7 +1783,7 @@ export async function executeAgentAction(
           updatedAt: nowMs,
         });
         playCorrect(1);
-        await bridge?.refreshData(mod.id);
+        await dispatchBridgeRefreshData(mod.id);
         return {
           id,
           type: action.type,
@@ -1263,6 +1791,38 @@ export async function executeAgentAction(
           label: action.label || "Tersimpan ke Catatan",
           detail: `Bagian "${action.heading}" ditambahkan ke Catatan "${mod.title}".`,
           followUpTarget: "notes",
+        };
+      }
+
+      case "create_quick_capture": {
+        const mod = await resolveTargetModule(options?.activeModuleId);
+        if (!mod) {
+          return {
+            id,
+            type: action.type,
+            ok: false,
+            label: "Simpan Tempel Cepat",
+            detail: "Belum ada modul aktif untuk menyimpan tempelan.",
+          };
+        }
+        const nowMs = Date.now();
+        await db.quickCaptures.put({
+          id: `cap_${nowMs}_${Math.random().toString(36).slice(2, 6)}`,
+          moduleId: mod.id,
+          text: action.text.trim(),
+          tags: action.tags && action.tags.length > 0 ? action.tags : ["makima-agent"],
+          createdAt: nowMs,
+          updatedAt: nowMs,
+        });
+        playCorrect(1);
+        await dispatchBridgeRefreshData(mod.id);
+        return {
+          id,
+          type: action.type,
+          ok: true,
+          label: action.label || "Tersimpan di Tempel Cepat",
+          detail: `Catatan cepat ditambahkan ke "${mod.title}".`,
+          followUpTarget: "capture",
         };
       }
 
@@ -1278,6 +1838,34 @@ export async function executeAgentAction(
           };
         }
         const nodes = await db.nodes.where("moduleId").equals(mod.id).toArray();
+        const nowMs = Date.now();
+        if (/^(all|semua|seluruh|\*)$/i.test(action.nodeQuery.trim())) {
+          await db.transaction("rw", [db.nodes, db.modules], async () => {
+            for (const n of nodes) {
+              await db.nodes.update(n.id, {
+                masteryScore: 1,
+                unlocked: true,
+                hasMisconception: false,
+                lastReviewedAt: nowMs,
+                updatedAt: nowMs,
+              });
+            }
+            await db.modules.update(mod.id, { updatedAt: nowMs });
+          });
+          playNodeUnlock();
+          useSettingsStore
+            .getState()
+            .awardXp(Math.max(25, nodes.length * 15), `Kuasai semua konsep ${mod.title}`);
+          await dispatchBridgeRefreshData(mod.id);
+          return {
+            id,
+            type: action.type,
+            ok: true,
+            label: action.label || `Semua Konsep Dikuasai (${nodes.length})`,
+            detail: `Seluruh ${nodes.length} konsep di "${mod.title}" ditandai 100% dikuasai.`,
+            followUpTarget: "graph",
+          };
+        }
         const target = findMatchingNode(nodes, action.nodeQuery);
         if (!target) {
           return {
@@ -1288,16 +1876,16 @@ export async function executeAgentAction(
             detail: `Konsep "${action.nodeQuery}" tidak ditemukan.`,
           };
         }
-        const nowMs = Date.now();
         await db.nodes.update(target.id, {
-          masteryScore: Math.max(target.masteryScore, 0.92),
+          masteryScore: Math.max(target.masteryScore, 0.95),
+          unlocked: true,
           hasMisconception: false,
           lastReviewedAt: nowMs,
           updatedAt: nowMs,
         });
         playNodeUnlock();
         useSettingsStore.getState().awardXp(20, `Kuasai ${target.title}`);
-        await bridge?.refreshData(mod.id);
+        await dispatchBridgeRefreshData(mod.id);
         return {
           id,
           type: action.type,
@@ -1308,12 +1896,112 @@ export async function executeAgentAction(
         };
       }
 
+      case "adjust_gamification": {
+        const settings = useSettingsStore.getState();
+        const notes: string[] = [];
+        if (typeof action.xpDelta === "number" && action.xpDelta > 0) {
+          const safeXp = Math.min(50_000, Math.round(action.xpDelta));
+          settings.awardXp(safeXp, action.reason || "Perintah AI Agent");
+          notes.push(`+${safeXp.toLocaleString("id-ID")} XP`);
+        }
+        if (typeof action.streakDays === "number" && action.streakDays >= 0) {
+          const nextStreak = Math.min(9999, Math.round(action.streakDays));
+          useSettingsStore.setState((s) => ({
+            gamification: {
+              ...s.gamification,
+              streakDays: nextStreak,
+            },
+          }));
+          notes.push(`Streak ${nextStreak} hari`);
+        }
+        playCorrect(1);
+        return {
+          id,
+          type: action.type,
+          ok: true,
+          label: action.label || `Progres Diperbarui (${notes.join(" · ")})`,
+          detail: `Progres RPG diperbarui otomatis: ${notes.join(", ")}.`,
+          followUpTarget: "analytics",
+        };
+      }
+
+      case "launch_quiz": {
+        const store = useSettingsStore.getState();
+        const targetCount =
+          typeof action.count === "number"
+            ? Math.max(3, Math.min(100, Math.round(action.count)))
+            : Math.max(3, Math.min(100, store.session.quizQuestionCount));
+        const nextFormat: QuizFormatSetting =
+          action.quizFormat ?? store.extraction.quizFormat;
+        const nextDiff = action.difficulty ?? store.session.quizDifficulty;
+        const nextFocus = action.focus ?? store.session.quizFocus;
+
+        store.updateSession({
+          quizQuestionCount: targetCount,
+          quizDifficulty: nextDiff,
+          quizFocus: nextFocus,
+        });
+        store.updateExtraction({ quizFormat: nextFormat });
+
+        const navTarget: AgentNavigationTarget =
+          action.mode === "boss"
+            ? "boss"
+            : action.mode === "blitz"
+              ? "blitz"
+              : action.mode === "revenge"
+                ? "revenge"
+                : "quiz";
+
+        dispatchBridgeNavigate(navTarget);
+
+        if (typeof window !== "undefined") {
+          const payload = {
+            count: targetCount,
+            quizFormat: nextFormat,
+            difficulty: nextDiff,
+            focus: nextFocus,
+            mode: action.mode ?? "standard",
+            freshGenerate: Boolean(action.freshGenerate),
+            handled: false,
+          };
+          const fireLaunch = () => {
+            if (payload.handled) return;
+            window.dispatchEvent(
+              new CustomEvent("albetlearn:launch-quiz", { detail: payload })
+            );
+          };
+          window.setTimeout(fireLaunch, 90);
+          window.setTimeout(fireLaunch, 280);
+          window.setTimeout(fireLaunch, 560);
+        }
+
+        playTick();
+        const fmtLabelMap: Record<QuizFormatSetting, string> = {
+          campuran: "Campuran",
+          pilihan_ganda: "Pilihan Ganda",
+          benar_salah: "Benar/Salah",
+          esai: "Esai Singkat",
+          studi_kasus: "Studi Kasus",
+        };
+        return {
+          id,
+          type: action.type,
+          ok: true,
+          label:
+            action.label ||
+            `Kuis ${targetCount} Soal (${fmtLabelMap[nextFormat]})`,
+          detail: `Menyiapkan & memulai kuis ${targetCount} soal tipe ${fmtLabelMap[nextFormat]} secara otomatis.`,
+          followUpTarget: navTarget,
+        };
+      }
+
       case "update_setting": {
         const store = useSettingsStore.getState();
         playTick();
         if (
           action.setting === "theme" &&
-          (action.value === "dark" ||
+          (action.value === "obsidian" ||
+            action.value === "dark" ||
             action.value === "light" ||
             action.value === "amoled")
         ) {
@@ -1324,6 +2012,21 @@ export async function executeAgentAction(
             ok: true,
             label: action.label || `Tema: ${action.value}`,
             detail: `Tampilan diubah ke tema ${action.value}.`,
+          };
+        }
+        if (
+          action.setting === "textSize" &&
+          (action.value === "sm" ||
+            action.value === "md" ||
+            action.value === "lg")
+        ) {
+          store.updateAppearance({ textSize: action.value });
+          return {
+            id,
+            type: action.type,
+            ok: true,
+            label: action.label || `Ukuran Teks: ${action.value.toUpperCase()}`,
+            detail: `Ukuran teks diubah ke ${action.value.toUpperCase()}.`,
           };
         }
         if (action.setting === "zenMode") {
@@ -1338,7 +2041,7 @@ export async function executeAgentAction(
           };
         }
         if (action.setting === "quizQuestionCount") {
-          const count = Math.max(3, Math.min(30, Math.round(Number(action.value) || 10)));
+          const count = Math.max(3, Math.min(100, Math.round(Number(action.value) || 10)));
           store.updateSession({ quizQuestionCount: count });
           return {
             id,
@@ -1346,6 +2049,23 @@ export async function executeAgentAction(
             ok: true,
             label: action.label || `Jumlah Kuis: ${count} Soal`,
             detail: `Jumlah soal default kuis diubah menjadi ${count} soal.`,
+          };
+        }
+        if (
+          action.setting === "quizFormat" &&
+          (action.value === "pilihan_ganda" ||
+            action.value === "benar_salah" ||
+            action.value === "esai" ||
+            action.value === "studi_kasus" ||
+            action.value === "campuran")
+        ) {
+          store.updateExtraction({ quizFormat: action.value });
+          return {
+            id,
+            type: action.type,
+            ok: true,
+            label: action.label || `Tipe Soal: ${action.value}`,
+            detail: `Tipe soal kuis diatur ke ${action.value}.`,
           };
         }
         if (
@@ -1496,8 +2216,8 @@ export async function executeAgentAction(
         );
         playNodeUnlock();
         useSettingsStore.getState().awardXp(25, "Modul baru dari Agent Guru");
-        await bridge?.refreshData(saved.id);
-        bridge?.selectModule(saved.id, false);
+        await dispatchBridgeRefreshData(saved.id);
+        dispatchBridgeSelectModule(saved.id, false);
         return {
           id,
           type: action.type,
@@ -1509,7 +2229,23 @@ export async function executeAgentAction(
       }
 
       case "resize_companion": {
-        if (!bridge?.resizeCompanion) {
+        let nextScale: number | null = null;
+        if (bridge?.resizeCompanion) {
+          nextScale = bridge.resizeCompanion(action.scalePercent, action.delta);
+        } else if (typeof window !== "undefined") {
+          const detail = {
+            kind: "resize_companion" as const,
+            scalePercent: action.scalePercent,
+            delta: action.delta,
+            resultScale: 100,
+            handled: false,
+          };
+          window.dispatchEvent(
+            new CustomEvent("albetlearn:agent-bridge", { detail })
+          );
+          if (detail.handled) nextScale = detail.resultScale;
+        }
+        if (nextScale === null) {
           return {
             id,
             type: action.type,
@@ -1518,10 +2254,6 @@ export async function executeAgentAction(
             detail: "Kontrol ukuran karakter belum aktif.",
           };
         }
-        const nextScale = bridge.resizeCompanion(
-          action.scalePercent,
-          action.delta
-        );
         playTick();
         return {
           id,
@@ -1533,7 +2265,22 @@ export async function executeAgentAction(
       }
 
       case "control_companion": {
-        if (!bridge?.controlCompanion) {
+        let summary: string | null = null;
+        if (bridge?.controlCompanion) {
+          summary = bridge.controlCompanion(action);
+        } else if (typeof window !== "undefined") {
+          const detail = {
+            kind: "control_companion" as const,
+            cmd: action,
+            resultSummary: "",
+            handled: false,
+          };
+          window.dispatchEvent(
+            new CustomEvent("albetlearn:agent-bridge", { detail })
+          );
+          if (detail.handled) summary = detail.resultSummary;
+        }
+        if (summary === null) {
           return {
             id,
             type: action.type,
@@ -1542,7 +2289,6 @@ export async function executeAgentAction(
             detail: "Kontrol karakter/suara belum aktif.",
           };
         }
-        const summary = bridge.controlCompanion(action);
         playTick();
         return {
           id,
@@ -1563,6 +2309,46 @@ export async function executeAgentAction(
             ok: true,
             label: action.label || "Backup Diunduh",
             detail: `File backup "${result.filename}" (${result.counts.modules} modul) berhasil diunduh.`,
+          };
+        }
+
+        if (action.operation === "export_ics") {
+          const mod = await resolveTargetModule(options?.activeModuleId);
+          const dueCount = mod
+            ? await db.flashcards
+                .where("moduleId")
+                .equals(mod.id)
+                .filter((c) => new Date(c.due).getTime() <= Date.now())
+                .count()
+            : 0;
+          const res = downloadReviewScheduleIcs({
+            moduleTitle: mod?.title,
+            dueCardCount: dueCount,
+            examDate: mod?.examDate,
+          });
+          playCorrect(1);
+          return {
+            id,
+            type: action.type,
+            ok: true,
+            label: action.label || "Jadwal .ics Diunduh",
+            detail: `File kalender "${res.filename}" (${res.eventCount} pengingat belajar) berhasil diunduh.`,
+          };
+        }
+
+        if (action.operation === "delete_all") {
+          const allModsToDelete = await db.modules.toArray();
+          for (const m of allModsToDelete) {
+            await deleteModuleCascade(m.id);
+          }
+          await dispatchBridgeRefreshData();
+          playTick();
+          return {
+            id,
+            type: action.type,
+            ok: true,
+            label: action.label || `Semua Modul Dihapus (${allModsToDelete.length})`,
+            detail: `${allModsToDelete.length} modul berhasil dibersihkan dari AlbetLearnDB.`,
           };
         }
 
@@ -1591,7 +2377,7 @@ export async function executeAgentAction(
         if (action.operation === "rename" && action.newTitle?.trim()) {
           const cleanTitle = action.newTitle.trim().slice(0, 160);
           await updateModuleMetadata(targetMod.id, { title: cleanTitle });
-          await bridge?.refreshData(targetMod.id);
+          await dispatchBridgeRefreshData(targetMod.id);
           playCorrect(1);
           return {
             id,
@@ -1605,7 +2391,7 @@ export async function executeAgentAction(
         if (action.operation === "set_exam_date") {
           const examDate = action.examDate?.trim() || "";
           await updateModuleMetadata(targetMod.id, { examDate });
-          await bridge?.refreshData(targetMod.id);
+          await dispatchBridgeRefreshData(targetMod.id);
           playCorrect(1);
           return {
             id,
@@ -1621,7 +2407,7 @@ export async function executeAgentAction(
         if (action.operation === "toggle_pin") {
           const nextPin = !targetMod.pinned;
           await updateModuleMetadata(targetMod.id, { pinned: nextPin });
-          await bridge?.refreshData(targetMod.id);
+          await dispatchBridgeRefreshData(targetMod.id);
           playTick();
           return {
             id,
@@ -1636,7 +2422,7 @@ export async function executeAgentAction(
 
         if (action.operation === "delete") {
           await deleteModuleCascade(targetMod.id);
-          await bridge?.refreshData();
+          await dispatchBridgeRefreshData();
           playTick();
           return {
             id,
@@ -1724,44 +2510,52 @@ export async function executeAgentAction(
         const openDialogs = Array.from(
           document.querySelectorAll('[role="dialog"]')
         ).filter((d) => !d.closest(ignored));
-        const rootEl: Element =
-          openDialogs[openDialogs.length - 1] ??
-          document.querySelector("main") ??
-          document.body;
+        const searchRoots: Element[] = [
+          ...(openDialogs.length > 0 ? [openDialogs[openDialogs.length - 1]] : []),
+          ...(document.querySelector("main") ? [document.querySelector("main")!] : []),
+          document.body,
+        ];
 
         if (action.operation === "click_button" && action.targetText?.trim()) {
           const q = action.targetText.trim().toLowerCase();
-          const buttons = Array.from(
-            rootEl.querySelectorAll("button, a[href]")
-          ).filter((el): el is HTMLElement => {
-            if (!(el instanceof HTMLElement)) return false;
-            if (el.closest(ignored)) return false;
-            if ("disabled" in el && (el as HTMLButtonElement).disabled) {
-              return false;
-            }
-            const rect = el.getBoundingClientRect();
-            return rect.width > 0 && rect.height > 0;
-          });
-
-          const matchBtn =
-            buttons.find((b) => {
-              const txt = (b.textContent || b.getAttribute("aria-label") || "")
-                .replace(/\s+/g, " ")
-                .trim()
-                .toLowerCase();
-              return txt === q;
-            }) ??
-            buttons.find((b) => {
-              const txt = (b.textContent || b.getAttribute("aria-label") || "")
-                .replace(/\s+/g, " ")
-                .trim()
-                .toLowerCase();
-              // Support single option letters like "a", "b", "c", "d" matching quiz option button prefix
-              if (/^[a-e]$/.test(q)) {
-                return txt.startsWith(`${q} `) || txt === q;
+          let matchBtn: HTMLElement | undefined;
+          for (const rootEl of searchRoots) {
+            const buttons = Array.from(
+              rootEl.querySelectorAll("button, a[href], [role='tab'], [role='menuitem']")
+            ).filter((el): el is HTMLElement => {
+              if (!(el instanceof HTMLElement)) return false;
+              if (el.closest(ignored)) return false;
+              if ("disabled" in el && (el as HTMLButtonElement).disabled) {
+                return false;
               }
-              return txt.includes(q);
+              const rect = el.getBoundingClientRect();
+              return rect.width > 0 && rect.height > 0;
             });
+
+            matchBtn =
+              buttons.find((b) => {
+                const txt = (b.textContent || b.getAttribute("aria-label") || "")
+                  .replace(/\s+/g, " ")
+                  .trim()
+                  .toLowerCase();
+                return txt === q;
+              }) ??
+              buttons.find((b) => {
+                const txt = (b.textContent || b.getAttribute("aria-label") || "")
+                  .replace(/\s+/g, " ")
+                  .trim()
+                  .toLowerCase();
+                if (/^[a-e]$/.test(q)) {
+                  return (
+                    txt.startsWith(`${q} `) ||
+                    txt.startsWith(`${q}.`) ||
+                    txt === q
+                  );
+                }
+                return txt.includes(q);
+              });
+            if (matchBtn) break;
+          }
 
           if (!matchBtn) {
             return {
@@ -1795,8 +2589,9 @@ export async function executeAgentAction(
         }
 
         if (action.operation === "fill_input" && typeof action.value === "string") {
+          const inputRoot = searchRoots[0] ?? document.body;
           const inputs = Array.from(
-            rootEl.querySelectorAll(
+            inputRoot.querySelectorAll(
               'textarea, input[type="text"], input[type="url"], input[type="search"], input:not([type])'
             )
           ).filter((el): el is HTMLInputElement | HTMLTextAreaElement => {
@@ -1911,6 +2706,8 @@ export async function executeAgentActionSequence(
   actions: AgentAction[],
   options?: {
     activeModuleId?: string | null;
+    activeMode?: string;
+    userMessage?: string;
     onStepStart?: (stepId: string, action: AgentAction, label: string) => void;
     onStepDone?: (stepId: string, receipt: AgentActionReceipt) => void;
   }
@@ -1933,6 +2730,8 @@ export async function executeAgentActionSequence(
 
     const receipt = await executeAgentAction(act, {
       activeModuleId: options?.activeModuleId,
+      activeMode: options?.activeMode,
+      userMessage: options?.userMessage,
     });
     receipts.push(receipt);
     options?.onStepDone?.(stepId, receipt);

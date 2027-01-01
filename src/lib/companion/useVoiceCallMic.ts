@@ -138,13 +138,19 @@ export function isLikelyAiEchoTranscript(
 }
 
 export interface UseVoiceCallMicOptions {
-  /** Unique identifier for this view ("makima-stage" or "makima-studio") */
+  /** Unique identifier for this view ("makima-stage", "makima-studio", or "podcast-live-studio") */
   ownerId: string;
   /** True only when this component is visibly active and allowed to own the mic */
   isOwnerActive: boolean;
   contextPayload: CompanionTriggerContext;
   greetingText: string;
+  /** Optional external busy signal (e.g. while Podcast Studio is streaming a custom reply) */
+  externalBusy?: boolean;
   onBeforeSendTranscript?: () => void;
+  /** Optional custom transcript consumer (defaults to companion store `sendChat`) */
+  onTranscript?: (spokenText: string, continuousCall: boolean) => void | Promise<void>;
+  /** Optional custom call-start hook (replaces default static greeting speech) */
+  onStartCall?: () => void;
 }
 
 export interface UseVoiceCallMicResult {
@@ -153,6 +159,8 @@ export interface UseVoiceCallMicResult {
   liveTranscript: string;
   callError: string | null;
   toggleVoiceCall: () => void;
+  startVoiceCall: () => boolean;
+  stopVoiceCall: () => void;
   toggleMic: () => void;
   bargeIn: () => void;
   clearCallError: () => void;
@@ -180,7 +188,10 @@ export function useVoiceCallMic({
   isOwnerActive,
   contextPayload,
   greetingText,
+  externalBusy = false,
   onBeforeSendTranscript,
+  onTranscript,
+  onStartCall,
 }: UseVoiceCallMicOptions): UseVoiceCallMicResult {
   const voiceCallActive = useCompanionStore((s) => s.voiceCallActive);
   const isSpeaking = useCompanionStore((s) => s.isSpeaking);
@@ -195,7 +206,12 @@ export function useVoiceCallMic({
   const sendChat = useCompanionStore((s) => s.sendChat);
 
   const isAiBusy =
-    isSpeaking || isAudioPlaying || isThinking || isTurnActive || yapActive;
+    externalBusy ||
+    isSpeaking ||
+    isAudioPlaying ||
+    isThinking ||
+    isTurnActive ||
+    yapActive;
 
   const [isListening, setIsListening] = useState(false);
   const [liveTranscript, setLiveTranscript] = useState("");
@@ -207,8 +223,12 @@ export function useVoiceCallMic({
   const isOwnerActiveRef = useRef(isOwnerActive);
   const contextPayloadRef = useRef(contextPayload);
   const onBeforeSendRef = useRef(onBeforeSendTranscript);
+  const onTranscriptRef = useRef(onTranscript);
+  const onStartCallRef = useRef(onStartCall);
   const bargeInRequestedRef = useRef(false);
+  const openedViaBargeInRef = useRef(false);
   const manualListenRef = useRef(false);
+  const manualListenPendingRef = useRef(false);
 
   useEffect(() => {
     isOwnerActiveRef.current = isOwnerActive;
@@ -221,6 +241,14 @@ export function useVoiceCallMic({
   useEffect(() => {
     onBeforeSendRef.current = onBeforeSendTranscript;
   }, [onBeforeSendTranscript]);
+
+  useEffect(() => {
+    onTranscriptRef.current = onTranscript;
+  }, [onTranscript]);
+
+  useEffect(() => {
+    onStartCallRef.current = onStartCall;
+  }, [onStartCall]);
 
   const clearRestartTimer = useCallback(() => {
     if (restartTimerRef.current !== null && typeof window !== "undefined") {
@@ -353,6 +381,7 @@ export function useVoiceCallMic({
       rec.maxAlternatives = 1;
 
       let finalCaptured = "";
+      let lastInterimCaptured = "";
       let fatalMicError = false;
 
       rec.onresult = (ev) => {
@@ -366,7 +395,9 @@ export function useVoiceCallMic({
         }
 
         // Ignore residual speaker audio arriving within the immediate post-speech tail
+        // (bypassed when user explicitly clicked Barge-In)
         if (
+          !openedViaBargeInRef.current &&
           liveEcho.lastSpeechEndedAt > 0 &&
           Date.now() - liveEcho.lastSpeechEndedAt < 650 &&
           startedAtMs - liveEcho.lastSpeechEndedAt < 750
@@ -393,6 +424,9 @@ export function useVoiceCallMic({
         }
 
         setLiveTranscript(preview);
+        if (!isLikelyAiEchoTranscript(preview, liveEcho.recentSpokenEntries)) {
+          lastInterimCaptured = preview;
+        }
         const cleanFinal = finalized.trim();
         if (
           cleanFinal &&
@@ -443,16 +477,21 @@ export function useVoiceCallMic({
           return;
         }
 
-        let spoken = finalCaptured.trim();
+        let spoken = (finalCaptured || lastInterimCaptured).trim();
         if (spoken && isLikelyAiEchoTranscript(spoken, endEcho.recentSpokenEntries)) {
           spoken = "";
         }
+        useCompanionStore.getState().setListeningCue(false);
 
         if (spoken) {
           onBeforeSendRef.current?.();
-          void sendChat(spoken, contextPayloadRef.current, {
-            voiceCall: continuousCall,
-          });
+          if (onTranscriptRef.current) {
+            void onTranscriptRef.current(spoken, continuousCall);
+          } else {
+            void sendChat(spoken, contextPayloadRef.current, {
+              voiceCall: continuousCall,
+            });
+          }
           return;
         }
 
@@ -470,10 +509,12 @@ export function useVoiceCallMic({
       globalActiveOwnerId = ownerId;
       globalAbortOwnerFn = abortMicImmediately;
       manualListenRef.current = !continuousCall;
+      manualListenPendingRef.current = false;
 
       try {
         rec.start();
         setIsListening(true);
+        useCompanionStore.getState().setListeningCue(true);
       } catch {
         recognitionRef.current = null;
         if (globalActiveOwnerId === ownerId) {
@@ -535,8 +576,10 @@ export function useVoiceCallMic({
       return;
     }
 
-    // Voice call is OFF: clear any leftover restart timers without cutting manual push-to-talk
-    clearRestartTimer();
+    // Voice call is OFF: clear any leftover continuous restart timers without cancelling an explicit manual push-to-talk
+    if (!manualListenPendingRef.current) {
+      clearRestartTimer();
+    }
   }, [
     abortMicHardware,
     clearRestartTimer,
@@ -553,38 +596,51 @@ export function useVoiceCallMic({
     };
   }, [abortMicHardware]);
 
-  const toggleVoiceCall = useCallback(() => {
-    playTick();
-    if (useCompanionStore.getState().voiceCallActive) {
-      abortMicImmediately();
-      setCallError(null);
-      setVoiceCallActive(false);
-      return;
-    }
+  const stopVoiceCall = useCallback(() => {
+    abortMicImmediately();
+    setCallError(null);
+    setVoiceCallActive(false);
+  }, [abortMicImmediately, setVoiceCallActive]);
 
+  const startVoiceCall = useCallback((): boolean => {
     if (!getSpeechRecognitionCtor()) {
       setCallError(
-        "Browser ini belum mendukung mikrofon suara. Gunakan Chrome/Edge untuk Mode Telepon."
+        "Browser ini belum mendukung mikrofon otomatis — kamu tetap bisa mengetik di kolom obrolan live."
       );
-      return;
+      return false;
     }
 
     abortMicImmediately();
     setCallError(null);
     bargeInRequestedRef.current = false;
     setVoiceCallActive(true);
-    // speakText sets `isSpeaking = true` synchronously -> mic stays strictly muted until
-    // greeting finishes + POST_SPEECH_ECHO_GUARD_MS (950ms) acoustic decay!
-    void useCompanionStore
-      .getState()
-      .speakText(greetingText, "affectionate", {
-        priority: "critical",
-        suppressPendingDrain: true,
-      });
+    if (onStartCallRef.current) {
+      onStartCallRef.current();
+    } else {
+      // speakText sets `isSpeaking = true` synchronously -> mic stays strictly muted until
+      // greeting finishes + POST_SPEECH_ECHO_GUARD_MS (950ms) acoustic decay!
+      void useCompanionStore
+        .getState()
+        .speakText(greetingText, "affectionate", {
+          priority: "critical",
+          suppressPendingDrain: true,
+        });
+    }
+    return true;
   }, [abortMicImmediately, greetingText, setVoiceCallActive]);
+
+  const toggleVoiceCall = useCallback(() => {
+    playTick();
+    if (useCompanionStore.getState().voiceCallActive) {
+      stopVoiceCall();
+      return;
+    }
+    startVoiceCall();
+  }, [startVoiceCall, stopVoiceCall]);
 
   const bargeIn = useCallback(() => {
     bargeInRequestedRef.current = true;
+    openedViaBargeInRef.current = true;
     abortMicImmediately();
     stopVoice();
     playTick();
@@ -613,17 +669,22 @@ export function useVoiceCallMic({
     const continuous = useCompanionStore.getState().voiceCallActive;
     if (continuous) {
       bargeInRequestedRef.current = true;
+      openedViaBargeInRef.current = true;
       scheduleSafeRestart(wasAudioPlaying ? BARGE_IN_ECHO_GUARD_MS : 120);
       return;
     }
 
     // Manual push-to-talk: wait briefly if we just stopped Makima's audio so speaker tail clears
     if (wasAudioPlaying) {
+      openedViaBargeInRef.current = true;
+      manualListenPendingRef.current = true;
       restartTimerRef.current = window.setTimeout(() => {
         restartTimerRef.current = null;
+        manualListenPendingRef.current = false;
         startListeningRef.current(false);
       }, BARGE_IN_ECHO_GUARD_MS);
     } else {
+      openedViaBargeInRef.current = false;
       startListeningNow(false);
     }
   }, [
@@ -652,6 +713,8 @@ export function useVoiceCallMic({
     liveTranscript: effectiveLiveTranscript,
     callError,
     toggleVoiceCall,
+    startVoiceCall,
+    stopVoiceCall,
     toggleMic,
     bargeIn,
     clearCallError,

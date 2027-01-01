@@ -1090,9 +1090,13 @@ export function ActiveRecall({
         },
         ...prev,
       ]);
+      setAllEligibleCards((prev) => [created, ...prev]);
+      setDueCountToday((d) => d + 1);
       setIsFlipped(false);
       setShowHint(false);
       setSelectedConfidence(null);
+      setHonestInput("");
+      cardShownAtRef.current = nowMs;
       setAddModalOpen(false);
       await onDataUpdated();
     } finally {
@@ -1130,6 +1134,9 @@ export function ActiveRecall({
             : item
         )
       );
+      setAllEligibleCards((prev) =>
+        prev.map((c) => (c.id === currentItem.card.id ? { ...c, ...patch } : c))
+      );
       setEditModalOpen(false);
       await onDataUpdated();
     } finally {
@@ -1152,9 +1159,20 @@ export function ActiveRecall({
     });
 
     setQueue((prev) => prev.filter((item) => item.card.id !== card.id));
+    setAllEligibleCards((prev) => {
+      const next = prev.filter((c) => c.id !== card.id);
+      const endOfToday = new Date();
+      endOfToday.setHours(23, 59, 59, 999);
+      setDueCountToday(
+        next.filter((c) => new Date(c.due).getTime() <= endOfToday.getTime()).length
+      );
+      return next;
+    });
     setIsFlipped(false);
     setShowHint(false);
     setSelectedConfidence(null);
+    setHonestInput("");
+    cardShownAtRef.current = nowMs;
     setConfirmDeleteCardId(null);
     await onDataUpdated();
   };
@@ -1399,6 +1417,7 @@ export function ActiveRecall({
             </div>
             <button
               type="button"
+              aria-label="Tutup peringatan miskonsepsi"
               onClick={() => setMisconceptionAlert(null)}
               className="rounded p-0.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             >
@@ -1551,12 +1570,12 @@ export function ActiveRecall({
           {/* Compact Monster Lupa Duel HUD */}
           <div
             data-testid="monster-lupa-hud"
-            className={`rounded-2xl border bg-[var(--surface-panel)] px-4 py-3 transition-colors ${
+            className={`bento-card rpg-frame px-4 py-3.5 transition-colors ${
               critFlash
-                ? "border-amber-400 bg-amber-500/10"
+                ? "!border-[var(--status-warn)]"
                 : recoilFlash
-                  ? "border-[#ef4444] bg-[#ef4444]/10"
-                  : "border-[var(--border-strong)]/80"
+                  ? "hit-shake !border-[var(--status-danger)]"
+                  : ""
             }`}
           >
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1712,7 +1731,7 @@ export function ActiveRecall({
               onDragEnd={handleCardDragEnd}
               whileDrag={{ scale: 1.015, cursor: "grabbing" }}
               style={{ transformStyle: "preserve-3d" }}
-              className={`game-card-foil relative min-h-[290px] flex flex-col justify-between overflow-hidden rounded-2xl border bg-[var(--surface-panel)] p-6 sm:p-8 transition-colors ${
+              className={`bento-card rpg-frame rpg-foil-card relative min-h-[290px] flex flex-col justify-between overflow-hidden p-6 sm:p-8 transition-colors ${
                 isFlipped ? "cursor-grab active:cursor-grabbing" : ""
               } ${
                 swipeDir === "left"
@@ -1790,7 +1809,7 @@ export function ActiveRecall({
                   )}
                 </div>
 
-                <div className="flex flex-wrap items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-2">
                   <SpeakButton
                     text={isFlipped ? currentItem.card.back : currentItem.card.front}
                     defaultLang={
@@ -1815,7 +1834,7 @@ export function ActiveRecall({
                         onVerifyInSource(keyword);
                       }}
                       title="Verifikasi paragraf aslinya di tab Sumber"
-                      className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-2 py-1 text-[11px] font-semibold text-[var(--highlight)] hover:border-[var(--highlight)]"
+                      className="inline-flex min-h-8 items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--highlight)] hover:border-[var(--highlight)]"
                     >
                       <span>Sumber</span>
                     </button>
@@ -1825,14 +1844,14 @@ export function ActiveRecall({
                     onClick={openEditCurrentCard}
                     aria-label="Edit Kartu"
                     title="Edit Kartu"
-                    className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-2 py-1 text-[11px] font-semibold text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                    className="inline-flex min-h-8 min-w-8 items-center justify-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
                   >
-                    <Pencil className="h-3 w-3" />
+                    <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                     <span className="hidden sm:inline">Edit Kartu</span>
                   </button>
 
                   {confirmDeleteCardId === currentItem.card.id ? (
-                    <span className="inline-flex items-center gap-1 rounded-lg border border-[#ef4444] bg-[rgba(239,68,68,0.12)] px-2 py-1 text-[10px] font-bold text-[#ef4444]">
+                    <span className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-[var(--status-danger)] bg-[var(--status-danger-soft)] px-2.5 py-1 text-[11px] font-bold text-[var(--status-danger)]">
                       <button
                         type="button"
                         onClick={() => void handleDeleteCurrentCard(currentItem.card)}
@@ -1844,9 +1863,9 @@ export function ActiveRecall({
                         type="button"
                         onClick={() => setConfirmDeleteCardId(null)}
                         aria-label="Batal hapus kartu"
-                        className="text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                        className="flex h-6 w-6 items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                       >
-                        <X className="h-3 w-3" />
+                        <X className="h-3.5 w-3.5" aria-hidden="true" />
                       </button>
                     </span>
                   ) : (
@@ -1855,9 +1874,9 @@ export function ActiveRecall({
                       onClick={() => setConfirmDeleteCardId(currentItem.card.id)}
                       aria-label="Hapus Kartu"
                       title="Hapus Kartu"
-                      className="inline-flex items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-bg)] p-1.5 text-[var(--text-muted)] hover:border-[#ef4444] hover:text-[#ef4444]"
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-bg)] text-[var(--text-muted)] hover:border-[var(--status-danger)] hover:text-[var(--status-danger)]"
                     >
-                      <Trash2 className="h-3 w-3" />
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                     </button>
                   )}
 

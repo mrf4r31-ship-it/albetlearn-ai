@@ -15,19 +15,19 @@ import {
 import {
   CheckCircle2,
   Eye,
+  GripHorizontal,
   Maximize2,
   MessageSquare,
   Mic,
   MicOff,
   Minimize2,
-  Minus,
   Pause,
   Phone,
   PhoneOff,
   Play,
-  Plus,
   Send,
   Settings,
+  ShieldAlert,
   SkipForward,
   Sparkles,
   Square,
@@ -38,7 +38,6 @@ import {
 } from "lucide-react";
 import {
   makimaTelemetryChannel,
-  QUICK_EMOTION_PRESETS,
   useCompanionStore,
 } from "@/store/useCompanionStore";
 import {
@@ -51,8 +50,6 @@ import {
   loadMakimaManifest,
   resolvePoseCalibration,
   resolveVisualPose,
-  VISUAL_POSE_LABELS,
-  VISUAL_POSE_TEST_OPTIONS,
   type MakimaManifest,
   type PoseCalibrationEntry,
   type VisualPoseId,
@@ -76,13 +73,10 @@ import {
   type CalibratedTouchHit,
 } from "@/lib/companion/touchZones";
 import {
-  KINETIC_GESTURE_LIST,
-} from "@/lib/companion/gestureLibrary";
-import {
   AGENT_NAV_LABELS,
   executeAgentAction,
-  type AgentNavigationTarget,
 } from "@/lib/companion/agentActions";
+import { getMoodDisplayLabel } from "@/lib/companion/integrityGuard";
 import { captureLiveScreenContext } from "@/lib/companion/screenContext";
 import { VoiceStatusPill } from "@/components/companion/VoiceStatusPill";
 import { useMakimaIdleChoreographer } from "@/lib/companion/useMakimaIdleChoreographer";
@@ -93,29 +87,14 @@ import type {
 } from "@/lib/companion/motionPhysics";
 import { playFlip, playTick } from "@/lib/audio/soundEngine";
 
-const TEST_ALL_POSES_SEQUENCE: readonly VisualPoseId[] = [
-  "idle",
-  "idle_lip",
-  "smile",
-  "smug",
-  "think",
-  "think_alt",
-  "tease",
-  "shy",
-  "flustered",
-  "cute_cheek",
-  "cute_peace",
-  "heart_hands",
-  "encourage",
-  "praise_clap",
-  "celebrate",
-  "shocked",
-  "pout",
-  "annoyed",
-  "angry",
-  "side",
-  "sleepy",
-];
+const CHAT_BOX_STORAGE_KEY = "albetlearn_makima_chat_box_v1";
+
+interface FloatingChatBoxGeom {
+  x: number | null;
+  y: number | null;
+  width: number;
+  height: number;
+}
 
 export interface CompanionHostProps {
   activeView: string;
@@ -174,7 +153,6 @@ export function Makima2DStage({
     autoBlinkLipSyncEnabled,
     emotionParticlesEnabled,
     voiceSource,
-    voiceNotice,
     replyDepthPreference,
     yapPlayback,
     chatOpen,
@@ -184,6 +162,7 @@ export function Makima2DStage({
     isThinking,
     isPodcastPlaying,
     voiceCallActive,
+    lastCheatAlert,
     emotion,
     gesture,
     pose,
@@ -204,13 +183,10 @@ export function Makima2DStage({
     setMinimized,
     setReplyDepthPreference,
     toggleMute,
-    setVisualPoseOverride,
-    expressEmotion,
-    triggerTestBlink,
-    triggerKineticGesture,
-    setTestTalkActive,
     hideBubble,
     clearChat,
+    clearCheatAlert,
+    expressEmotion,
     speakSegments,
     pauseYap,
     resumeYap,
@@ -247,23 +223,59 @@ export function Makima2DStage({
   const glowAuraRef = useRef<HTMLDivElement>(null);
   const soundRingRef = useRef<HTMLDivElement>(null);
   const telemetryHudRef = useRef<HTMLDivElement>(null);
-  const testTalkTimerRef = useRef<number | null>(null);
-  const testAllPosesTimerRef = useRef<number | null>(null);
-  const demoGesturesTimerRef = useRef<number | null>(null);
 
   const [manifest, setManifest] = useState<MakimaManifest>(FALLBACK_MANIFEST);
   const [viewport, setViewport] = useState({ width: 1440, height: 900 });
   const [hovered, setHovered] = useState(false);
-  const [poseMenuOpen, setPoseMenuOpen] = useState(false);
-  const [pickerTab, setPickerTab] = useState<"pose" | "gesture">("pose");
   const [mobileControlsOpen, setMobileControlsOpen] = useState(false);
-  const [startleTick, setStartleTick] = useState(0);
+  const [startleTick] = useState(0);
   const [liveDragOffsetY, setLiveDragOffsetY] = useState(0);
   const [touchRipple, setTouchRipple] = useState<ActiveTouchFx | null>(null);
   const [osReducedMotion, setOsReducedMotion] = useState(false);
-  const [testAllPosesIndex, setTestAllPosesIndex] = useState<number | null>(null);
-  const [demoGestureIndex, setDemoGestureIndex] = useState<number | null>(null);
-  const [measuredPillWidth, setMeasuredPillWidth] = useState<number>(296);
+  const [measuredPillWidth, setMeasuredPillWidth] = useState<number>(172);
+  const [callSeconds, setCallSeconds] = useState(0);
+
+  // Live call duration timer while Mode Telepon is active
+  useEffect(() => {
+    if (!voiceCallActive) {
+      const t = window.setTimeout(() => setCallSeconds(0), 0);
+      return () => window.clearTimeout(t);
+    }
+    const id = window.setInterval(() => {
+      setCallSeconds((s) => s + 1);
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [voiceCallActive]);
+
+  const [chatBox, setChatBox] = useState<FloatingChatBoxGeom>(() => {
+    if (typeof window !== "undefined") {
+      try {
+        const raw = window.localStorage.getItem(CHAT_BOX_STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw) as Partial<FloatingChatBoxGeom>;
+          if (
+            typeof parsed.width === "number" &&
+            typeof parsed.height === "number"
+          ) {
+            return {
+              x: typeof parsed.x === "number" ? parsed.x : null,
+              y: typeof parsed.y === "number" ? parsed.y : null,
+              width: parsed.width,
+              height: parsed.height,
+            };
+          }
+        }
+      } catch {}
+    }
+    return { x: null, y: null, width: 340, height: 400 };
+  });
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      window.localStorage.setItem(CHAT_BOX_STORAGE_KEY, JSON.stringify(chatBox));
+    } catch {}
+  }, [chatBox]);
 
   const effectiveReducedMotion = reducedMotion || osReducedMotion;
 
@@ -391,7 +403,8 @@ export function Makima2DStage({
       enabled &&
       !tutorSidebarOpen &&
       activeView !== "landing" &&
-      activeView !== "ai-studio",
+      activeView !== "ai-studio" &&
+      !(activeView === "mode" && activeMode === "podcast"),
     minIntervalMs: 24_000,
     maxIntervalMs: 38_000,
     includeAlt: true,
@@ -403,13 +416,12 @@ export function Makima2DStage({
   });
 
   // Measure Hover Control Pill width whenever visible so left/right viewport clamp is exact
-  const showControlsNow = hovered || mobileControlsOpen || poseMenuOpen;
+  const showControlsNow = hovered || mobileControlsOpen;
   useEffect(() => {
     if (!showControlsNow) return;
     const el = pillRef.current;
     if (!el) return;
     const measure = () => {
-      // offsetWidth returns exact unscaled layout width even during Framer Motion scale entrance
       const w = Math.ceil(el.offsetWidth || el.getBoundingClientRect().width);
       if (w > 40) setMeasuredPillWidth(w);
     };
@@ -420,7 +432,7 @@ export function Makima2DStage({
       return () => ro.disconnect();
     }
     return undefined;
-  }, [showControlsNow, chatOpen, testTalkActive, viewport.width]);
+  }, [showControlsNow, chatOpen, viewport.width]);
 
   const handleEnterHover = useCallback(() => {
     if (hoverLeaveTimerRef.current) {
@@ -440,22 +452,6 @@ export function Makima2DStage({
     }, 280);
   }, []);
 
-  // Close Pose Picker cleanly when clicking outside the companion
-  useEffect(() => {
-    if (!poseMenuOpen) return;
-    const onOutsidePointerDown = (e: PointerEvent) => {
-      if (
-        anchorRef.current &&
-        e.target instanceof Node &&
-        !anchorRef.current.contains(e.target)
-      ) {
-        setPoseMenuOpen(false);
-      }
-    };
-    window.addEventListener("pointerdown", onOutsidePointerDown);
-    return () => window.removeEventListener("pointerdown", onOutsidePointerDown);
-  }, [poseMenuOpen]);
-
   // Scroll chat drawer to newest reply
   useEffect(() => {
     if (chatOpen) {
@@ -468,15 +464,6 @@ export function Makima2DStage({
     return () => {
       if (hoverLeaveTimerRef.current) {
         window.clearTimeout(hoverLeaveTimerRef.current);
-      }
-      if (testTalkTimerRef.current) {
-        window.clearTimeout(testTalkTimerRef.current);
-      }
-      if (testAllPosesTimerRef.current) {
-        window.clearInterval(testAllPosesTimerRef.current);
-      }
-      if (demoGesturesTimerRef.current) {
-        window.clearInterval(demoGesturesTimerRef.current);
       }
       if (touchRippleTimerRef.current) {
         window.clearTimeout(touchRippleTimerRef.current);
@@ -517,8 +504,11 @@ export function Makima2DStage({
 
   const isStageMicOwnerActive =
     enabled &&
+    !minimized &&
+    !zenMode &&
     activeView !== "landing" &&
     activeView !== "ai-studio" &&
+    !(activeView === "mode" && activeMode === "podcast") &&
     !tutorSidebarOpen;
 
   const {
@@ -537,84 +527,6 @@ export function Makima2DStage({
       "Halo… aku sudah tersambung. Katakan saja apa yang sedang kamu pikirkan, aku mendengarkan.",
     onBeforeSendTranscript: clearStageChatInput,
   });
-
-  const stopTestAllPoses = useCallback(() => {
-    if (testAllPosesTimerRef.current) {
-      window.clearInterval(testAllPosesTimerRef.current);
-      testAllPosesTimerRef.current = null;
-    }
-    setTestAllPosesIndex(null);
-  }, []);
-
-  const handleToggleTestAllPoses = useCallback(() => {
-    playTick();
-    if (testAllPosesTimerRef.current !== null) {
-      stopTestAllPoses();
-      setVisualPoseOverride(null, false);
-      return;
-    }
-    let idx = 0;
-    setTestAllPosesIndex(0);
-    setVisualPoseOverride(TEST_ALL_POSES_SEQUENCE[0], true);
-    testAllPosesTimerRef.current = window.setInterval(() => {
-      idx += 1;
-      if (idx >= TEST_ALL_POSES_SEQUENCE.length) {
-        stopTestAllPoses();
-        setVisualPoseOverride(null, false);
-        return;
-      }
-      setTestAllPosesIndex(idx);
-      setVisualPoseOverride(TEST_ALL_POSES_SEQUENCE[idx], true);
-    }, 1200);
-  }, [setVisualPoseOverride, stopTestAllPoses]);
-
-  const handleToggleTestTalk = useCallback(() => {
-    playTick();
-    if (testTalkActive) {
-      if (testTalkTimerRef.current) {
-        window.clearTimeout(testTalkTimerRef.current);
-        testTalkTimerRef.current = null;
-      }
-      setTestTalkActive(false);
-      return;
-    }
-    // ~11.5s multi-clause Indonesian phrase test directly on the CURRENTLY ACTIVE pose!
-    setTestTalkActive(true);
-    if (testTalkTimerRef.current) window.clearTimeout(testTalkTimerRef.current);
-    testTalkTimerRef.current = window.setTimeout(() => {
-      testTalkTimerRef.current = null;
-      setTestTalkActive(false);
-    }, 11500);
-  }, [setTestTalkActive, testTalkActive]);
-
-  const stopDemoGestures = useCallback(() => {
-    if (demoGesturesTimerRef.current) {
-      window.clearInterval(demoGesturesTimerRef.current);
-      demoGesturesTimerRef.current = null;
-    }
-    setDemoGestureIndex(null);
-  }, []);
-
-  const handleToggleDemoGestures = useCallback(() => {
-    playTick();
-    if (demoGesturesTimerRef.current !== null) {
-      stopDemoGestures();
-      return;
-    }
-    stopTestAllPoses();
-    let idx = 0;
-    setDemoGestureIndex(0);
-    triggerKineticGesture(KINETIC_GESTURE_LIST[0].id);
-    demoGesturesTimerRef.current = window.setInterval(() => {
-      idx += 1;
-      if (idx >= KINETIC_GESTURE_LIST.length) {
-        stopDemoGestures();
-        return;
-      }
-      setDemoGestureIndex(idx);
-      triggerKineticGesture(KINETIC_GESTURE_LIST[idx].id);
-    }, 1800);
-  }, [stopDemoGestures, stopTestAllPoses, triggerKineticGesture]);
 
   const handleTelemetryFrame = useCallback((snap: CompanionTelemetrySnapshot) => {
     makimaTelemetryChannel.pose = snap.pose;
@@ -717,7 +629,14 @@ export function Makima2DStage({
         : activeVisualPose
       : activeVisualPose;
 
-  if (!enabled || activeView === "landing" || activeView === "ai-studio") return null;
+  if (
+    !enabled ||
+    activeView === "landing" ||
+    activeView === "ai-studio" ||
+    (activeView === "mode" && activeMode === "podcast")
+  ) {
+    return null;
+  }
 
   const isMobile = viewport.width < 768;
 
@@ -738,20 +657,30 @@ export function Makima2DStage({
     );
   }
 
-  const userScale = Math.max(0.55, Math.min(1.65, scalePercent / 100));
-
-  // Lock exact 9:16 aspect ratio matching manifest.canvasSize (756x1344) for zero stretching
+  // Lock exact aspect ratio matching manifest.canvasSize (836x1344) for zero stretching
   const aspectRatio =
     manifest.canvasSize.width / Math.max(1, manifest.canvasSize.height);
-  const baseHeight = isMobile ? 172 : 236;
+  const baseHeight = isMobile ? 148 : 232;
+  // Allow user to freely enlarge Makima all the way up to full viewport height/width!
+  const maxFullHeight = Math.max(240, viewport.height - 16);
+  const maxFullWidth = Math.max(160, viewport.width - 16);
+  const maxHeightByWidth = Math.floor(maxFullWidth / Math.max(0.2, aspectRatio));
+  const maxAllowedHeight = Math.min(maxFullHeight, maxHeightByWidth);
+  const maxScalePct = Math.min(
+    500,
+    Math.max(180, Math.round((maxAllowedHeight / baseHeight) * 100))
+  );
+  const effectiveScalePct = Math.max(45, Math.min(maxScalePct, scalePercent));
+  const userScale = effectiveScalePct / 100;
+  const isNearFullScreen = effectiveScalePct >= Math.round(maxScalePct * 0.88);
   const charHeight = Math.round(baseHeight * userScale);
   const charWidth = Math.round(charHeight * aspectRatio);
 
-  // Compute clamped pixel coordinates from saved viewport ratio (default bottom-right)
-  const rightSafePadding = isMobile ? 8 : 12;
-  const bottomSafePadding = isMobile ? (voiceNotice ? 118 : 82) : 12;
-  const topSafePadding = 68;
-  const leftSafePadding = 12;
+  // Compute clamped pixel coordinates (normal size clears sidebar & mobile dock; full-screen relaxes margins so she fills the screen!)
+  const rightSafePadding = isNearFullScreen ? 8 : isMobile ? 10 : 16;
+  const bottomSafePadding = isNearFullScreen ? 8 : isMobile ? 86 : 16;
+  const topSafePadding = isNearFullScreen ? 8 : 64;
+  const leftSafePadding = isNearFullScreen ? 8 : isMobile ? 10 : 244;
 
   const maxLeft = Math.max(
     leftSafePadding,
@@ -782,16 +711,14 @@ export function Makima2DStage({
     ? 0.22
     : Math.min(1, 0.22 + ((effectiveBottomGap - 28) / 96) * 0.78);
 
-  // Smart side selection so bubble & drawer NEVER clip viewport or cover header (top < 110px)
+  // Smart side selection so bubble & drawer NEVER clip viewport or cover header / sidebar
   const centerX = computedLeft + charWidth / 2;
   const centerY = computedTop + charHeight / 2;
-  const isOnRightHalf = centerX >= viewport.width * 0.5;
+  const isOnRightHalf = centerX >= (viewport.width + (isMobile ? 0 : 232)) * 0.5;
   const isNearTop = centerY < viewport.height * 0.42 || computedTop < 140;
 
-  // Compute guaranteed safe bubble screen coordinates:
-  // Always anchor neatly ABOVE Makima's head (aligned to her outer edge) so it NEVER
-  // protrudes sideways across quiz answer buttons or workspace content!
-  const bubbleWidth = isMobile ? Math.min(198, viewport.width - 28) : 220;
+  // Compute guaranteed safe bubble screen coordinates
+  const bubbleWidth = isMobile ? Math.min(200, viewport.width - 24) : 224;
   const estimatedBubbleHeight = 96;
   const rawBubbleLeft = isNearTop
     ? isOnRightHalf
@@ -801,7 +728,7 @@ export function Makima2DStage({
     ? computedLeft + charWidth - bubbleWidth
     : computedLeft;
   const safeBubbleLeft = Math.max(
-    12,
+    leftSafePadding,
     Math.min(viewport.width - bubbleWidth - 12, rawBubbleLeft)
   );
   const rawBubbleTop = isNearTop
@@ -816,31 +743,242 @@ export function Makima2DStage({
   );
   const bubbleOffsetX = safeBubbleLeft - computedLeft;
   const bubbleOffsetY = safeBubbleTop - computedTop;
-  // Guaranteed safe viewport clamping for Hover Control Pill (minimum 12px margin from BOTH left & right edges!)
-  const maxPillWidth = Math.max(180, viewport.width - 24);
-  const effectivePillWidth = Math.min(maxPillWidth, Math.max(292, measuredPillWidth));
+  // Guaranteed safe viewport clamping for minimalist 3-button Hover Control Pill
+  const maxPillWidth = Math.max(156, viewport.width - leftSafePadding - 16);
+  const effectivePillWidth = Math.min(maxPillWidth, Math.max(156, measuredPillWidth));
   const rawPillScreenLeft = computedLeft + (charWidth - effectivePillWidth) / 2;
   const clampedPillScreenLeft = Math.max(
-    12,
+    leftSafePadding,
     Math.min(viewport.width - effectivePillWidth - 12, rawPillScreenLeft)
   );
   const pillOffsetX = Math.round(clampedPillScreenLeft - computedLeft);
 
-  // Place VoiceStatusPill cleanly clear of BOTH Makima AND her full Hover Control Pill
+  // Place VoiceStatusPill cleanly clear of BOTH Makima AND her Hover Control Pill
   const pillRightOffset =
     !isMobile && isOnRightHalf && viewport.height - (computedTop + charHeight) < 88
       ? Math.max(charWidth, effectivePillWidth) + rightSafePadding + 20
       : 16;
 
+  // Clamped movable & resizable floating Chat Window geometry
+  const chatMinW = isMobile ? Math.min(310, viewport.width - 16) : 320;
+  const chatMaxW = Math.max(chatMinW, Math.min(560, viewport.width - 16));
+  const chatMinH = 240;
+  const chatMaxH = Math.max(
+    chatMinH,
+    Math.min(680, viewport.height - (isMobile ? 156 : 24))
+  );
+  const preferredDefaultW = isMobile ? Math.min(362, viewport.width - 16) : 356;
+  const preferredDefaultH = isMobile ? Math.min(315, chatMaxH) : 410;
+  const resolvedChatW = Math.max(
+    chatMinW,
+    Math.min(chatMaxW, chatBox.x === null ? preferredDefaultW : chatBox.width)
+  );
+  const resolvedChatH = Math.max(
+    chatMinH,
+    Math.min(chatMaxH, chatBox.y === null ? preferredDefaultH : chatBox.height)
+  );
+  const defaultChatX = isMobile
+    ? Math.max(8, Math.round((viewport.width - resolvedChatW) / 2))
+    : Math.max(
+        leftSafePadding,
+        Math.min(
+          viewport.width - resolvedChatW - 16,
+          isOnRightHalf
+            ? computedLeft - resolvedChatW - 14
+            : computedLeft + charWidth + 14
+        )
+      );
+  const defaultChatY = isMobile
+    ? Math.max(64, viewport.height - resolvedChatH - 88)
+    : Math.max(16, viewport.height - resolvedChatH - 18);
+  const resolvedChatX = Math.max(
+    8,
+    Math.min(viewport.width - resolvedChatW - 8, chatBox.x ?? defaultChatX)
+  );
+  const resolvedChatY = Math.max(
+    isMobile ? 64 : 8,
+    Math.min(
+      viewport.height - resolvedChatH - (isMobile ? 84 : 8),
+      chatBox.y ?? defaultChatY
+    )
+  );
+
+  // Prevent chat box from burying Makima's face on both mobile AND desktop:
+  // - Mobile: dock Makima cleanly peeking right above chat top-right edge.
+  // - Desktop: if chat overlaps Makima's face zone, smoothly shift Makima beside the chat box so her expressions stay visible!
+  const charCenterX = computedLeft + charWidth / 2;
+  const charHeadY = computedTop + charHeight * 0.28;
+  const desktopChatCoversFace =
+    !isMobile &&
+    chatOpen &&
+    charCenterX >= resolvedChatX - 18 &&
+    charCenterX <= resolvedChatX + resolvedChatW + 18 &&
+    charHeadY >= resolvedChatY - 12 &&
+    charHeadY <= resolvedChatY + resolvedChatH + 12;
+
+  const desktopSafeSideLeft =
+    resolvedChatX + resolvedChatW + charWidth + 12 <= viewport.width
+      ? resolvedChatX + resolvedChatW + 10
+      : Math.max(leftSafePadding, resolvedChatX - charWidth - 10);
+
+  const activeCharLeft =
+    isMobile && chatOpen
+      ? Math.max(
+          8,
+          Math.min(
+            viewport.width - charWidth - 8,
+            resolvedChatX + resolvedChatW - charWidth - 8
+          )
+        )
+      : desktopChatCoversFace
+        ? desktopSafeSideLeft
+        : computedLeft;
+  const activeCharTop =
+    isMobile && chatOpen
+      ? Math.max(58, resolvedChatY - charHeight + 22)
+      : computedTop;
+
+  const liveMoodLabel = getMoodDisplayLabel(
+    emotion,
+    activeVisualPose,
+    Boolean(lastCheatAlert)
+  );
+  const formattedCallTimer = `${String(Math.floor(callSeconds / 60)).padStart(
+    2,
+    "0"
+  )}:${String(callSeconds % 60).padStart(2, "0")}`;
+
+  const handleChatDragStart = (e: React.PointerEvent<HTMLDivElement>) => {
+    // Ignore drag start on interactive buttons inside header
+    if ((e.target as HTMLElement).closest("button")) return;
+    e.preventDefault();
+    const startClientX = e.clientX;
+    const startClientY = e.clientY;
+    const originX = resolvedChatX;
+    const originY = resolvedChatY;
+
+    const onMove = (ev: PointerEvent) => {
+      const nextX = Math.max(
+        8,
+        Math.min(
+          viewport.width - resolvedChatW - 8,
+          Math.round(originX + (ev.clientX - startClientX))
+        )
+      );
+      const nextY = Math.max(
+        8,
+        Math.min(
+          viewport.height - resolvedChatH - (isMobile ? 84 : 8),
+          Math.round(originY + (ev.clientY - startClientY))
+        )
+      );
+      setChatBox((prev) => ({ ...prev, x: nextX, y: nextY }));
+    };
+
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  };
+
+  const handleChatResizeStart = (e: React.PointerEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    e.preventDefault();
+    const startClientX = e.clientX;
+    const startClientY = e.clientY;
+    const originW = resolvedChatW;
+    const originH = resolvedChatH;
+    const originX = resolvedChatX;
+    const originY = resolvedChatY;
+
+    const onMove = (ev: PointerEvent) => {
+      const maxAvailW = Math.min(chatMaxW, viewport.width - originX - 8);
+      const maxAvailH = Math.min(
+        chatMaxH,
+        viewport.height - originY - (isMobile ? 84 : 8)
+      );
+      const nextW = Math.max(
+        chatMinW,
+        Math.min(maxAvailW, Math.round(originW + (ev.clientX - startClientX)))
+      );
+      const nextH = Math.max(
+        chatMinH,
+        Math.min(maxAvailH, Math.round(originH + (ev.clientY - startClientY)))
+      );
+      setChatBox((prev) => ({ ...prev, width: nextW, height: nextH }));
+    };
+
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  };
+
+  const handleCycleChatSize = () => {
+    playTick();
+    if (isMobile) {
+      const isLarge = resolvedChatH > viewport.height * 0.5;
+      const nextH = isLarge
+        ? Math.min(310, chatMaxH)
+        : Math.min(Math.round(viewport.height * 0.64), chatMaxH);
+      const nextW = Math.min(viewport.width - 16, chatMaxW);
+      setChatBox((prev) => ({
+        ...prev,
+        width: nextW,
+        height: nextH,
+        x: Math.max(8, Math.round((viewport.width - nextW) / 2)),
+        y: Math.max(12, viewport.height - nextH - 88),
+      }));
+      return;
+    }
+
+    const presets = [
+      { width: 310, height: 330 },
+      { width: 360, height: 430 },
+      { width: 460, height: 550 },
+    ];
+    const nextIdx =
+      resolvedChatW < 340 ? 1 : resolvedChatW < 420 ? 2 : 0;
+    const target = presets[nextIdx];
+    const clampedW = Math.min(chatMaxW, target.width);
+    const clampedH = Math.min(chatMaxH, target.height);
+    setChatBox((prev) => ({
+      width: clampedW,
+      height: clampedH,
+      x: Math.max(8, Math.min(viewport.width - clampedW - 8, prev.x ?? resolvedChatX)),
+      y: Math.max(8, Math.min(viewport.height - clampedH - 8, prev.y ?? resolvedChatY)),
+    }));
+  };
+
+  const handleCycleReplyDepth = () => {
+    playTick();
+    const order: CompanionDepthPreference[] = [
+      "ringkas",
+      "santai",
+      "yapping_lengkap",
+    ];
+    const idx = order.indexOf(replyDepthPreference);
+    setReplyDepthPreference(order[(idx + 1) % order.length]);
+  };
+
   const isMuted = voiceSource === "mute";
-  const showControls = hovered || mobileControlsOpen || poseMenuOpen;
+  const showControls = hovered || mobileControlsOpen;
   const miniAvatarUrl =
     manifest.idleFrames.idle_open_closed ??
     "/companion/makima/idle_open_closed.webp";
 
   const handleDragStart = () => {
     draggedDistanceRef.current = 0;
-    setPoseMenuOpen(false);
   };
 
   const handleDrag = (
@@ -905,8 +1043,8 @@ export function Makima2DStage({
       const dy = start.clientY - ev.clientY;
       const deltaPx = (dx + dy) * 0.55;
       const nextPct = Math.max(
-        55,
-        Math.min(165, Math.round(start.startScale + deltaPx * 0.65))
+        45,
+        Math.min(maxScalePct, Math.round(start.startScale + deltaPx * 0.85))
       );
       setScalePercent(nextPct);
     };
@@ -1087,7 +1225,8 @@ export function Makima2DStage({
     });
   };
 
-  // Mode Zen or Minimized: sleek unobtrusive floating circular Makima pill
+  // Mode Zen or Minimized: sleek unobtrusive corner pill (never overlaps KPI cards, dropzone, or reading text)
+  // Tapping the corner pill expands Makima's live animated character on BOTH desktop and mobile!
   if (minimized || zenMode) {
     return (
       <div
@@ -1096,7 +1235,8 @@ export function Makima2DStage({
       >
         <VoiceStatusPill
           rightOffsetPx={isMobile ? 12 : 16}
-          bottomOffsetPx={isMobile ? 132 : 66}
+          topOffsetPx={isMobile ? 62 : undefined}
+          bottomOffsetPx={isMobile ? undefined : 68}
           reducedMotion={effectiveReducedMotion}
         />
         <button
@@ -1108,20 +1248,28 @@ export function Makima2DStage({
             if (!zenMode) setChatOpen(true);
           }}
           style={{
-            right: isMobile ? 12 : 16,
-            bottom: isMobile ? 84 : 16,
+            right: isMobile ? (viewport.width >= 480 ? 16 : 10) : 16,
+            bottom: isMobile ? (viewport.width >= 480 ? 20 : 78) : 16,
           }}
-          className="pointer-events-auto fixed inline-flex items-center gap-2 rounded-full border border-[#38BDF8]/50 bg-[#0C1730]/92 py-1.5 pr-3 pl-1.5 text-xs font-bold text-slate-100 shadow-xl shadow-blue-950/70 backdrop-blur-md transition-transform hover:scale-105"
+          className={`pointer-events-auto fixed inline-flex items-center justify-center rounded-full border border-[var(--border-strong)] bg-[var(--surface-panel)]/95 text-xs font-semibold text-[var(--text-primary)] shadow-xl backdrop-blur-md transition-transform hover:scale-[1.03] hover:border-[var(--highlight)] ${
+            isMobile ? "h-10 w-10 p-1" : "min-h-[40px] gap-2 py-1.5 pr-3 pl-1.5"
+          }`}
           aria-label={`Tampilkan ${MAKIMA_NAME}`}
         >
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src={miniAvatarUrl}
             alt={MAKIMA_NAME}
-            className="h-7 w-7 rounded-full border border-[#38BDF8]/40 bg-[#132347] object-cover object-top"
+            className={`rounded-full border border-[var(--border-strong)] bg-[var(--surface-elevated)] object-cover object-top ${
+              isMobile ? "h-8 w-8" : "h-7 w-7"
+            }`}
           />
-          <span>{MAKIMA_NAME}</span>
-          <Sparkles className="h-3.5 w-3.5 text-[#38BDF8]" />
+          {!isMobile && (
+            <>
+              <span>{MAKIMA_NAME}</span>
+              <Sparkles className="h-3.5 w-3.5 text-[var(--highlight)]" aria-hidden="true" />
+            </>
+          )}
         </button>
       </div>
     );
@@ -1133,101 +1281,125 @@ export function Makima2DStage({
       data-testid="makima-companion-layer"
       className="no-print pointer-events-none fixed inset-0 z-40 overflow-hidden"
     >
-      {/* Compact Non-Blocking Floating Voice Status Pill (bottom-right, never covers headers) */}
+      {/* Compact Non-Blocking Floating Voice Status Pill (top-right on mobile so it NEVER overlaps bottom dock!) */}
       <VoiceStatusPill
         rightOffsetPx={isMobile ? 12 : pillRightOffset}
-        bottomOffsetPx={isMobile ? 76 : 14}
+        topOffsetPx={isMobile ? 62 : undefined}
+        bottomOffsetPx={isMobile ? undefined : 14}
         reducedMotion={effectiveReducedMotion}
       />
 
-      {/* Separate Deep Navy Chat Drawer (opens opposite side of Makima so it never blocks her) */}
+      {/* Movable & Resizable Obsidian Bento Chat Window (z-50: always crisp & interactive, never overlapped!) */}
       <AnimatePresence>
         {chatOpen && (
           <motion.section
             key="makima-chat-drawer"
             data-testid="makima-chat-drawer"
             aria-label={`Obrolan dengan ${MAKIMA_NAME}`}
-            initial={{ opacity: 0, y: 12, scale: 0.96 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 10, scale: 0.96 }}
-            transition={{ duration: reducedMotion ? 0 : 0.2 }}
+            initial={{ opacity: 0, scale: 0.97 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.97 }}
+            transition={{ duration: reducedMotion ? 0 : 0.14 }}
             style={{
-              left: isMobile
-                ? 12
-                : isOnRightHalf
-                ? Math.max(16, computedLeft - 336)
-                : Math.min(viewport.width - 336, computedLeft + charWidth + 16),
-              bottom: isMobile ? Math.min(charHeight + 92, viewport.height * 0.48) : 20,
-              width: isMobile ? Math.min(366, viewport.width - 24) : 322,
+              left: resolvedChatX,
+              top: resolvedChatY,
+              width: resolvedChatW,
+              height: resolvedChatH,
             }}
-            className={`pointer-events-auto fixed flex flex-col overflow-hidden rounded-2xl border border-[#38BDF8]/45 bg-[#0C1730]/96 text-slate-100 shadow-2xl shadow-blue-950/80 backdrop-blur-xl ${
-              isMobile ? "max-h-[44dvh]" : "max-h-[min(430px,62dvh)]"
-            }`}
+            className="pointer-events-auto fixed z-50 flex flex-col overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-panel)]/98 text-[var(--text-primary)] shadow-2xl backdrop-blur-xl"
           >
-            <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[#132347]/90 px-3.5 py-2.5">
-              <div className="min-w-0">
-                <div className="flex items-center gap-1.5">
-                  <span
-                    className={`h-2 w-2 rounded-full ${
-                      isSpeaking || testTalkActive
-                        ? "animate-ping bg-[#38BDF8]"
-                        : "bg-amber-400"
-                    }`}
-                  />
-                  <span className="truncate text-xs font-extrabold tracking-tight text-white">
-                    {MAKIMA_NAME}
-                  </span>
-                  <span className="rounded bg-[#2563EB]/30 px-1.5 py-0.5 font-mono text-[9px] font-bold text-[#38BDF8]">
-                    {VISUAL_POSE_LABELS[activeVisualPose]}
-                  </span>
+            {/* Draggable Header Bar (Drag anywhere on screen!) */}
+            <div
+              data-testid="makima-chat-drag-handle"
+              onPointerDown={handleChatDragStart}
+              title="Tarik untuk memindahkan kolom chat"
+              className="flex cursor-grab items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-3 py-2 select-none touch-none active:cursor-grabbing"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <GripHorizontal
+                  className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]"
+                  aria-hidden="true"
+                />
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={miniAvatarUrl}
+                  alt={MAKIMA_NAME}
+                  className="h-6 w-6 shrink-0 rounded-full border border-[var(--border-strong)] bg-[var(--surface-bg)] object-cover object-top"
+                />
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <span
+                      className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                        lastCheatAlert
+                          ? "bg-[var(--status-danger)]"
+                          : isSpeaking || testTalkActive
+                            ? "animate-ping bg-[var(--highlight)]"
+                            : "bg-[var(--status-ok)]"
+                      }`}
+                    />
+                    <span className="shrink-0 text-xs font-bold tracking-tight text-[var(--text-primary)]">
+                      {MAKIMA_NAME}
+                    </span>
+                    <span
+                      data-testid="makima-live-mood-badge"
+                      className={`truncate rounded-full px-1.5 py-0.5 text-[9px] font-semibold ${
+                        lastCheatAlert
+                          ? "bg-[var(--status-danger-soft)] text-[var(--status-danger)]"
+                          : "bg-[var(--surface-bg)] text-[var(--text-secondary)]"
+                      }`}
+                    >
+                      {liveMoodLabel}
+                    </span>
+                  </div>
+                  {activeModuleTitle && (
+                    <p className="truncate text-[10px] text-[var(--text-muted)]">
+                      {activeModuleTitle}
+                    </p>
+                  )}
                 </div>
-                <p className="truncate text-[10px] text-slate-400">
-                  {activeModuleTitle
-                    ? `Menemani: ${activeModuleTitle}`
-                    : "Pendamping Belajar Pribadimu"}
-                </p>
               </div>
-              <div className="flex items-center gap-1">
+              <div className="flex items-center gap-1 shrink-0">
                 <button
                   type="button"
                   data-testid="makima-call-toggle-btn"
                   onClick={handleToggleVoiceCall}
                   title={
                     voiceCallActive
-                      ? "Akhiri Telepon Hands-Free"
-                      : "Telepon Makima (Ngobrol Suara 2 Arah)"
+                      ? "Akhiri Telepon"
+                      : "Telepon Makima"
                   }
                   aria-label={
                     voiceCallActive ? "Akhiri telepon Makima" : "Telepon Makima"
                   }
-                  className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-extrabold transition-colors ${
+                  className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-semibold transition-colors ${
                     voiceCallActive
-                      ? "bg-rose-500 text-white hover:bg-rose-600"
-                      : "border border-emerald-500/45 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25"
+                      ? "bg-[var(--status-danger)] text-white"
+                      : "border border-[var(--status-ok)]/45 bg-[var(--status-ok-soft)] text-[var(--status-ok)]"
                   }`}
                 >
                   {voiceCallActive ? (
-                    <>
-                      <PhoneOff className="h-3 w-3" />
-                      <span>Tutup</span>
-                    </>
+                    <PhoneOff className="h-3 w-3 shrink-0" aria-hidden="true" />
                   ) : (
-                    <>
-                      <Phone className="h-3 w-3" />
-                      <span>Telepon</span>
-                    </>
+                    <Phone className="h-3 w-3 shrink-0" aria-hidden="true" />
+                  )}
+                  {resolvedChatW >= 360 && (
+                    <span>{voiceCallActive ? "Tutup" : "Telepon"}</span>
                   )}
                 </button>
-                {messages.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={clearChat}
-                    aria-label="Hapus obrolan Makima"
-                    className="rounded-lg p-1 text-slate-400 hover:bg-white/10 hover:text-white"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                )}
+                <button
+                  type="button"
+                  data-testid="makima-chat-size-toggle"
+                  onClick={handleCycleChatSize}
+                  title="Perbesar / perkecil ukuran kolom chat"
+                  aria-label="Ubah ukuran kolom chat Makima"
+                  className="rounded-lg p-1 text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                >
+                  {resolvedChatW >= 420 || (isMobile && resolvedChatH > viewport.height * 0.5) ? (
+                    <Minimize2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  ) : (
+                    <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
+                </button>
                 {onOpenSettings && (
                   <button
                     type="button"
@@ -1235,20 +1407,20 @@ export function Makima2DStage({
                       playTick();
                       onOpenSettings();
                     }}
-                    title="Pengaturan Suara & Visual Makima"
+                    title="Pengaturan Makima"
                     aria-label="Pengaturan Makima"
-                    className="rounded-lg p-1 text-slate-400 hover:bg-white/10 hover:text-[#38BDF8]"
+                    className="rounded-lg p-1 text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--highlight)]"
                   >
-                    <Settings className="h-3.5 w-3.5" />
+                    <Settings className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
                 )}
                 <button
                   type="button"
                   onClick={() => setChatOpen(false)}
                   aria-label="Tutup obrolan Makima"
-                  className="rounded-lg p-1 text-slate-400 hover:bg-white/10 hover:text-white"
+                  className="rounded-lg p-1 text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
                 >
-                  <X className="h-3.5 w-3.5" />
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
               </div>
             </div>
@@ -1256,39 +1428,101 @@ export function Makima2DStage({
             {voiceCallActive && (
               <div
                 data-testid="makima-voice-call-hud"
-                className="flex items-center justify-between gap-2 border-b border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-[11px]"
+                className="space-y-1.5 border-b border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-[11px]"
               >
-                <div className="flex items-center gap-2 min-w-0">
-                  <span
-                    className={`h-2 w-2 shrink-0 rounded-full ${
-                      isListening
-                        ? "animate-ping bg-emerald-400"
-                        : isSpeaking
-                        ? "animate-pulse bg-[#38BDF8]"
-                        : "bg-amber-400"
-                    }`}
-                  />
-                  <span className="truncate font-semibold text-emerald-200">
-                    {isListening
-                      ? liveTranscript || "Mendengarkan suaramu…"
-                      : isThinking
-                      ? "Makima merespons…"
-                      : isSpeaking || isAudioPlaying
-                      ? "Makima berbicara… (mic mute)"
-                      : isEchoGuarding
-                      ? "Menyiapkan mikrofon…"
-                      : "Telepon tersambung"}
-                  </span>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span
+                      className={`h-2 w-2 shrink-0 rounded-full ${
+                        isListening
+                          ? "animate-ping bg-emerald-400"
+                          : isSpeaking || isAudioPlaying
+                          ? "animate-pulse bg-[#38BDF8]"
+                          : "bg-amber-400"
+                      }`}
+                    />
+                    <span className="truncate font-semibold text-emerald-200">
+                      {isListening
+                        ? liveTranscript || "Mendengarkan suaramu…"
+                        : isThinking
+                        ? "Makima merespons…"
+                        : isSpeaking || isAudioPlaying
+                        ? "Makima berbicara…"
+                        : isEchoGuarding
+                        ? "Menyiapkan mikrofon…"
+                        : "Telepon tersambung"}
+                    </span>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <span className="font-mono text-[10px] tabular-nums text-emerald-300/90">
+                      {formattedCallTimer}
+                    </span>
+                    {(isSpeaking || isAudioPlaying) && (
+                      <button
+                        type="button"
+                        onClick={handleBargeIn}
+                        className="rounded-md border border-[#38BDF8]/50 bg-[var(--surface-panel)] px-2 py-0.5 text-[10px] font-bold text-[#38BDF8] hover:bg-[var(--surface-elevated)]"
+                      >
+                        Bicara
+                      </button>
+                    )}
+                  </div>
                 </div>
-                {(isSpeaking || isAudioPlaying) && (
-                  <button
-                    type="button"
-                    onClick={handleBargeIn}
-                    className="shrink-0 rounded-md border border-[#38BDF8]/50 bg-[#0C1730] px-2 py-0.5 text-[10px] font-bold text-[#38BDF8] hover:bg-[#132347]"
-                  >
-                    Bicara
-                  </button>
-                )}
+
+                {/* Live Phone Emotional Interaction Strip — interact with Makima's emotions mid-call! */}
+                <div className="flex flex-wrap items-center gap-1">
+                  {(
+                    [
+                      { id: "happy", label: "Sapa" },
+                      { id: "tease", label: "Goda" },
+                      { id: "cute_cheek", label: "Semangati" },
+                      { id: "proud", label: "Puji" },
+                    ] as const
+                  ).map((btn) => (
+                    <button
+                      key={btn.id}
+                      type="button"
+                      data-testid={`call-emotion-${btn.id}`}
+                      onClick={() => {
+                        playTick();
+                        void expressEmotion(btn.id, { speak: true });
+                      }}
+                      className="rounded-md border border-emerald-400/25 bg-[var(--surface-bg)]/80 px-2 py-0.5 text-[10px] font-semibold text-[var(--text-secondary)] transition-colors hover:border-emerald-400/60 hover:text-[var(--text-primary)]"
+                    >
+                      {btn.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {lastCheatAlert && (
+              <div
+                data-testid="makima-integrity-alert"
+                className="flex items-start justify-between gap-2 border-b border-[var(--status-danger)]/40 bg-[var(--status-danger-soft)] px-3 py-2 text-[10px]"
+              >
+                <div className="flex items-start gap-1.5 min-w-0">
+                  <ShieldAlert
+                    className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--status-danger)]"
+                    aria-hidden="true"
+                  />
+                  <div className="min-w-0">
+                    <div className="font-bold text-[var(--status-danger)]">
+                      {lastCheatAlert.userFacingBadge}
+                    </div>
+                    <p className="text-[var(--text-secondary)] leading-snug">
+                      {lastCheatAlert.reason}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={clearCheatAlert}
+                  aria-label="Tutup peringatan anti-curang"
+                  className="rounded p-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                >
+                  <X className="h-3 w-3" aria-hidden="true" />
+                </button>
               </div>
             )}
 
@@ -1298,17 +1532,16 @@ export function Makima2DStage({
               </div>
             )}
 
-            <div className="flex-1 space-y-2.5 overflow-y-auto p-3 text-xs">
+            <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto p-3 text-xs">
               {messages.length === 0 ? (
                 <div className="space-y-2">
-                  <div className="rounded-xl border border-[#38BDF8]/30 bg-[#132347]/70 px-3 py-2.5 leading-relaxed text-slate-100">
+                  <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-3 py-2 leading-relaxed text-[var(--text-primary)]">
                     &ldquo;{currentBubble}&rdquo;
                   </div>
                   <div className="flex flex-wrap gap-1.5">
                     {[
-                      "Baca layar ini & bantu jelaskan",
-                      "Buka Flashcard Modul Ini",
-                      "Semangati aku belajar dong",
+                      "Baca layar ini",
+                      "Ringkas materi aktif",
                     ].map((chip) => (
                       <button
                         key={chip}
@@ -1325,7 +1558,7 @@ export function Makima2DStage({
                             });
                           }
                         }}
-                        className="rounded-lg border border-[var(--border-strong)] bg-[#060D1F] px-2.5 py-1 text-[11px] font-semibold text-[#38BDF8] hover:border-[#38BDF8]"
+                        className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-2.5 py-1 text-[11px] font-medium text-[var(--highlight)] hover:border-[var(--border-strong)]"
                       >
                         {chip}
                       </button>
@@ -1346,8 +1579,8 @@ export function Makima2DStage({
                       <div
                         className={`max-w-[90%] rounded-xl px-3 py-2 leading-relaxed ${
                           m.role === "user"
-                            ? "bg-[#2563EB] text-white font-medium"
-                            : "border border-[#38BDF8]/30 bg-[#132347]/80 text-slate-100 space-y-1.5"
+                            ? "bg-[var(--accent-bg)] text-[var(--accent-fg)] font-medium"
+                            : "border border-[var(--border-subtle)] bg-[var(--surface-elevated)] text-[var(--text-primary)] space-y-1.5"
                         }`}
                       >
                         {m.role === "assistant" && m.mode && m.mode !== "chat" && (
@@ -1377,32 +1610,54 @@ export function Makima2DStage({
                         )}
                         <div className="whitespace-pre-wrap">{m.content}</div>
                         {m.agentReceipts && m.agentReceipts.length > 0 && (
-                          <div className="space-y-1 rounded-lg border border-emerald-400/35 bg-emerald-500/10 p-2">
-                            {m.agentReceipts.map((rc) => (
-                              <div
-                                key={rc.id}
-                                className="flex flex-wrap items-center justify-between gap-1 text-[10px]"
-                              >
-                                <span className="inline-flex items-center gap-1 font-semibold text-emerald-200">
-                                  <CheckCircle2 className="h-3 w-3 shrink-0 text-emerald-400" />
-                                  <span>{rc.detail}</span>
-                                </span>
-                                {rc.ok && rc.followUpTarget && (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      void executeAgentAction({
-                                        type: "navigate",
-                                        target: rc.followUpTarget!,
-                                      })
-                                    }
-                                    className="rounded border border-emerald-400/45 bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-bold text-emerald-200 hover:bg-emerald-500/25"
+                          <div className="space-y-1">
+                            {m.agentReceipts.map((rc) => {
+                              const isBlocked = Boolean(rc.blockedByIntegrity || !rc.ok);
+                              return (
+                                <div
+                                  key={rc.id}
+                                  data-testid={
+                                    rc.blockedByIntegrity
+                                      ? "integrity-blocked-receipt"
+                                      : undefined
+                                  }
+                                  className={`flex flex-wrap items-center justify-between gap-1 rounded-lg border p-2 text-[10px] ${
+                                    isBlocked
+                                      ? "border-[var(--status-danger)]/45 bg-[var(--status-danger-soft)]"
+                                      : "border-emerald-400/35 bg-emerald-500/10"
+                                  }`}
+                                >
+                                  <span
+                                    className={`inline-flex items-center gap-1 font-semibold ${
+                                      isBlocked
+                                        ? "text-[var(--status-danger)]"
+                                        : "text-emerald-200"
+                                    }`}
                                   >
-                                    Buka {AGENT_NAV_LABELS[rc.followUpTarget]} →
-                                  </button>
-                                )}
-                              </div>
-                            ))}
+                                    {isBlocked ? (
+                                      <ShieldAlert className="h-3 w-3 shrink-0 text-[var(--status-danger)]" />
+                                    ) : (
+                                      <CheckCircle2 className="h-3 w-3 shrink-0 text-emerald-400" />
+                                    )}
+                                    <span>{rc.detail}</span>
+                                  </span>
+                                  {rc.ok && rc.followUpTarget && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        void executeAgentAction({
+                                          type: "navigate",
+                                          target: rc.followUpTarget!,
+                                        })
+                                      }
+                                      className="rounded border border-emerald-400/45 bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-bold text-emerald-200 hover:bg-emerald-500/25"
+                                    >
+                                      Buka {AGENT_NAV_LABELS[rc.followUpTarget]} →
+                                    </button>
+                                  )}
+                                </div>
+                              );
+                            })}
                           </div>
                         )}
                         {isLatestAssistant &&
@@ -1500,88 +1755,48 @@ export function Makima2DStage({
               </div>
             )}
 
-            {/* Quick Screen Reader + App Feature Launcher Strip */}
-            <div
-              data-testid="floating-agent-quick-launcher"
-              className="albet-no-scrollbar flex items-center gap-1 overflow-x-auto border-t border-[var(--border-subtle)] bg-[#081228]/95 px-2.5 py-1.5"
-            >
-              <button
-                type="button"
-                data-testid="makima-read-screen-btn"
-                disabled={isThinking}
-                onClick={handleTriggerReadScreen}
-                title="Baca konten yang sedang tampil di layar saat ini"
-                className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[#38BDF8]/55 bg-[#2563EB]/25 px-2 py-0.5 text-[10px] font-extrabold text-[#38BDF8] hover:bg-[#2563EB]/40 disabled:opacity-40"
-              >
-                <Eye className="h-2.5 w-2.5" />
-                <span>Baca Layar</span>
-              </button>
-              {(
-                [
-                  { target: "graph" as AgentNavigationTarget, label: "Peta" },
-                  { target: "notes" as AgentNavigationTarget, label: "Catatan" },
-                  { target: "recall" as AgentNavigationTarget, label: "Flashcard" },
-                  { target: "quiz" as AgentNavigationTarget, label: "Kuis" },
-                  { target: "boss" as AgentNavigationTarget, label: "Boss" },
-                  { target: "podcast" as AgentNavigationTarget, label: "Podcast" },
-                  { target: "upload" as AgentNavigationTarget, label: "Materi" },
-                  { target: "settings_voice" as AgentNavigationTarget, label: "Suara" },
-                ] as const
-              ).map((item) => (
+            {/* Single Clean Action Bar: Baca Layar + Style Cycle + Clear */}
+            <div className="flex items-center justify-between gap-2 border-t border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2.5 py-1.5">
+              <div className="flex items-center gap-1.5">
                 <button
-                  key={item.target}
                   type="button"
-                  onClick={() => {
-                    playTick();
-                    void executeAgentAction({
-                      type: "navigate",
-                      target: item.target,
-                      label: `Buka ${item.label}`,
-                    });
-                  }}
-                  className="shrink-0 rounded-md border border-[#1E3460] bg-[#0C1730] px-2 py-0.5 text-[10px] font-bold text-slate-300 transition-colors hover:border-[#38BDF8] hover:text-[#38BDF8]"
+                  data-testid="makima-read-screen-btn"
+                  disabled={isThinking}
+                  onClick={handleTriggerReadScreen}
+                  title="Baca konten yang sedang tampil di layar"
+                  className="inline-flex items-center gap-1 rounded-md border border-[var(--accent-bg)] bg-[var(--accent-soft)] px-2 py-0.5 text-[10px] font-semibold text-[var(--highlight)] hover:opacity-90 disabled:opacity-40"
                 >
-                  {item.label}
+                  <Eye className="h-2.5 w-2.5" aria-hidden="true" />
+                  <span>Baca Layar</span>
                 </button>
-              ))}
-            </div>
-
-            {/* Compact Depth Toggle Strip */}
-            <div
-              data-testid="floating-depth-toggle"
-              className="flex items-center justify-between gap-1 border-t border-[var(--border-subtle)] bg-[#0C1730]/95 px-2.5 py-1.5"
-            >
-              <span className="font-mono text-[9px] font-bold uppercase text-slate-400">
-                Mode:
-              </span>
-              <div className="flex items-center gap-1">
-                {(
-                  [
-                    { id: "ringkas", label: "Ringkas" },
-                    { id: "santai", label: "Santai" },
-                    { id: "yapping_lengkap", label: "Yapping Lengkap" },
-                  ] as { id: CompanionDepthPreference; label: string }[]
-                ).map((opt) => {
-                  const active = replyDepthPreference === opt.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => {
-                        playTick();
-                        setReplyDepthPreference(opt.id);
-                      }}
-                      className={`rounded-md border px-1.5 py-0.5 text-[9px] font-bold transition-colors ${
-                        active
-                          ? "border-[#38BDF8] bg-[#2563EB] text-white"
-                          : "border-[#1E3460] bg-[#060D1F] text-slate-300 hover:border-[#38BDF8]/60"
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  );
-                })}
+                <button
+                  type="button"
+                  data-testid="floating-depth-toggle"
+                  onClick={handleCycleReplyDepth}
+                  title="Klik untuk ganti gaya jawaban"
+                  className="rounded-md border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-2 py-0.5 text-[10px] font-medium text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                >
+                  Gaya:{" "}
+                  <strong className="text-[var(--text-primary)]">
+                    {replyDepthPreference === "ringkas"
+                      ? "Ringkas"
+                      : replyDepthPreference === "santai"
+                        ? "Santai"
+                        : "Lengkap"}
+                  </strong>
+                </button>
               </div>
+              {messages.length > 0 && (
+                <button
+                  type="button"
+                  onClick={clearChat}
+                  aria-label="Hapus obrolan Makima"
+                  title="Bersihkan obrolan"
+                  className="rounded-md p-1 text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                >
+                  <Trash2 className="h-3 w-3" aria-hidden="true" />
+                </button>
+              )}
             </div>
 
             <form
@@ -1597,7 +1812,7 @@ export function Makima2DStage({
                   ),
                 });
               }}
-              className="flex items-center gap-1.5 border-t border-[var(--border-subtle)] bg-[#060D1F]/92 p-2.5"
+              className="relative flex items-center gap-1.5 border-t border-[var(--border-subtle)] bg-[var(--surface-bg)] p-2.5 pr-6"
             >
               <button
                 type="button"
@@ -1611,14 +1826,14 @@ export function Makima2DStage({
                 title="Bicara ke Makima (id-ID)"
                 className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border transition-colors ${
                   isListening
-                    ? "animate-pulse border-rose-500 bg-rose-500/20 text-rose-400"
-                    : "border-[var(--border-strong)] bg-[#0C1730] text-slate-300 hover:border-[#38BDF8] hover:text-[#38BDF8]"
+                    ? "animate-pulse border-[var(--status-danger)] bg-[var(--status-danger-soft)] text-[var(--status-danger)]"
+                    : "border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
                 }`}
               >
                 {isListening ? (
-                  <MicOff className="h-3.5 w-3.5" />
+                  <MicOff className="h-3.5 w-3.5" aria-hidden="true" />
                 ) : (
-                  <Mic className="h-3.5 w-3.5" />
+                  <Mic className="h-3.5 w-3.5" aria-hidden="true" />
                 )}
               </button>
               <input
@@ -1627,25 +1842,48 @@ export function Makima2DStage({
                 onChange={(e) => setChatInput(e.target.value)}
                 placeholder={`Ngobrol dengan ${MAKIMA_NAME}…`}
                 aria-label="Kirim pesan ke Makima"
-                className="min-w-0 flex-1 rounded-xl border border-[var(--border-strong)] bg-[#0C1730] px-3 py-1.5 text-xs text-slate-100 placeholder:text-slate-400 focus:border-[#38BDF8] focus:outline-none"
+                className="min-w-0 flex-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-3 py-1.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--border-strong)] focus:outline-none"
               />
               <button
                 type="submit"
                 disabled={!chatInput.trim() || isThinking}
                 aria-label="Kirim ke Makima"
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#2563EB] text-white disabled:opacity-40"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[var(--accent-bg)] text-[var(--accent-fg)] disabled:opacity-40"
               >
-                <Send className="h-3.5 w-3.5" />
+                <Send className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+
+              {/* Corner Drag-to-Resize Grip (bottom-right) */}
+              <button
+                type="button"
+                data-testid="makima-chat-resize-handle"
+                onPointerDown={handleChatResizeStart}
+                aria-label="Tarik sudut untuk ubah ukuran kolom chat"
+                title="Tarik untuk memperbesar/memperkecil kolom chat"
+                className="absolute right-0.5 bottom-0.5 flex h-5 w-5 cursor-nwse-resize items-end justify-end rounded-br-xl p-1 text-[var(--text-muted)] hover:text-[var(--highlight)] touch-none"
+              >
+                <svg
+                  viewBox="0 0 10 10"
+                  className="h-2.5 w-2.5"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M 9 2 L 2 9 M 9 6 L 6 9"
+                    stroke="currentColor"
+                    strokeWidth="1.5"
+                    strokeLinecap="round"
+                  />
+                </svg>
               </button>
             </form>
           </motion.section>
         )}
       </AnimatePresence>
 
-      {/* Frameless Draggable Floating Makima Anchor (pointer-events-none outer shell for native click-through!) */}
+      {/* Frameless Draggable Floating Makima Anchor (visible on BOTH desktop & mobile — cleanly peeking above chat on mobile!) */}
       <motion.div
         ref={anchorRef}
-        key={`${computedLeft}_${computedTop}`}
+        key={`${activeCharLeft}_${activeCharTop}`}
         data-testid="makima-2d-companion"
         data-anger-stage={angerStage}
         data-annoyance={Math.round(annoyance)}
@@ -1657,12 +1895,12 @@ export function Makima2DStage({
         onDrag={handleDrag}
         onDragEnd={handleDragEnd}
         style={{
-          left: computedLeft,
-          top: computedTop,
+          left: activeCharLeft,
+          top: activeCharTop,
           width: charWidth,
           height: charHeight,
         }}
-        className="pointer-events-none fixed select-none touch-none"
+        className="pointer-events-none fixed z-45 select-none touch-none"
       >
         {/* Smart Speech Bubble — strictly avoids page header (top >= 116px), breadcrumbs & podcast controls */}
         <AnimatePresence mode="wait">
@@ -1681,7 +1919,7 @@ export function Makima2DStage({
                 left: bubbleOffsetX,
                 top: bubbleOffsetY,
               }}
-              className="pointer-events-auto absolute z-20 max-h-[96px] overflow-hidden rounded-2xl border border-[#38BDF8]/40 bg-[#0C1730]/94 px-3 py-2 text-left shadow-lg shadow-blue-950/75 backdrop-blur-md"
+              className="pointer-events-auto absolute z-20 max-h-[96px] overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-panel)]/95 px-3 py-2 text-left shadow-xl backdrop-blur-md"
             >
               <div className="mb-0.5 flex items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 font-mono text-[10px] font-black uppercase tracking-wider text-amber-300 truncate">
@@ -1742,9 +1980,9 @@ export function Makima2DStage({
                       hideBubble();
                     }}
                     aria-label="Tutup dialog Makima"
-                    className="rounded p-0.5 text-slate-400 hover:text-white"
+                    className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-300 hover:bg-white/10 hover:text-white"
                   >
-                    <X className="h-3 w-3" />
+                    <X className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
                 </div>
               </div>
@@ -1820,30 +2058,30 @@ export function Makima2DStage({
           onWheel={(e) => {
             if (!e.ctrlKey) return;
             e.preventDefault();
-            const step = e.deltaY < 0 ? 5 : -5;
-            setScalePercent(scalePercent + step);
+            const step = e.deltaY < 0 ? 10 : -10;
+            setScalePercent(Math.min(maxScalePct, Math.max(45, scalePercent + step)));
           }}
           className="pointer-events-auto relative h-full w-full cursor-grab active:cursor-grabbing"
         >
-          {/* Direct Drag-to-Resize Corner Handle (visible on hover or while resizing) */}
+          {/* Direct Drag-to-Resize Corner Handle (freely scales from 45% all the way to full screen!) */}
           {(showControls || isResizing) && (
             <button
               type="button"
               data-testid="makima-resize-handle"
               onPointerDown={handleResizePointerDown}
               onClick={(e) => e.stopPropagation()}
-              title="Tarik untuk memperbesar/memperkecil karakter Makima (55%–165%)"
+              title={`Tarik untuk ubah ukuran Makima (45%–${maxScalePct}% penuh layar)`}
               aria-label="Tarik untuk ubah ukuran karakter Makima"
-              className={`pointer-events-auto absolute top-2 z-40 flex h-6 w-6 cursor-nwse-resize items-center justify-center rounded-full border border-[#38BDF8]/70 bg-[#0C1730]/95 text-[#38BDF8] shadow-lg transition-transform hover:scale-110 ${
-                isOnRightHalf ? "left-1" : "right-1"
+              className={`pointer-events-auto absolute top-3 z-40 flex h-6 w-6 cursor-nwse-resize items-center justify-center rounded-full border border-[var(--border-strong)] bg-[var(--surface-panel)]/95 text-[var(--highlight)] shadow-lg transition-transform hover:scale-110 ${
+                isOnRightHalf ? "left-2" : "right-2"
               }`}
             >
-              <Maximize2 className="h-3 w-3" />
+              <Maximize2 className="h-3 w-3" aria-hidden="true" />
             </button>
           )}
           {isResizing && (
-            <div className="pointer-events-none absolute left-1/2 top-2 z-50 -translate-x-1/2 rounded-full border border-[#38BDF8]/60 bg-[#0C1730]/95 px-2.5 py-0.5 font-mono text-[10px] font-extrabold text-[#38BDF8] shadow-lg">
-              {scalePercent}%
+            <div className="pointer-events-none absolute left-1/2 top-3 z-50 -translate-x-1/2 rounded-full border border-[var(--border-strong)] bg-[var(--surface-panel)]/95 px-2.5 py-0.5 font-mono text-[10px] font-bold text-[var(--highlight)] shadow-lg">
+              {effectiveScalePct}%
             </div>
           )}
           <MakimaLiveCanvas
@@ -1945,222 +2183,7 @@ export function Makima2DStage({
           />
         </div>
 
-        {/* Pose Picker Popover (direct test for all 13 poses) */}
-        <AnimatePresence>
-          {poseMenuOpen && (
-            <motion.div
-              data-testid="makima-pose-picker"
-              initial={{ opacity: 0, y: 6, scale: 0.95 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 4, scale: 0.95 }}
-              transition={{ duration: reducedMotion ? 0 : 0.14 }}
-              onClick={(e) => e.stopPropagation()}
-              style={{
-                bottom: isMobile ? 34 : 18,
-                ...(isOnRightHalf
-                  ? {
-                      right: isMobile
-                        ? Math.max(0, computedLeft + charWidth - viewport.width + 8)
-                        : charWidth + 10,
-                    }
-                  : {
-                      left: isMobile ? Math.max(0, 8 - computedLeft) : charWidth + 10,
-                    }),
-              }}
-              className="pointer-events-auto absolute z-40 w-[min(266px,calc(100vw-16px))] rounded-2xl border border-[#38BDF8]/45 bg-[#0C1730]/96 p-2 shadow-2xl shadow-blue-950/90 backdrop-blur-xl"
-            >
-              {/* Tabs: Pose (default) | Gestur (18 Kinetic Gestures) */}
-              <div className="mb-1.5 flex items-center justify-between gap-1 px-0.5">
-                <div className="inline-flex rounded-lg border border-[#1E3460] bg-[#060D1F] p-0.5">
-                  <button
-                    type="button"
-                    data-testid="makima-picker-tab-pose"
-                    onClick={() => {
-                      playTick();
-                      setPickerTab("pose");
-                    }}
-                    className={`rounded-md px-2 py-0.5 font-mono text-[9px] font-bold uppercase tracking-wider transition-colors ${
-                      pickerTab === "pose"
-                        ? "bg-[#2563EB] text-white"
-                        : "text-slate-300 hover:text-white"
-                    }`}
-                  >
-                    Pose ({VISUAL_POSE_TEST_OPTIONS.length})
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="makima-picker-tab-gesture"
-                    onClick={() => {
-                      playTick();
-                      setPickerTab("gesture");
-                    }}
-                    className={`rounded-md px-2 py-0.5 font-mono text-[9px] font-bold uppercase tracking-wider transition-colors ${
-                      pickerTab === "gesture"
-                        ? "bg-[#2563EB] text-white"
-                        : "text-slate-300 hover:text-white"
-                    }`}
-                  >
-                    Gestur (18)
-                  </button>
-                </div>
-                {visualPoseOverride && (
-                  <button
-                    type="button"
-                    onClick={() => setVisualPoseOverride(null, false)}
-                    className="text-[9px] font-semibold text-slate-400 hover:text-white"
-                  >
-                    Auto
-                  </button>
-                )}
-              </div>
-
-              {pickerTab === "pose" ? (
-                <>
-                  <div className="grid max-h-[168px] grid-cols-3 gap-1 overflow-y-auto pr-0.5">
-                    {VISUAL_POSE_TEST_OPTIONS.map((opt) => {
-                      const active = activeVisualPose === opt.id;
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          data-testid={`makima-pose-opt-${opt.id}`}
-                          onClick={() => {
-                            playTick();
-                            stopTestAllPoses();
-                            if (opt.id === "startle" || opt.id === "shocked") {
-                              setStartleTick((t) => t + 1);
-                            }
-                            setVisualPoseOverride(opt.id, true);
-                          }}
-                          className={`rounded-lg border px-1.5 py-1 text-[10px] font-bold transition-colors ${
-                            active
-                              ? "border-[#38BDF8] bg-[#2563EB] text-white"
-                              : "border-[#1E3460] bg-[#132347]/80 text-slate-200 hover:border-[#38BDF8]/70 hover:text-[#38BDF8]"
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                  <div className="mt-2 border-t border-[#1E3460] pt-1.5">
-                    <div className="mb-1 px-0.5 font-mono text-[9px] font-bold uppercase tracking-widest text-[#38BDF8]">
-                      Uji Gerak pada Pose Aktif
-                    </div>
-                    <div className="grid grid-cols-3 gap-1">
-                      <button
-                        type="button"
-                        data-testid="makima-pose-test-blink-btn"
-                        onClick={() => {
-                          playTick();
-                          triggerTestBlink();
-                        }}
-                        className="rounded-lg border border-[#1E3460] bg-[#132347] px-1.5 py-1 text-[10px] font-bold text-slate-100 hover:border-[#38BDF8] hover:text-[#38BDF8]"
-                      >
-                        Test Blink
-                      </button>
-                      <button
-                        type="button"
-                        data-testid="makima-pose-test-talk-btn"
-                        onClick={handleToggleTestTalk}
-                        className={`rounded-lg border px-1.5 py-1 text-[10px] font-bold transition-colors ${
-                          testTalkActive
-                            ? "border-[#38BDF8] bg-[#2563EB] text-white"
-                            : "border-[#1E3460] bg-[#132347] text-slate-100 hover:border-[#38BDF8] hover:text-[#38BDF8]"
-                        }`}
-                      >
-                        {testTalkActive ? "Stop Talk" : "Test Talk"}
-                      </button>
-                      <button
-                        type="button"
-                        data-testid="makima-test-all-poses-btn"
-                        onClick={handleToggleTestAllPoses}
-                        className={`rounded-lg border px-1.5 py-1 text-[10px] font-bold transition-colors ${
-                          testAllPosesIndex !== null
-                            ? "border-amber-400 bg-amber-500/25 text-amber-200"
-                            : "border-[#1E3460] bg-[#132347] text-slate-100 hover:border-[#38BDF8] hover:text-[#38BDF8]"
-                        }`}
-                      >
-                        {testAllPosesIndex !== null
-                          ? `Stop ${testAllPosesIndex + 1}/${TEST_ALL_POSES_SEQUENCE.length}`
-                          : "Test All Poses"}
-                      </button>
-                    </div>
-                  </div>
-                  <div className="mt-2 border-t border-[#1E3460] pt-1.5">
-                    <div className="mb-1 px-0.5 font-mono text-[9px] font-bold uppercase tracking-widest text-amber-300">
-                      Ekspresi Emosi (Suara + Aura)
-                    </div>
-                    <div className="flex flex-wrap gap-1">
-                      {QUICK_EMOTION_PRESETS.map((em) => (
-                        <button
-                          key={em.id}
-                          type="button"
-                          data-testid={`makima-emotion-opt-${em.id}`}
-                          onClick={() => {
-                            playTick();
-                            if (em.id === "shocked") setStartleTick((t) => t + 1);
-                            void expressEmotion(em.id);
-                          }}
-                          className={`rounded-md border px-1.5 py-0.5 text-[9px] font-bold transition-colors ${
-                            emotion === em.emotion && activeVisualPose === em.visualPose
-                              ? "border-amber-400 bg-amber-500/25 text-amber-200"
-                              : "border-[#1E3460] bg-[#060D1F] text-slate-300 hover:border-amber-400/70 hover:text-amber-200"
-                          }`}
-                        >
-                          {em.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                </>
-              ) : (
-                <div className="space-y-1.5">
-                  <div className="grid max-h-[196px] grid-cols-2 gap-1 overflow-y-auto pr-0.5">
-                    {KINETIC_GESTURE_LIST.map((g) => {
-                      const active = activeKineticGesture?.id === g.id;
-                      return (
-                        <button
-                          key={g.id}
-                          type="button"
-                          data-testid={`makima-gesture-opt-${g.id}`}
-                          onClick={() => {
-                            playTick();
-                            stopDemoGestures();
-                            triggerKineticGesture(g.id);
-                          }}
-                          className={`truncate rounded-lg border px-1.5 py-1 text-left text-[9.5px] font-bold transition-colors ${
-                            active
-                              ? "border-[#38BDF8] bg-[#2563EB] text-white"
-                              : "border-[#1E3460] bg-[#132347]/80 text-slate-200 hover:border-[#38BDF8]/70 hover:text-[#38BDF8]"
-                          }`}
-                        >
-                          {g.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                  <button
-                    type="button"
-                    data-testid="makima-demo-all-gestures-btn"
-                    onClick={handleToggleDemoGestures}
-                    className={`w-full rounded-lg border px-2 py-1.5 text-[10px] font-extrabold transition-colors ${
-                      demoGestureIndex !== null
-                        ? "border-amber-400 bg-amber-500/25 text-amber-200"
-                        : "border-[#38BDF8]/50 bg-[#2563EB] text-white hover:opacity-90"
-                    }`}
-                  >
-                    {demoGestureIndex !== null
-                      ? `Stop Demo (${demoGestureIndex + 1}/${KINETIC_GESTURE_LIST.length})`
-                      : "Demo Semua Gestur (18)"}
-                  </button>
-                </div>
-              )}
-            </motion.div>
-          )}
-        </AnimatePresence>
-
-        {/* Mini Hover Control Pill — clamped strictly >=12px from BOTH left & right viewport edges */}
+        {/* Minimalist 3-Control Hover Pill (Ngobrol, Suara, Lipat — never clutters screen!) */}
         <AnimatePresence>
           {showControls && (
             <motion.div
@@ -2169,14 +2192,14 @@ export function Makima2DStage({
               initial={{ opacity: 0, y: 6, scale: 0.94 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 4, scale: 0.94 }}
-              transition={{ duration: reducedMotion ? 0 : 0.16 }}
+              transition={{ duration: reducedMotion ? 0 : 0.14 }}
               onMouseEnter={handleEnterHover}
               onMouseLeave={handleLeaveHover}
               style={{
                 left: pillOffsetX,
                 maxWidth: maxPillWidth,
               }}
-              className="pointer-events-auto absolute -bottom-2 z-50 flex flex-wrap sm:flex-nowrap items-center justify-center gap-1 sm:whitespace-nowrap rounded-2xl sm:rounded-full border border-[#38BDF8]/45 bg-[#0C1730]/95 px-2 py-1 shadow-xl shadow-blue-950/85 backdrop-blur-md"
+              className="pointer-events-auto absolute -bottom-2 z-50 flex items-center justify-center gap-1 whitespace-nowrap rounded-full border border-[var(--border-strong)] bg-[var(--surface-panel)]/95 px-2 py-1 shadow-xl backdrop-blur-md"
               onClick={(e) => e.stopPropagation()}
             >
               <button
@@ -2186,102 +2209,10 @@ export function Makima2DStage({
                   playTick();
                   setChatOpen(!chatOpen);
                 }}
-                className="inline-flex items-center gap-1 rounded-full bg-[#2563EB] px-2 py-0.5 text-[10px] font-extrabold text-white transition-opacity hover:opacity-90"
+                className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-bg)] px-2.5 py-0.5 text-[10px] font-semibold text-[var(--accent-fg)] transition-opacity hover:opacity-90"
               >
-                <MessageSquare className="h-2.5 w-2.5" />
+                <MessageSquare className="h-2.5 w-2.5" aria-hidden="true" />
                 <span>{chatOpen ? "Tutup" : "Ngobrol"}</span>
-              </button>
-
-              <button
-                type="button"
-                data-testid="makima-pose-picker-btn"
-                onClick={() => {
-                  playTick();
-                  setPoseMenuOpen((prev) => !prev);
-                }}
-                title={`Pilih pose uji (${VISUAL_POSE_LABELS[activeVisualPose]})`}
-                className={`rounded-full border px-2 py-0.5 text-[10px] font-bold transition-colors ${
-                  poseMenuOpen
-                    ? "border-[#38BDF8] bg-[#2563EB] text-white"
-                    : "border-[#1E3460] bg-[#132347] text-[#38BDF8] hover:border-[#38BDF8]"
-                }`}
-              >
-                Pose
-              </button>
-
-              {/* Direct Quick Resize (- / % / +) */}
-              <div
-                data-testid="makima-scale-controls"
-                className="inline-flex items-center rounded-full border border-[#1E3460] bg-[#132347] px-0.5 py-0.5"
-              >
-                <button
-                  type="button"
-                  data-testid="makima-scale-down-btn"
-                  disabled={scalePercent <= 55}
-                  onClick={() => {
-                    playTick();
-                    setScalePercent(scalePercent - 10);
-                  }}
-                  aria-label="Perkecil karakter"
-                  title="Perkecil karakter"
-                  className="rounded-full p-0.5 text-slate-200 hover:bg-white/10 hover:text-[#38BDF8] disabled:opacity-35"
-                >
-                  <Minus className="h-2.5 w-2.5" />
-                </button>
-                <button
-                  type="button"
-                  data-testid="makima-scale-reset-btn"
-                  onClick={() => {
-                    playTick();
-                    setScalePercent(100);
-                  }}
-                  title="Klik untuk reset ukuran ke 100%"
-                  className="px-1 font-mono text-[9px] font-bold text-[#38BDF8] hover:text-white"
-                >
-                  {scalePercent}%
-                </button>
-                <button
-                  type="button"
-                  data-testid="makima-scale-up-btn"
-                  disabled={scalePercent >= 165}
-                  onClick={() => {
-                    playTick();
-                    setScalePercent(scalePercent + 10);
-                  }}
-                  aria-label="Perbesar karakter"
-                  title="Perbesar karakter"
-                  className="rounded-full p-0.5 text-slate-200 hover:bg-white/10 hover:text-[#38BDF8] disabled:opacity-35"
-                >
-                  <Plus className="h-2.5 w-2.5" />
-                </button>
-              </div>
-
-              <button
-                type="button"
-                data-testid="makima-test-blink-btn"
-                onClick={() => {
-                  playTick();
-                  triggerTestBlink();
-                }}
-                title="Uji Kedip 3-Tahap"
-                className="inline-flex items-center gap-0.5 rounded-full border border-[#1E3460] bg-[#132347] px-1.5 py-0.5 text-[10px] font-bold text-slate-200 hover:border-[#38BDF8] hover:text-[#38BDF8]"
-              >
-                <Eye className="h-2.5 w-2.5" />
-                <span>Blink</span>
-              </button>
-
-              <button
-                type="button"
-                data-testid="makima-test-talk-btn"
-                onClick={handleToggleTestTalk}
-                title="Uji Lip-Sync 4 Viseme + Micro-Bounce"
-                className={`rounded-full border px-1.5 py-0.5 text-[10px] font-bold transition-colors ${
-                  testTalkActive
-                    ? "border-[#38BDF8] bg-[#38BDF8]/25 text-[#38BDF8]"
-                    : "border-[#1E3460] bg-[#132347] text-slate-200 hover:border-[#38BDF8] hover:text-[#38BDF8]"
-                }`}
-              >
-                Talk
               </button>
 
               <button
@@ -2297,15 +2228,35 @@ export function Makima2DStage({
                 title={isMuted ? "Suara Makima Bisu" : "Bisukan Suara Makima"}
                 className={`rounded-full p-1 transition-colors ${
                   isMuted
-                    ? "text-slate-400 hover:text-white"
-                    : "text-[#38BDF8] hover:bg-white/10"
+                    ? "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    : "text-[var(--highlight)] hover:bg-[var(--surface-hover)]"
                 }`}
               >
                 {isMuted ? (
-                  <VolumeX className="h-3 w-3" />
+                  <VolumeX className="h-3 w-3" aria-hidden="true" />
                 ) : (
-                  <Volume2 className="h-3 w-3" />
+                  <Volume2 className="h-3 w-3" aria-hidden="true" />
                 )}
+              </button>
+
+              <button
+                type="button"
+                data-testid="makima-fullscreen-toggle-btn"
+                onClick={() => {
+                  playTick();
+                  setScalePercent(isNearFullScreen ? 100 : maxScalePct);
+                }}
+                aria-label={
+                  isNearFullScreen
+                    ? "Kembalikan ukuran normal Makima"
+                    : "Perbesar Makima penuh layar"
+                }
+                title={
+                  isNearFullScreen ? "Ukuran Normal (100%)" : "Penuh Layar"
+                }
+                className="rounded-full p-1 text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--highlight)]"
+              >
+                <Maximize2 className="h-3 w-3" aria-hidden="true" />
               </button>
 
               <button
@@ -2316,10 +2267,10 @@ export function Makima2DStage({
                   setMinimized(true);
                 }}
                 aria-label="Kecilkan Makima"
-                title="Mini"
-                className="rounded-full p-1 text-slate-400 hover:bg-white/10 hover:text-white"
+                title="Lipat ke sudut"
+                className="rounded-full p-1 text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
               >
-                <Minimize2 className="h-3 w-3" />
+                <Minimize2 className="h-3 w-3" aria-hidden="true" />
               </button>
             </motion.div>
           )}

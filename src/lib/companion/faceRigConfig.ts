@@ -41,6 +41,12 @@ export interface MouthRigBox {
    * shaping the procedural upper lip arch when speaking.
    */
   smileBias: number;
+  /**
+   * Optional independent mouth tilt angle (degrees, + = right corner higher).
+   * Needed for 3/4 profile poses like `side` where eye perspective tilts negatively (-6.4°)
+   * while the drawn smile tilts gently upward (+6.9°). Falls back to `PoseFaceRig.tiltDeg`.
+   */
+  mouthTiltDeg?: number;
 }
 
 export interface PoseFaceRig {
@@ -279,7 +285,8 @@ export const FACE_RIG_CONFIG: Record<VisualPoseId, PoseFaceRig> = {
     jawDropScale: 1.0,
   },
   side: {
-    // Pixel-calibrated 3/4 left-facing profile: L=(330.1, 239.9), R=(395.5, 247.2), mouth=(354.2, 353.1)
+    // Pixel-calibrated 3/4 left-facing profile on 836x1344:
+    // L_eye=(330.1, 239.9), R_eye=(395.5, 247.2), drawn smile line x=343..385 y=339..345 -> center=(364, 342)
     leftEye: {
       cx: 0.3949,
       cy: 0.8215,
@@ -295,14 +302,15 @@ export const FACE_RIG_CONFIG: Record<VisualPoseId, PoseFaceRig> = {
       enabled: true,
     },
     mouth: {
-      cx: 0.4275,
-      cy: 0.7362,
-      rx: 0.022,
-      ry: 0.0108,
+      cx: 0.4354,
+      cy: 0.7455,
+      rx: 0.0225,
+      ry: 0.0112,
       enabled: true,
-      guardMinX: 0.365,
-      eraseWidthScale: 1.95,
+      guardMinX: 0.382,
+      eraseWidthScale: 1.78,
       smileBias: 0.28,
+      mouthTiltDeg: 6.9,
     },
     hasNativeBlink: false,
     hasNativeTalk: false,

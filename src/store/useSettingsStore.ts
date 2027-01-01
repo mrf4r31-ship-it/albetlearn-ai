@@ -21,13 +21,18 @@ export type PresetId =
   | "hafalan_kilat"
   | "kustom";
 
-export type QuizFormatSetting = "pilihan_ganda" | "esai" | "campuran";
+export type QuizFormatSetting =
+  | "pilihan_ganda"
+  | "benar_salah"
+  | "esai"
+  | "studi_kasus"
+  | "campuran";
 export type TutorStyle = "socratic" | "langsung" | "analogi";
 export type QuizOrder = "interleaved" | "berurutan";
 export type FeedbackTiming = "instan" | "akhir_sesi";
 export type FeynmanVoiceLang = "id-ID" | "en-US";
 export type RubricStrictness = "longgar" | "standar" | "ketat";
-export type ThemeMode = "dark" | "light" | "system" | "amoled";
+export type ThemeMode = "obsidian" | "dark" | "light" | "system" | "amoled";
 export type TextSize = "sm" | "md" | "lg";
 export type DailyGoalMinutes = 5 | 15 | 30;
 
@@ -185,7 +190,7 @@ export interface PresetDefinition {
 }
 
 export const DEFAULT_APPEARANCE: AppearanceSettings = {
-  theme: "dark",
+  theme: "obsidian",
   textSize: "md",
   dailyGoalMinutes: 15,
   zenMode: false,
@@ -634,9 +639,11 @@ export const useSettingsStore = create<SettingsStoreState>()(
                 id: now.getTime() + Math.floor(Math.random() * 1000) + 7,
                 amount: bonusXp,
                 reason: "Daily Quests 3/3 (+1 Streak Freeze)",
-                leveledUp: nextLevel > state.gamification.level,
+                leveledUp:
+                  nextLevel > state.gamification.level ||
+                  Boolean(state.lastXpEvent?.leveledUp),
                 questReward: true,
-                rankedUpTo,
+                rankedUpTo: rankedUpTo ?? state.lastXpEvent?.rankedUpTo,
               },
             };
           }
@@ -757,7 +764,7 @@ export const useSettingsStore = create<SettingsStoreState>()(
           ...(persisted.session ?? {}),
           quizQuestionCount:
             typeof persisted.session?.quizQuestionCount === "number"
-              ? Math.max(3, Math.min(30, Math.round(persisted.session.quizQuestionCount)))
+              ? Math.max(3, Math.min(100, Math.round(persisted.session.quizQuestionCount)))
               : legacyQuizCount ?? currentState.session.quizQuestionCount,
         };
 

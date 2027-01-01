@@ -590,22 +590,22 @@ export function GuidedLessonView({
   return (
     <div data-testid="guided-lesson-view" className="space-y-4">
       {/* Stepper Strip: Linear Path Through Prerequisites */}
-      <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-3.5 sm:p-4 space-y-3">
+      <div className="bento-card p-3.5 sm:p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <span className="rounded-lg bg-[#2563EB]/20 px-2 py-0.5 font-mono text-[10px] font-extrabold uppercase tracking-wider text-[#38BDF8]">
-              Langkah {activeIndex + 1} / {orderedNodes.length}
+            <span className="rounded-lg bg-[var(--accent-soft)] px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wider text-[var(--highlight)]">
+              Pos {activeIndex + 1} / {orderedNodes.length}
             </span>
-            <span className="text-xs font-semibold text-[var(--text-secondary)]">
-              Urutan Prasyarat Otomatis
+            <span className="text-xs font-medium text-[var(--text-muted)]">
+              Alur Prasyarat Terstruktur
             </span>
           </div>
-          <span className="font-mono text-[11px] font-bold text-[var(--text-muted)]">
-            ~2 mnt / konsep
+          <span className="font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
+            {orderedNodes.filter((n) => n.masteryScore >= cognitive.bktThreshold && !n.hasMisconception).length}/{orderedNodes.length} dikuasai
           </span>
         </div>
 
-        <div className="albet-no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-1">
+        <div className="albet-no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5">
           {orderedNodes.map((n, idx) => {
             const m = nodeMetaMap.get(n.id);
             const isCurrent = n.id === activeNode.id;
@@ -618,25 +618,25 @@ export function GuidedLessonView({
                   playTick();
                   setCurrentNodeId(n.id);
                 }}
-                className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-bold transition-all ${
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
                   isCurrent
-                    ? "border-[#38BDF8] bg-[#2563EB]/20 text-[var(--text-primary)] shadow-[0_0_12px_rgba(56,189,248,0.22)]"
+                    ? "border-[var(--accent-bg)] bg-[var(--accent-soft)] text-[var(--text-primary)]"
                     : status === "mastered"
-                      ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-300 hover:border-emerald-400"
+                      ? "border-[var(--status-ok)]/40 bg-[var(--status-ok-soft)] text-[var(--status-ok)]"
                       : status === "misconception"
-                        ? "border-rose-500/45 bg-rose-500/10 text-rose-300 hover:border-rose-400"
+                        ? "border-[var(--status-danger)]/45 bg-[var(--status-danger-soft)] text-[var(--status-danger)]"
                         : status === "locked"
-                          ? "border-[var(--border-subtle)] bg-[var(--surface-bg)] text-[var(--text-muted)] opacity-75"
-                          : "border-[var(--border-subtle)] bg-[var(--surface-bg)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]"
+                          ? "border-[var(--border-subtle)] bg-[var(--surface-bg)] text-[var(--text-muted)] opacity-65"
+                          : "border-[var(--border-subtle)] bg-[var(--surface-elevated)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]"
                 }`}
               >
                 <span className="font-mono text-[10px]">
                   {status === "mastered" ? (
-                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+                    <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
                   ) : status === "misconception" ? (
-                    <AlertTriangle className="h-3.5 w-3.5 text-rose-400" />
+                    <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
                   ) : status === "locked" ? (
-                    <Lock className="h-3 w-3" />
+                    <Lock className="h-3 w-3" aria-hidden="true" />
                   ) : (
                     `${idx + 1}.`
                   )}
@@ -649,7 +649,33 @@ export function GuidedLessonView({
       </div>
 
       {/* Main Guided Lesson Card */}
-      <article className="rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-panel)] p-5 sm:p-6 space-y-5">
+      <article className="bento-card rpg-frame p-5 sm:p-6 space-y-5">
+        {/* 3-Phase Structured Mini Stepper */}
+        <div className="flex flex-wrap items-center gap-2 font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
+          <span className="inline-flex items-center gap-1 rounded-md bg-[var(--accent-soft)] px-2 py-0.5 font-semibold text-[var(--highlight)]">
+            1. Pahami Inti
+          </span>
+          <span aria-hidden="true">→</span>
+          <span
+            className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-semibold ${
+              isNodePassed
+                ? "bg-[var(--status-ok-soft)] text-[var(--status-ok)]"
+                : "bg-[var(--surface-elevated)] text-[var(--text-secondary)]"
+            }`}
+          >
+            2. Cek Paham
+          </span>
+          <span aria-hidden="true">→</span>
+          <span
+            className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-semibold ${
+              personalNote.trim()
+                ? "bg-[var(--status-ok-soft)] text-[var(--status-ok)]"
+                : "bg-[var(--surface-elevated)] text-[var(--text-secondary)]"
+            }`}
+          >
+            3. Catat &amp; Kuasai
+          </span>
+        </div>
         {/* Concept Header */}
         <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--divider-subtle)] pb-4">
           <div className="min-w-0 flex-1 space-y-1.5">
@@ -814,25 +840,25 @@ export function GuidedLessonView({
         {/* STEP 2: Inline Active Check-in (Quiz MCQ / Flashcard / Self-Recall) */}
         <section
           data-testid="guided-active-check"
-          className="rounded-2xl border border-[#38BDF8]/35 bg-gradient-to-br from-[#0C1730] via-[#101F40] to-[#0C1730] p-4 sm:p-5 space-y-3.5"
+          className="rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] p-4 sm:p-5 space-y-3.5"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <span className="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-[#2563EB]/25 font-mono text-xs font-black text-[#38BDF8]">
+              <span className="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-[var(--accent-soft)] font-mono text-xs font-bold text-[var(--highlight)]">
                 2
               </span>
               <div>
-                <h3 className="text-xs font-extrabold uppercase tracking-wider text-[var(--text-primary)]">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--text-primary)]">
                   Cek Paham Aktif
                 </h3>
-                <p className="text-[11px] text-[var(--text-secondary)]">
-                  Uji langsung sebelum lanjut agar materi benar-benar menempel.
+                <p className="text-[11px] text-[var(--text-muted)]">
+                  Uji langsung sebelum lanjut ke pos berikutnya.
                 </p>
               </div>
             </div>
             {isNodePassed && (
-              <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-0.5 font-mono text-[10px] font-bold text-emerald-300">
-                <CheckCircle2 className="h-3 w-3" />
+              <span className="inline-flex items-center gap-1 rounded-full border border-[var(--status-ok)]/40 bg-[var(--status-ok-soft)] px-2.5 py-0.5 font-mono text-[10px] font-bold text-[var(--status-ok)]">
+                <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
                 <span>Teruji</span>
               </span>
             )}
@@ -1106,17 +1132,17 @@ export function GuidedLessonView({
               data-testid="guided-complete-next-btn"
               disabled={!activeMeta.unlocked || completing}
               onClick={() => void handleCompleteAndNext()}
-              className="game-btn-primary inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-extrabold disabled:opacity-40"
+              className="btn-primary min-h-[40px] px-4 text-xs"
             >
               {cognitive.fireEnabled && (
-                <Flame className="h-3.5 w-3.5 text-amber-300" />
+                <Flame className="h-3.5 w-3.5 text-[var(--status-warn)]" aria-hidden="true" />
               )}
               <span>
                 {activeIndex + 1 < orderedNodes.length
-                  ? "Paham & Lanjut Konsep Berikutnya"
-                  : "Tandai Konsep Terakhir Selesai"}
+                  ? "Kuasai & Lanjut Pos Berikutnya"
+                  : "Tandai Pos Terakhir Selesai"}
               </span>
-              <ArrowRight className="h-3.5 w-3.5" />
+              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
           </div>
         </div>
@@ -1124,18 +1150,17 @@ export function GuidedLessonView({
 
       {/* Completion Celebration Banner when all concepts mastered */}
       {allMastered && onStartBossFight && (
-        <div className="flex flex-col gap-3 rounded-2xl border border-amber-400/50 bg-gradient-to-r from-amber-500/15 via-[#132347] to-[#0C1730] p-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="bento-card rpg-frame flex flex-col gap-3 border-[var(--status-warn)]/50 p-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-3">
-            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-400/20 text-amber-300">
-              <Crown className="h-5 w-5" />
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--status-warn-soft)] text-[var(--status-warn)]">
+              <Crown className="h-5 w-5" aria-hidden="true" />
             </span>
             <div>
-              <div className="text-sm font-extrabold text-[var(--text-primary)]">
-                Semua {orderedNodes.length} Konsep Telah Dikuasai!
+              <div className="text-sm font-bold text-[var(--text-primary)]">
+                Semua {orderedNodes.length} Pos Dikuasai!
               </div>
-              <p className="text-xs text-[var(--text-secondary)]">
-                Uji ketahanan ingatanmu sekarang di Arena Boss Bab untuk raih Rank
-                S &amp; bonus XP.
+              <p className="text-xs text-[var(--text-muted)]">
+                Uji ketahanan ingatanmu di Arena Boss Bab.
               </p>
             </div>
           </div>
@@ -1145,9 +1170,9 @@ export function GuidedLessonView({
               playTick();
               onStartBossFight();
             }}
-            className="game-btn-amber inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-extrabold"
+            className="btn-primary min-h-[40px] shrink-0 text-xs"
           >
-            <Swords className="h-4 w-4" />
+            <Swords className="h-4 w-4" aria-hidden="true" />
             <span>Tantang Boss Bab</span>
           </button>
         </div>

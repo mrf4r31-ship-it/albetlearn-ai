@@ -1,0 +1,582 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PRD UI/UX — AlbetLearn.ai (v2.9)</title>
+  <style>
+    :root {
+      --navy-950: #060d1f;
+      --navy-900: #0c1730;
+      --navy-800: #132347;
+      --blue-600: #2563eb;
+      --sky-500: #0284c7;
+      --sky-400: #38bdf8;
+      --slate-900: #0b1733;
+      --slate-700: #334a75;
+      --slate-500: #475d87;
+      --border: #d7e2f4;
+      --bg-page: #f4f8ff;
+      --bg-card: #ffffff;
+      --bg-soft: #edf3fe;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+      background: var(--bg-page);
+      color: var(--slate-900);
+      line-height: 1.55;
+      font-size: 14px;
+    }
+
+    .toolbar {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 24px;
+      background: var(--navy-950);
+      color: #f1f5f9;
+      border-bottom: 1px solid rgba(56, 189, 248, 0.25);
+    }
+
+    .toolbar-title {
+      font-weight: 800;
+      font-size: 14px;
+      letter-spacing: -0.01em;
+    }
+
+    .toolbar-title span {
+      color: var(--sky-400);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11px;
+      margin-left: 8px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: rgba(56, 189, 248, 0.14);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+    }
+
+    .btn-print {
+      cursor: pointer;
+      border: none;
+      border-radius: 10px;
+      background: var(--blue-600);
+      color: #ffffff;
+      font-weight: 700;
+      font-size: 12px;
+      padding: 8px 14px;
+    }
+
+    .btn-print:hover {
+      background: #1d4ed8;
+    }
+
+    .container {
+      max-width: 960px;
+      margin: 24px auto 48px;
+      padding: 0 20px;
+    }
+
+    .hero {
+      background: linear-gradient(135deg, var(--navy-950) 0%, var(--navy-800) 100%);
+      color: #f8fafc;
+      border-radius: 20px;
+      padding: 28px 32px;
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      margin-bottom: 24px;
+    }
+
+    .hero-eyebrow {
+      display: inline-block;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--sky-400);
+      background: rgba(56, 189, 248, 0.14);
+      border: 1px solid rgba(56, 189, 248, 0.3);
+      padding: 4px 10px;
+      border-radius: 999px;
+      margin-bottom: 12px;
+    }
+
+    .hero h1 {
+      margin: 0 0 8px;
+      font-size: 28px;
+      line-height: 1.15;
+      letter-spacing: -0.02em;
+    }
+
+    .hero p {
+      margin: 0;
+      color: #cbd5e1;
+      max-width: 72ch;
+      font-size: 13.5px;
+    }
+
+    .hero strong {
+      color: #ffffff;
+    }
+
+    .hero code {
+      background: rgba(56, 189, 248, 0.16);
+      color: #7dd3fc;
+      border: 1px solid rgba(56, 189, 248, 0.28);
+    }
+
+    .meta-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+      margin-top: 18px;
+    }
+
+    .meta-chip {
+      background: rgba(12, 23, 48, 0.72);
+      border: 1px solid rgba(148, 163, 184, 0.22);
+      border-radius: 12px;
+      padding: 10px 12px;
+    }
+
+    .meta-chip .k {
+      font-size: 10px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: #94a3b8;
+      font-family: ui-monospace, monospace;
+    }
+
+    .meta-chip .v {
+      font-size: 12.5px;
+      font-weight: 700;
+      color: #f8fafc;
+      margin-top: 2px;
+    }
+
+    section.card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 22px 26px;
+      margin-bottom: 18px;
+      break-inside: avoid-page;
+    }
+
+    h2 {
+      margin: 0 0 12px;
+      font-size: 18px;
+      color: var(--slate-900);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      border-bottom: 2px solid var(--bg-soft);
+      padding-bottom: 8px;
+    }
+
+    h2 .num {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 24px;
+      height: 24px;
+      border-radius: 7px;
+      background: var(--blue-600);
+      color: #ffffff;
+      font-size: 12px;
+      font-family: ui-monospace, monospace;
+      font-weight: 800;
+    }
+
+    h3 {
+      margin: 16px 0 8px;
+      font-size: 14.5px;
+      color: var(--navy-800);
+    }
+
+    p { margin: 0 0 10px; color: var(--slate-700); }
+
+    ul, ol {
+      margin: 0 0 12px;
+      padding-left: 20px;
+      color: var(--slate-700);
+    }
+
+    li { margin-bottom: 5px; }
+
+    strong { color: var(--slate-900); }
+
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      background: var(--bg-soft);
+      color: #0f2a6b;
+      padding: 1px 6px;
+      border-radius: 5px;
+    }
+
+    pre {
+      margin: 8px 0 12px;
+      padding: 12px 14px;
+      border-radius: 12px;
+      background: var(--navy-950);
+      color: #e2e8f0;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11.5px;
+      overflow-x: auto;
+      line-height: 1.5;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 8px 0 12px;
+      font-size: 12.5px;
+    }
+
+    th, td {
+      border: 1px solid var(--border);
+      padding: 8px 10px;
+      text-align: left;
+      vertical-align: top;
+    }
+
+    th {
+      background: var(--bg-soft);
+      color: var(--slate-900);
+      font-weight: 700;
+    }
+
+    .swatch {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-family: ui-monospace, monospace;
+      font-size: 11.5px;
+      white-space: nowrap;
+    }
+
+    .dot {
+      display: inline-block;
+      width: 12px;
+      height: 12px;
+      border-radius: 3px;
+      border: 1px solid rgba(15, 23, 42, 0.25);
+      flex-shrink: 0;
+    }
+
+    .ia-flow {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 8px;
+      margin: 12px 0;
+    }
+
+    .ia-node {
+      background: var(--bg-soft);
+      border: 1px solid var(--border);
+      border-top: 3px solid var(--blue-600);
+      border-radius: 10px;
+      padding: 10px;
+    }
+
+    .ia-node .label {
+      font-weight: 800;
+      font-size: 12.5px;
+      color: var(--slate-900);
+    }
+
+    .ia-node .sub {
+      font-size: 11px;
+      color: var(--slate-500);
+      margin-top: 3px;
+    }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+    }
+
+    .box-soft {
+      background: var(--bg-soft);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px 14px;
+    }
+
+    .checklist {
+      list-style: none;
+      padding-left: 0;
+    }
+
+    .checklist li {
+      position: relative;
+      padding-left: 22px;
+    }
+
+    .checklist li::before {
+      content: "☐";
+      position: absolute;
+      left: 0;
+      top: 0;
+      color: var(--blue-600);
+      font-weight: 800;
+    }
+
+    .footer-note {
+      text-align: center;
+      font-size: 11.5px;
+      color: var(--slate-500);
+      margin-top: 20px;
+    }
+
+    h2, h3 {
+      break-after: avoid;
+      page-break-after: avoid;
+    }
+
+    @media (max-width: 720px) {
+      .meta-grid, .ia-flow, .grid-2 {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    @media print {
+      @page { size: A4; margin: 10mm; }
+      body { background: #ffffff; font-size: 10pt; }
+      .toolbar { display: none !important; }
+      .container { max-width: 100%; margin: 0; padding: 0; }
+      .meta-grid { grid-template-columns: repeat(4, minmax(0, 1fr)) !important; }
+      .ia-flow { grid-template-columns: repeat(5, minmax(0, 1fr)) !important; }
+      .grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+      .hero { padding: 20px 24px; margin-bottom: 14px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+      section.card { break-inside: auto; box-shadow: none; margin-bottom: 12px; padding: 14px 16px; }
+      tr, .ia-flow, .box-soft { break-inside: avoid; }
+      .dot, th, .num, pre, code { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <div class="toolbar-title">AlbetLearn.ai — PRD UI/UX <span>v2.9 · Ready to Export</span></div>
+    <button class="btn-print" onclick="window.print()">Download / Cetak PDF</button>
+  </div>
+
+  <div class="container">
+    <header class="hero">
+      <div class="hero-eyebrow">Product Requirements Document · UI/UX Design</div>
+      <h1>PRD UI/UX — AlbetLearn.ai (v2.9)</h1>
+      <p>
+        Panduan tunggal untuk merancang, mengaudit, memperbarui, dan memverifikasi antarmuka
+        <strong>AlbetLearn.ai</strong> (<em>Adaptive Offline-First AI Learning</em>) menggunakan sistem desain
+        <code>ui-ux-pro-max</code> dan verifikasi otomatis <code>e2e</code>.
+      </p>
+      <div class="meta-grid">
+        <div class="meta-chip"><div class="k">Identitas Visual</div><div class="v">Deep Navy · Study RPG</div></div>
+        <div class="meta-chip"><div class="k">Stack Utama</div><div class="v">Next.js 16 · Tailwind v4</div></div>
+        <div class="meta-chip"><div class="k">Standar A11y</div><div class="v">WCAG 2.2 AA (≥4.5:1)</div></div>
+        <div class="meta-chip"><div class="k">Verifikasi</div><div class="v">e2e (6/6 Automated)</div></div>
+      </div>
+    </header>
+
+    <section class="card">
+      <h2><span class="num">1</span> Visi Produk, Persona &amp; Prinsip UX</h2>
+      <p>
+        <strong>AlbetLearn.ai</strong> mengubah dokumen mentah (PDF, DOCX, TXT/MD, foto catatan, teks tempel)
+        menjadi sistem penguasaan aktif berbasis kognitif (Knowledge Graph FIRe, Active Recall FSRS, Kuis Adaptif BKT,
+        Feynman Voice, Cram H-1, Podcast AI, Blurting) dengan nuansa <strong>Clean Study RPG + AI-Native UI</strong>
+        yang tenang, cepat, zero-config, dan offline-first (IndexedDB <code>AlbetLearnDB</code>).
+      </p>
+
+      <h3>Target Persona Utama</h3>
+      <table>
+        <thead>
+          <tr><th>Persona</th><th>Konteks Penggunaan</th><th>Kebutuhan UX Utama</th><th>Hambatan yang Dihindari</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Mahasiswa Kebut Ujian (H-1)</strong></td>
+            <td>Belajar malam di laptop/HP, waktu sempit, materi ratusan halaman</td>
+            <td>Akses 1-klik ke ringkasan inti, Flashcard due, Mode H-1, Mode Zen (<code>Z</code>)</td>
+            <td>Navigasi berlapis, warna silau malam hari, loading tanpa feedback</td>
+          </tr>
+          <tr>
+            <td><strong>Pelajar Mastery Rutin</strong></td>
+            <td>Belajar harian 15–30 menit untuk jaga streak &amp; retensi</td>
+            <td>Peta prasyarat visual (<em>Skill Archipelago</em>), kesiapan %, XP/Rank/Daily Quests</td>
+            <td>Kehilangan arah konsep prioritas berikutnya</td>
+          </tr>
+          <tr>
+            <td><strong>Pembelajar Visual &amp; Auditori</strong></td>
+            <td>Commute atau butuh penjelasan ulang bahasa sederhana</td>
+            <td>Podcast AI 2 peran, Tutor AI kontekstual, Makima AI Studio, Mermaid &amp; LaTeX</td>
+            <td>Dinding teks tanpa hierarki, tombol audio kecil di mobile</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h3>5 Prinsip Desain Inti</h3>
+      <ol>
+        <li><strong>Clarity over Chrome:</strong> Maksimal 5 item navigasi utama dan maksimal 5 kontrol di top HUD.</li>
+        <li><strong>Focus-First Deep Navy:</strong> Kontras tinggi WCAG AA (≥4.5:1) pada tema Dark, AMOLED, dan Light Navy.</li>
+        <li><strong>Tactile RPG Motivation:</strong> Progres nyata (XP, Streak, Rank, Mastery %) tanpa mengganggu fokus baca.</li>
+        <li><strong>Immediate Feedback:</strong> Respon visual &lt;100ms pada press/loading/toast.</li>
+        <li><strong>Accessible &amp; Keyboard-First:</strong> Navigasi keyboard penuh (<code>Tab</code>, <code>Ctrl+K</code>, <code>Z</code>) &amp; nyaman sentuh mobile (≥44px).</li>
+      </ol>
+    </section>
+
+    <section class="card">
+      <h2><span class="num">2</span> Arsitektur Informasi &amp; Inventaris Layar</h2>
+      <p><strong>Alur Masuk:</strong> Landing Showcase (<code>/</code>) → <em>Onboarding Cepat 30 Detik</em> (first-run modal) → 5 Navigasi Utama Workspace:</p>
+
+      <div class="ia-flow">
+        <div class="ia-node"><div class="label">1. Beranda</div><div class="sub">FocusHome: Kartu due, Daily Quests, Rank, Stage Modul</div></div>
+        <div class="ia-node"><div class="label">2. Materi</div><div class="sub">Unggah &amp; Modul, Sumber Asli, Tempel Cepat</div></div>
+        <div class="ia-node"><div class="label">3. Belajar</div><div class="sub">Peta, Catatan, Flashcard, Kuis, Boss, Lainnya</div></div>
+        <div class="ia-node"><div class="label">4. Makima</div><div class="sub">Makima AI Studio: Chat, TTS, Avatar VRM/2D</div></div>
+        <div class="ia-node"><div class="label">5. Progres</div><div class="sub">Study Analytics: Retensi &amp; Topik Rawan Lupa</div></div>
+      </div>
+
+      <table>
+        <thead>
+          <tr><th>ID</th><th>Layar / Overlay</th><th>Komponen Utama</th><th>Fungsi Utama</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>S01</code></td><td>Landing Showcase</td><td><code>LandingShowcase.tsx</code>, <code>LiveWorkspacePreview.tsx</code></td><td>Hero, Bento demo interaktif (01–04), format input, FAQ, switcher tema, CTA Mulai / Demo</td></tr>
+          <tr><td><code>S02</code></td><td>Onboarding Cepat</td><td><code>QuickOnboardingModal.tsx</code></td><td>Preset tujuan belajar 1-klik (H-1, Mastery, Bahasa, IT) atau Lewati</td></tr>
+          <tr><td><code>S03</code></td><td>Beranda</td><td><code>FocusHome.tsx</code></td><td>Dashboard harian: kartu jatuh tempo, Daily Quests (+50 XP), Smart Continue, daftar modul</td></tr>
+          <tr><td><code>S04</code></td><td>Materi</td><td><code>UploadHub.tsx</code>, <code>SourceTab.tsx</code>, <code>QuickCaptureTab.tsx</code></td><td>Unggah PDF/DOCX/TXT/MD/Foto/Teks, cek teks sumber asli, quick capture ke kartu/kuis</td></tr>
+          <tr><td><code>S05</code></td><td>Belajar</td><td><code>ModeWorkspace.tsx</code> + <code>modes/*</code></td><td>Peta Konsep, Catatan (Cornell/Mermaid/PDF), Flashcard FSRS, Kuis/Boss, Podcast, Blurting, Feynman, Mode H-1, Ringkasan, Tutor AI</td></tr>
+          <tr><td><code>S06</code></td><td>Makima AI Studio</td><td><code>MakimaAiStudio.tsx</code></td><td>Studio pendamping AI, kontrol suara TTS, pose/ekspresi, sesi chat kontekstual</td></tr>
+          <tr><td><code>S07</code></td><td>Progres</td><td><code>StudyAnalytics.tsx</code></td><td>Analitik retensi, Topik Rawan Lupa, kalibrasi keyakinan, latihan tertarget</td></tr>
+          <tr><td><code>M01</code></td><td>Settings Studio</td><td><code>SettingsStudio.tsx</code></td><td>Slide-over auto-save 4 tab: Umum, Belajar, Makima, Lanjutan (BKT/FSRS/FIRe/Backup JSON)</td></tr>
+          <tr><td><code>M02</code></td><td>Command Palette</td><td><code>CommandPaletteModal.tsx</code></td><td>Lompat cepat (<code>Ctrl+K</code>) ke modul, konsep, mode belajar, Boss/Blitz, Zen Mode</td></tr>
+          <tr><td><code>M03</code></td><td>Rank &amp; Timer</td><td><code>RankLadderModal.tsx</code>, <code>PomodoroPill.tsx</code>, <code>XpToast.tsx</code></td><td>Liga/divisi, streak freeze, Pomodoro 25:00, notifikasi XP</td></tr>
+          <tr><td><code>M04</code></td><td>Auth &amp; Akun</td><td><code>AuthModal.tsx</code>, <code>AccountMenu.tsx</code></td><td>Mode Tamu / Login Google &amp; Email, status AI Cloud, toggle Zen, kembali ke Landing</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section class="card">
+      <h2><span class="num">3</span> Alur Pengguna Inti (Core User Journeys)</h2>
+      <div class="grid-2">
+        <div class="box-soft">
+          <h3>Journey A — Pengunjung Baru (&lt; 30 Detik)</h3>
+          <ol>
+            <li>Buka Landing Showcase (<code>/</code>) → klik <strong>Coba Modul Demo Instan</strong> atau <strong>Mulai Belajar Gratis</strong>.</li>
+            <li>Pilih preset di <strong>Onboarding Cepat</strong> atau klik <strong>Lewati</strong>.</li>
+            <li>Masuk ke <strong>Belajar → Peta Konsep</strong> (Demo) atau <strong>Beranda</strong> (Mulai Gratis) dengan panduan langkah berikutnya.</li>
+          </ol>
+        </div>
+        <div class="box-soft">
+          <h3>Journey B — Unggah Materi → Penguasaan</h3>
+          <ol>
+            <li>Buka <strong>Materi → Unggah &amp; Modul</strong> → unggah PDF/DOCX/Foto/Teks.</li>
+            <li>AI/Smart Engine memecah materi menjadi Peta Konsep, Catatan, Flashcard FSRS, dan Kuis.</li>
+            <li>Belajar terarah di tab <strong>Belajar</strong> + bantuan <strong>Tutor AI</strong> tanpa pindah halaman.</li>
+          </ol>
+        </div>
+      </div>
+      <div class="box-soft" style="margin-top: 12px;">
+        <h3>Journey C — Sesi Fokus &amp; Kebut Ujian H-1</h3>
+        <p style="margin:0;">Tekan <code>Z</code> (Mode Zen) → aktifkan <strong>Pomodoro</strong> di top HUD → jalankan sesi <strong>Flashcard</strong> / <strong>Mode H-1</strong> / <strong>Blurting</strong> → keluar lewat pil melayang <strong>Keluar Zen (Z)</strong>.</p>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2><span class="num">4</span> Sistem Desain &amp; Token Warna (WCAG AA)</h2>
+      <table>
+        <thead>
+          <tr><th>Peran</th><th>CSS Variable</th><th>Deep Navy (<code>dark</code>)</th><th>AMOLED (<code>amoled</code>)</th><th>Light Navy (<code>light</code>)</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Latar Utama</td><td><code>--surface-bg</code></td><td><span class="swatch"><i class="dot" style="background:#060d1f"></i>#060d1f</span></td><td><span class="swatch"><i class="dot" style="background:#020612"></i>#020612</span></td><td><span class="swatch"><i class="dot" style="background:#f4f8ff"></i>#f4f8ff</span></td></tr>
+          <tr><td>Panel / Kartu</td><td><code>--surface-panel</code></td><td><span class="swatch"><i class="dot" style="background:#0c1730"></i>#0c1730</span></td><td><span class="swatch"><i class="dot" style="background:#070e20"></i>#070e20</span></td><td><span class="swatch"><i class="dot" style="background:#ffffff"></i>#ffffff</span></td></tr>
+          <tr><td>Elevated Surface</td><td><code>--surface-elevated</code></td><td><span class="swatch"><i class="dot" style="background:#132347"></i>#132347</span></td><td><span class="swatch"><i class="dot" style="background:#0d1936"></i>#0d1936</span></td><td><span class="swatch"><i class="dot" style="background:#edf3fe"></i>#edf3fe</span></td></tr>
+          <tr><td>Teks Utama</td><td><code>--text-primary</code></td><td><span class="swatch"><i class="dot" style="background:#f1f5f9"></i>#f1f5f9</span></td><td><span class="swatch"><i class="dot" style="background:#f8fafc"></i>#f8fafc</span></td><td><span class="swatch"><i class="dot" style="background:#0b1733"></i>#0b1733</span></td></tr>
+          <tr><td>Teks Sekunder</td><td><code>--text-secondary</code></td><td><span class="swatch"><i class="dot" style="background:#cbd5e1"></i>#cbd5e1</span></td><td><span class="swatch"><i class="dot" style="background:#cbd5e1"></i>#cbd5e1</span></td><td><span class="swatch"><i class="dot" style="background:#334a75"></i>#334a75</span></td></tr>
+          <tr><td>Teks Muted</td><td><code>--text-muted</code></td><td><span class="swatch"><i class="dot" style="background:#94a3b8"></i>#94a3b8</span></td><td><span class="swatch"><i class="dot" style="background:#94a3b8"></i>#94a3b8</span></td><td><span class="swatch"><i class="dot" style="background:#475d87"></i>#475d87</span></td></tr>
+          <tr><td>Primary CTA</td><td><code>--accent-bg</code></td><td><span class="swatch"><i class="dot" style="background:#2563eb"></i>#2563eb</span></td><td><span class="swatch"><i class="dot" style="background:#2563eb"></i>#2563eb</span></td><td><span class="swatch"><i class="dot" style="background:#2563eb"></i>#2563eb</span></td></tr>
+          <tr><td>Highlight / Cyan</td><td><code>--highlight</code></td><td><span class="swatch"><i class="dot" style="background:#38bdf8"></i>#38bdf8</span></td><td><span class="swatch"><i class="dot" style="background:#38bdf8"></i>#38bdf8</span></td><td><span class="swatch"><i class="dot" style="background:#0284c7"></i>#0284c7</span></td></tr>
+          <tr><td>Focus Ring</td><td><code>--focus-ring</code></td><td><span class="swatch"><i class="dot" style="background:#38bdf8"></i>#38bdf8</span></td><td><span class="swatch"><i class="dot" style="background:#38bdf8"></i>#38bdf8</span></td><td><span class="swatch"><i class="dot" style="background:#2563eb"></i>#2563eb</span></td></tr>
+          <tr><td>Status OK</td><td><code>--status-ok</code></td><td><span class="swatch"><i class="dot" style="background:#22c55e"></i>#22c55e</span></td><td><span class="swatch"><i class="dot" style="background:#4ade80"></i>#4ade80</span></td><td><span class="swatch"><i class="dot" style="background:#15803d"></i>#15803d</span></td></tr>
+          <tr><td>Status Warn</td><td><code>--status-warn</code></td><td><span class="swatch"><i class="dot" style="background:#f59e0b"></i>#f59e0b</span></td><td><span class="swatch"><i class="dot" style="background:#fbbf24"></i>#fbbf24</span></td><td><span class="swatch"><i class="dot" style="background:#b45309"></i>#b45309</span></td></tr>
+          <tr><td>Status Danger</td><td><code>--status-danger</code></td><td><span class="swatch"><i class="dot" style="background:#ef4444"></i>#ef4444</span></td><td><span class="swatch"><i class="dot" style="background:#f87171"></i>#f87171</span></td><td><span class="swatch"><i class="dot" style="background:#dc2626"></i>#dc2626</span></td></tr>
+        </tbody>
+      </table>
+
+      <ul>
+        <li><strong>Tipografi:</strong> Sans-serif <code>Inter</code> / System UI; <code>font-mono</code> + <code>tabular-nums</code> untuk XP, Streak, Level, Timer, dan persentase; <code>text-wrap: balance</code> untuk <code>h1–h3</code>; skala <code>sm</code> (14px) / <code>md</code> (16px) / <code>lg</code> (18px).</li>
+        <li><strong>Kelas HUD (<code>src/app/globals.css</code>):</strong> <code>.game-hud-panel</code>, <code>.game-hero-banner</code>, <code>.game-stage-card</code>, <code>.game-tab-tray</code>, <code>.game-tab-active</code>, <code>.game-hud-pill</code>, <code>.game-btn-primary|cyan|amber|crimson|emerald</code>.</li>
+        <li><strong>Ikon:</strong> Eksklusif Lucide React (tanpa emoji sebagai ikon chrome UI).</li>
+      </ul>
+    </section>
+
+    <section class="card">
+      <h2><span class="num">5</span> Spesifikasi Layout, Responsivitas &amp; State Matrix</h2>
+      <table>
+        <thead>
+          <tr><th>Breakpoint</th><th>Lebar</th><th>Aturan Layout</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><strong>Mobile</strong></td><td><code>375px – 767px</code></td><td>1 kolom, Mobile Bottom Nav 5 item (<code>min-h-[46px]</code> + safe-area), konten <code>pb-20</code>, bebas horizontal scroll</td></tr>
+          <tr><td><strong>Tablet</strong></td><td><code>768px – 1023px</code></td><td>Sidebar desktop <code>232px</code> muncul, grid kartu 2 kolom, tombol Cari icon-only</td></tr>
+          <tr><td><strong>Laptop</strong></td><td><code>1024px – 1279px</code></td><td>Sidebar <code>232px</code> + Top HUD <code>h-14</code> (maks. 5 kontrol kanan), Bento grid penuh</td></tr>
+          <tr><td><strong>Desktop</strong></td><td><code>1280px – 1440px+</code></td><td>Label Cari + shortcut <code>Ctrl K</code> tampil di Top HUD, container <code>max-w-5xl / 6xl</code></td></tr>
+        </tbody>
+      </table>
+
+      <h3>Matriks 6 State Wajib Komponen</h3>
+      <table>
+        <thead>
+          <tr><th>State</th><th>Ketentuan Desain</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><strong>Empty State</strong></td><td>Pesan jelas + 1 CTA primer (contoh: <em>Muat Modul Demo</em> / <em>Unggah Materi</em>)</td></tr>
+          <tr><td><strong>Loading / Async</strong></td><td>Tombol <code>disabled</code> + teks progres atau skeleton dengan tinggi tetap (CLS &lt; 0.1)</td></tr>
+          <tr><td><strong>Error / Offline</strong></td><td>Alert dengan ikon <code>AlertCircle</code> + jalur pemulihan (<em>Coba Lagi</em> / <em>Smart Engine Lokal</em>)</td></tr>
+          <tr><td><strong>Hover &amp; Active</strong></td><td>Transisi 120–200ms, <code>cursor: pointer</code>, efek tekan taktil, tidak bergantung hover saja</td></tr>
+          <tr><td><strong>Focus (Keyboard)</strong></td><td>Ring <code>:focus-visible</code> 2px <code>--focus-ring</code> offset 2px + <code>scroll-margin-top: 5rem</code></td></tr>
+          <tr><td><strong>Reduced Motion</strong></td><td>Hormati OS <code>prefers-reduced-motion: reduce</code> dan toggle <code>data-reduced-motion="true"</code></td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section class="card">
+      <h2><span class="num">6</span> Checklist Aksesibilitas &amp; Alur Kerja Skill</h2>
+      <ul class="checklist">
+        <li>Tautan skip <strong>Lewati ke konten utama</strong> mengarah ke <code>&lt;main id="main-content"&gt;</code>.</li>
+        <li>Kontras teks ≥ 4.5:1 di tema Deep Navy, AMOLED, dan Light Navy.</li>
+        <li>Semua tombol ikon punya <code>aria-label</code>; ikon dekoratif punya <code>aria-hidden="true"</code>.</li>
+        <li><code>aria-current="page"</code> pada nav aktif; <code>aria-expanded</code> &amp; <code>aria-controls</code> pada akordeon; <code>aria-selected</code> pada tab.</li>
+        <li><code>touch-action: manipulation</code>, target sentuh mobile ≥ 44×44px, jarak antar target ≥ 8px.</li>
+        <li>Pintasan keyboard: <code>Ctrl/Cmd+K</code> (Cari), <code>Z</code> (Zen Mode), <code>Esc</code> (tutup modal), plus shortcut mode belajar.</li>
+      </ul>
+
+      <h3>Workflow Praktis (<code>ui-ux-pro-max</code> + <code>e2e</code>)</h3>
+      <pre># 1. Riset panduan UX / stack sebelum mendesain komponen
+python .agents/skills/ui-ux-pro-max/scripts/search.py "focus visible modal" --domain ux
+python .agents/skills/ui-ux-pro-max/scripts/search.py "layout performance" --stack nextjs
+
+# 2. Validasi TypeScript, Lint &amp; Production Build
+npx tsc --noEmit
+npm run lint
+npm run build
+
+# 3. Verifikasi interaksi UI nyata dengan e2e
+npx e2e doctor
+npm run test:e2e</pre>
+    </section>
+
+    <p class="footer-note">AlbetLearn.ai v2.9 · PRD UI/UX · Dibuat dengan ui-ux-pro-max &amp; terverifikasi e2e</p>
+  </div>
+</body>
+</html>

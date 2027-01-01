@@ -300,6 +300,12 @@ export function NotesTab({
         setQuickQuizIdx(0);
         setQuickQuizPicked(null);
         setQuickQuizDoneIds(new Set());
+        setUndoSnapshot(null);
+        setActiveSectionFilter(null);
+        setCornellHideBody(false);
+        setCornellRevealedRows({});
+        setConfirmRegen(false);
+        setSearchQuery("");
         if (savedNote && savedNote.content.trim().length > 0) {
           setContent(savedNote.content);
           draftContentRef.current = savedNote.content;
@@ -629,10 +635,10 @@ export function NotesTab({
                 type="button"
                 onClick={() => void handleCompleteNotesSession()}
                 disabled={xpClaimed}
-                className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-bold transition-colors ${
+                className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold transition-colors ${
                   xpClaimed
-                    ? "border border-emerald-500/40 bg-emerald-500/15 text-emerald-400"
-                    : "bg-[#2563EB] text-white hover:bg-[#1D4ED8]"
+                    ? "border border-[var(--status-ok)]/40 bg-[var(--status-ok-soft)] text-[var(--status-ok)]"
+                    : "bg-[var(--accent-bg)] text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
                 }`}
               >
                 <CheckCircle2 className="h-3.5 w-3.5" />
@@ -797,14 +803,16 @@ export function NotesTab({
               {onAskTutor && (
                 <button
                   type="button"
+                  aria-label="Ringkas catatan dengan AI"
+                  title="Ringkas catatan dengan AI"
                   onClick={() =>
                     onAskTutor(
                       `Buat ringkasan 5 baris dari catatan modul "${activeModule.title}" dan sebutkan 1 jebakan ujian utamanya.`
                     )
                   }
-                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-2.5 py-1 text-xs font-semibold text-[var(--highlight)] hover:border-[var(--highlight)]"
+                  className="inline-flex min-h-8 min-w-8 items-center justify-center gap-1 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-2.5 py-1.5 text-xs font-semibold text-[var(--highlight)] hover:border-[var(--highlight)]"
                 >
-                  <Sparkles className="h-3.5 w-3.5" />
+                  <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
                   <span className="hidden sm:inline">Ringkas AI</span>
                 </button>
               )}
@@ -980,7 +988,15 @@ export function NotesTab({
               value={content}
               onChange={(e) => handleContentChange(e.target.value)}
               onKeyDown={handleEditorKeyDown}
-              onBlur={() => void persistNote(content)}
+              onBlur={() => {
+                if (saveTimerRef.current) {
+                  window.clearTimeout(saveTimerRef.current);
+                  saveTimerRef.current = null;
+                }
+                if (content !== lastSavedContentRef.current) {
+                  void persistNote(content);
+                }
+              }}
               aria-label="Editor Catatan Modul"
               rows={20}
               className="min-h-[420px] w-full flex-1 resize-y rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] p-3.5 font-mono text-xs leading-relaxed text-[var(--text-primary)] focus:border-[var(--highlight)] focus:outline-none"
@@ -997,26 +1013,28 @@ export function NotesTab({
           >
             <article
               ref={articleRef}
-              className="albet-print-notes min-w-0 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-5 sm:p-7"
+              className="albet-print-notes bento-card rpg-frame min-w-0 p-5 sm:p-7"
             >
-              <div className="mb-4 flex items-center justify-between border-b border-[var(--border-subtle)]/70 pb-3">
-                <div>
-                  <div className="font-mono text-[10px] font-bold uppercase tracking-widest text-[var(--highlight)]">
-                    Catatan Terstruktur · Blok Teks untuk Aksi AI
+              <div className="mb-4 flex items-center justify-between border-b border-[var(--border-subtle)] pb-3">
+                <div className="min-w-0">
+                  <div className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--highlight)]">
+                    Catatan Terstruktur
                   </div>
-                  <div className="mt-0.5 text-xs text-[var(--text-secondary)]">
-                    Sumber: {activeModule.sourceName || activeModule.title}
+                  <div className="mt-0.5 truncate text-xs text-[var(--text-muted)]">
+                    {activeModule.sourceName || activeModule.title}
                   </div>
                 </div>
-                <span className="no-print rounded-md bg-[var(--surface-bg)] px-2 py-0.5 font-mono text-[10px] font-semibold text-[var(--text-secondary)]">
+                <span className="no-print shrink-0 rounded-md bg-[var(--surface-elevated)] px-2 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-[var(--text-secondary)]">
                   {parsedSections.length || nodes.length} sub-bab
                 </span>
               </div>
 
-              <RichContent
-                content={previewContent}
-                className="text-sm text-[var(--text-primary)]"
-              />
+              <div className="max-w-[70ch]">
+                <RichContent
+                  content={previewContent}
+                  className="text-sm leading-relaxed text-[var(--text-primary)]"
+                />
+              </div>
             </article>
           </SelectionActionBar>
         )}
@@ -1155,24 +1173,32 @@ export function NotesTab({
                       {/* Right Note Body Column */}
                       <div className="md:col-span-8 p-4 sm:p-5">
                         {isHidden ? (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setCornellRevealedRows((prev) => ({
-                                ...prev,
-                                [row.id]: true,
-                              }))
-                            }
-                            className="flex w-full flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-[var(--highlight)]/60 bg-[var(--surface-bg)] px-4 py-6 text-center transition-colors hover:bg-[var(--accent-soft)]"
-                          >
-                            <Eye className="h-4 w-4 text-[var(--highlight)]" />
-                            <span className="text-xs font-bold text-[var(--highlight)]">
-                              Isi disembunyikan untuk uji mandiri
-                            </span>
-                            <span className="text-[11px] text-[var(--text-muted)]">
-                              Ucapkan jawabanmu dulu, lalu klik untuk membuka
-                            </span>
-                          </button>
+                          <>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setCornellRevealedRows((prev) => ({
+                                  ...prev,
+                                  [row.id]: true,
+                                }))
+                              }
+                              className="no-print flex w-full flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-[var(--highlight)]/60 bg-[var(--surface-bg)] px-4 py-6 text-center transition-colors hover:bg-[var(--accent-soft)]"
+                            >
+                              <Eye className="h-4 w-4 text-[var(--highlight)]" />
+                              <span className="text-xs font-bold text-[var(--highlight)]">
+                                Isi disembunyikan untuk uji mandiri
+                              </span>
+                              <span className="text-[11px] text-[var(--text-muted)]">
+                                Ucapkan jawabanmu dulu, lalu klik untuk membuka
+                              </span>
+                            </button>
+                            <div className="hidden print:block">
+                              <RichContent
+                                content={row.body}
+                                className="text-sm text-[var(--text-primary)]"
+                              />
+                            </div>
+                          </>
                         ) : (
                           <RichContent
                             content={row.body}

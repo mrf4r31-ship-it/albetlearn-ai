@@ -125,12 +125,12 @@ export function PomodoroPill() {
         }}
         title={`Timer Fokus (${formatClock(secondsLeft)})`}
         aria-label="Timer Fokus Pomodoro"
-        className={`relative z-50 inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg border text-xs font-semibold transition-colors ${
+        className={`relative z-50 inline-flex h-[38px] shrink-0 items-center justify-center gap-1.5 rounded-xl border text-xs font-medium tabular-nums transition-colors ${
           running
             ? phase === "focus"
-              ? "border-[#38BDF8]/60 bg-[var(--accent-soft)] px-2 font-mono text-[11px] font-bold text-[var(--highlight)]"
-              : "border-[#22c55e]/60 bg-[#22c55e]/15 px-2 font-mono text-[11px] font-bold text-[#22c55e]"
-            : "w-8 border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+              ? "border-[var(--accent-bg)] bg-[var(--accent-soft)] px-2.5 font-mono text-xs font-semibold text-[var(--highlight)]"
+              : "border-[var(--status-ok)] bg-[var(--status-ok-soft)] px-2.5 font-mono text-xs font-semibold text-[var(--status-ok)]"
+            : "w-[38px] border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
         }`}
       >
         {phase === "break" ? (

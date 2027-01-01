@@ -26,6 +26,7 @@ import type { CompanionHostProps } from "@/components/companion/Makima2DStage";
  */
 export function CompanionViewport({
   activeView,
+  activeMode,
   zenMode,
   reducedMotion,
   tutorSidebarOpen = false,
@@ -230,7 +231,8 @@ export function CompanionViewport({
     !enabled ||
     tutorSidebarOpen ||
     activeView === "landing" ||
-    activeView === "ai-studio"
+    activeView === "ai-studio" ||
+    (activeView === "mode" && activeMode === "podcast")
   )
     return null;
 

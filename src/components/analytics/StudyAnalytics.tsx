@@ -6,9 +6,12 @@ import {
   ArrowRight,
   CheckCircle2,
   Flame,
+  Gift,
   GitMerge,
+  Lock,
   ShieldAlert,
   ShieldCheck,
+  Swords,
   Target,
 } from "lucide-react";
 import {
@@ -62,6 +65,15 @@ interface CalibrationBucket {
   accuracy: number;
 }
 
+const EXPEDITION_CHESTS = [
+  { day: 3, title: "Peti Perunggu", xp: 30, rewardLabel: "+30 XP" },
+  { day: 7, title: "Peti Perak", xp: 60, rewardLabel: "+60 XP" },
+  { day: 14, title: "Peti Emas", xp: 100, rewardLabel: "+100 XP" },
+  { day: 30, title: "Peti Mythic", xp: 200, rewardLabel: "+200 XP · Lencana" },
+] as const;
+
+const CHEST_STORAGE_KEY = "albetlearn-claimed-chests-v1";
+
 export function StudyAnalytics({
   onPracticeRiskNode,
   onOpenFlashcards,
@@ -70,6 +82,34 @@ export function StudyAnalytics({
 }: StudyAnalyticsProps) {
   const bktThreshold = useSettingsStore((s) => s.cognitive.bktThreshold);
   const gamification = useSettingsStore((s) => s.gamification);
+  const awardXp = useSettingsStore((s) => s.awardXp);
+
+  const [claimedChestDays, setClaimedChestDays] = useState<number[]>(() => {
+    if (typeof window === "undefined") return [];
+    try {
+      const raw = window.localStorage.getItem(CHEST_STORAGE_KEY);
+      const parsed = raw ? (JSON.parse(raw) as number[]) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const handleClaimChest = (day: number, title: string, xp: number) => {
+    if (claimedChestDays.includes(day)) return;
+    playTick();
+    const next = [...claimedChestDays, day];
+    setClaimedChestDays(next);
+    try {
+      window.localStorage.setItem(CHEST_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore storage restrictions
+    }
+    awardXp(xp, `${title} (Hari ${day})`);
+    if (day === 30) {
+      useSettingsStore.getState().unlockBadge("expedition-30d");
+    }
+  };
 
   const todayQuestProgress = (() => {
     const now = new Date();
@@ -354,33 +394,98 @@ export function StudyAnalytics({
     );
   }
 
+  const effectiveStreak = Math.max(streakDays, gamification.streakDays);
+
   return (
-    <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-5 px-4 py-6 sm:px-8 sm:py-7">
-      {/* Clean 1-Line Page Heading */}
-      <div>
-        <div className="flex items-center gap-2">
-          <span className="inline-flex h-2 w-2 rounded-full bg-[#38BDF8] shadow-[0_0_8px_#38BDF8]" />
-          <h1 className="text-xl font-extrabold tracking-tight text-[var(--text-primary)] sm:text-2xl">
-            Progres &amp; Statistik
-          </h1>
+    <div className="mx-auto flex w-full max-w-4xl flex-1 flex-col gap-4 px-4 pt-5 pb-8 sm:px-6">
+      {/* Header */}
+      <div className="pt-1">
+        <div className="font-mono text-[11px] font-medium uppercase tracking-wider text-[var(--highlight)]">
+          Adventurer Log · Study Analytics
         </div>
-        <p className="mt-1 text-sm text-[var(--text-secondary)] line-clamp-1">
-          Pantau konsistensi 30 hari, penguasaan modul, kalibrasi keyakinan, dan topik rawan lupa.
-        </p>
+        <h1 className="mt-0.5 text-[28px] font-bold tracking-tight leading-tight text-[var(--text-primary)]">
+          Progres &amp; Statistik
+        </h1>
       </div>
+
+      {/* PETI HADIAH JALUR EKSPEDISI (Hari 3 / 7 / 14 / 30) */}
+      <section
+        data-testid="expedition-chests"
+        className="bento-card rpg-frame p-5 space-y-3.5"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+            Peti Hadiah Jalur Ekspedisi
+          </h2>
+          <span className="font-mono text-xs tabular-nums text-[var(--status-warn)]">
+            Streak {effectiveStreak} / 30 Hari
+          </span>
+        </div>
+        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+          {EXPEDITION_CHESTS.map((chest) => {
+            const unlocked = effectiveStreak >= chest.day;
+            const claimed = claimedChestDays.includes(chest.day);
+            const claimable = unlocked && !claimed;
+            return (
+              <button
+                key={chest.day}
+                type="button"
+                disabled={!claimable}
+                onClick={() => handleClaimChest(chest.day, chest.title, chest.xp)}
+                className={`flex flex-col justify-between gap-2 rounded-2xl border p-3.5 text-left transition-colors ${
+                  claimable
+                    ? "cursor-pointer border-[var(--status-warn)] bg-[var(--surface-elevated)] hover:bg-[var(--surface-hover)]"
+                    : "cursor-default border-[var(--border-subtle)] bg-[var(--surface-elevated)] opacity-70"
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="font-mono text-[11px] text-[var(--text-muted)]">
+                    Hari {chest.day}
+                  </span>
+                  {claimed ? (
+                    <CheckCircle2 className="h-4 w-4 text-[var(--status-ok)]" aria-hidden="true" />
+                  ) : unlocked ? (
+                    <Gift className="h-4 w-4 text-[var(--status-warn)]" aria-hidden="true" />
+                  ) : (
+                    <Lock className="h-4 w-4 text-[var(--text-muted)]" aria-hidden="true" />
+                  )}
+                </div>
+                <div>
+                  <div className="text-xs font-semibold text-[var(--text-primary)]">
+                    {chest.title}
+                  </div>
+                  <div
+                    className={`mt-0.5 font-mono text-[11px] tabular-nums ${
+                      claimable
+                        ? "text-[var(--status-warn)] font-semibold"
+                        : "text-[var(--text-muted)]"
+                    }`}
+                  >
+                    {claimed
+                      ? "Diklaim"
+                      : claimable
+                        ? `Klaim ${chest.rewardLabel}`
+                        : chest.rewardLabel}
+                  </div>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </section>
 
       {/* BLOK 1: Jalur Streak / Aktivitas 30 Hari + 3 Ringkasan Angka */}
       <section
         data-testid="expedition-path-30d"
-        className="game-hud-panel rounded-3xl p-5 sm:p-6 space-y-5"
+        className="bento-card rpg-frame p-5 space-y-5"
       >
         {/* 3 Summary Metrics */}
         <div className="grid grid-cols-3 gap-3 border-b border-[var(--divider-subtle)] pb-4">
           <div>
             <div className="text-xs text-[var(--text-secondary)]">Streak</div>
-            <div className="mt-1 flex items-center gap-1.5 font-mono text-xl font-bold text-[var(--text-primary)]">
+            <div className="mt-1 flex items-center gap-1.5 font-mono text-xl font-bold tabular-nums text-[var(--text-primary)]">
               <Flame className="h-4 w-4 text-amber-400" />
-              <span>{streakDays} hr</span>
+              <span>{effectiveStreak} hr</span>
             </div>
           </div>
           <div>
@@ -442,8 +547,8 @@ export function StudyAnalytics({
       </section>
 
       {/* Per-Module Mastery + Confidence Calibration */}
-      <div className="grid gap-5 lg:grid-cols-2">
-        <section className="game-hud-panel rounded-3xl p-5 sm:p-6 space-y-4">
+      <div className="grid gap-4 lg:grid-cols-2">
+        <section className="bento-card rpg-frame p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Target className="h-4 w-4 text-[var(--text-primary)]" />
@@ -525,7 +630,7 @@ export function StudyAnalytics({
 
         <section
           data-testid="calibration-widget"
-          className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-5 sm:p-6 space-y-4"
+          className="bento-card rpg-frame p-5 space-y-4"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -560,24 +665,21 @@ export function StudyAnalytics({
             )}
           </div>
 
-          <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
-            Membandingkan tingkat keyakinan (Tebak, Ragu, Yakin) sebelum membuka
-            jawaban Flashcard dengan akurasi aktual untuk mendeteksi ilusi
-            kompetensi.
+          <p className="text-xs text-[var(--text-muted)]">
+            Bandingkan keyakinan (Tebak, Ragu, Yakin) dengan akurasi aktual.
           </p>
 
           {totalCalibratedSamples === 0 ? (
             <div
               data-testid="calibration-empty-cta"
-              className="flex flex-col items-start justify-between gap-3 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--surface-bg)]/70 p-4 sm:flex-row sm:items-center"
+              className="flex flex-col items-start justify-between gap-3 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--surface-elevated)] p-4 sm:flex-row sm:items-center"
             >
               <div>
-                <div className="text-xs font-bold text-[var(--text-primary)]">
+                <div className="text-xs font-semibold text-[var(--text-primary)]">
                   Review 5 kartu untuk membuka kalibrasi
                 </div>
-                <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-                  Tandai Tebak, Ragu, atau Yakin di Flashcard agar akurasi
-                  kalibrasi dan deteksi overconfidence aktif otomatis.
+                <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+                  Pilih Tebak, Ragu, atau Yakin sebelum membuka kartu Flashcard.
                 </p>
               </div>
               {onOpenFlashcards && (
@@ -588,10 +690,10 @@ export function StudyAnalytics({
                     playTick();
                     onOpenFlashcards();
                   }}
-                  className="game-btn-primary inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold"
+                  className="btn-primary min-h-[38px] shrink-0 text-xs"
                 >
                   <span>Review Flashcard</span>
-                  <ArrowRight className="h-3.5 w-3.5" />
+                  <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
               )}
             </div>
@@ -665,57 +767,63 @@ export function StudyAnalytics({
         </section>
       </div>
 
-      {/* BLOK 3: Topik Rawan Lupa dengan 1 tombol Latih (3 mnt) */}
+      {/* BLOK 3: Benteng Diserang! (Topik Rawan Lupa + Pertahankan 3 mnt!) */}
       <section
         data-testid="fortress-under-attack"
-        className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-5 sm:p-6"
+        className="bento-card rpg-frame p-5 space-y-3"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <ShieldAlert
-              className={`h-4 w-4 ${
-                atRiskNodes.length > 0 ? "text-amber-400" : "text-emerald-400"
-              }`}
+              className="h-4 w-4"
+              style={{
+                color:
+                  atRiskNodes.length > 0
+                    ? "var(--status-warn)"
+                    : "var(--status-ok)",
+              }}
+              aria-hidden="true"
             />
-            <h2 className="text-sm font-bold text-[var(--text-primary)]">
-              Topik Rawan Lupa
+            <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+              Benteng Diserang! (Topik Rawan Lupa)
             </h2>
           </div>
           {atRiskNodes.length > 0 && (
-            <span className="font-mono text-xs text-[var(--text-muted)]">
-              {atRiskNodes.length} topik perlu disegarkan
+            <span className="font-mono text-xs tabular-nums text-[var(--status-warn)]">
+              {atRiskNodes.length} topik kritis
             </span>
           )}
         </div>
-        <p className="mt-1 text-xs text-[var(--text-secondary)]">
+        <p className="text-xs text-[var(--text-muted)]">
           {atRiskNodes.length > 0
             ? "Latih konsep di bawah ini sebentar agar tidak lupa saat ujian."
             : "Semua topik sudah stabil. Pertahankan ritme belajarmu!"}
         </p>
 
         {atRiskNodes.length === 0 ? (
-          <div className="mt-4 rounded-xl border border-dashed border-[var(--border-subtle)] p-5 text-center text-xs text-[var(--text-secondary)]">
+          <div className="rounded-xl border border-dashed border-[var(--border-subtle)] p-5 text-center text-xs text-[var(--text-muted)]">
             Tidak ada topik rawan lupa saat ini.
           </div>
         ) : (
-          <div className="mt-4 divide-y divide-[var(--divider-subtle)] border-t border-[var(--divider-subtle)]">
+          <div className="space-y-2.5 pt-1">
             {atRiskNodes.map((item) => (
               <div
                 key={item.node.id}
-                className="flex flex-col gap-3 py-3.5 sm:flex-row sm:items-center sm:justify-between"
+                className="flex flex-col gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-3.5 sm:flex-row sm:items-center sm:justify-between"
               >
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-sm font-semibold text-[var(--text-primary)]">
                       {item.node.title}
                     </span>
-                    <span className="rounded-md bg-[var(--surface-bg)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-secondary)]">
+                    <span className="rounded-md bg-[var(--surface-panel)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-secondary)]">
                       {item.riskReason}
                     </span>
                   </div>
-                  <div className="mt-1 flex flex-wrap items-center gap-3 font-mono text-[11px] text-[var(--text-muted)]">
+                  <div className="mt-1 flex flex-wrap items-center gap-2 font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
                     <span>{item.moduleTitle}</span>
-                    <span>Paham {Math.round(item.node.masteryScore * 100)}%</span>
+                    <span>·</span>
+                    <span>Ketahanan {Math.round(item.node.masteryScore * 100)}%</span>
                   </div>
                 </div>
 
@@ -724,9 +832,10 @@ export function StudyAnalytics({
                   onClick={() =>
                     onPracticeRiskNode(item.node.moduleId, item.node.id)
                   }
-                  className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#2563EB] px-3.5 py-2 text-xs font-bold text-white transition-colors hover:bg-[#1D4ED8]"
+                  className="btn-primary min-h-[38px] shrink-0 text-xs"
                 >
-                  <span>Latih (3 mnt)</span>
+                  <Swords className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Pertahankan (3 mnt)!</span>
                 </button>
               </div>
             ))}

@@ -40,7 +40,7 @@ export const viewport: Viewport = {
   initialScale: 1,
   viewportFit: "cover",
   themeColor: [
-    { media: "(prefers-color-scheme: dark)", color: "#060d1f" },
+    { media: "(prefers-color-scheme: dark)", color: "#060608" },
     { media: "(prefers-color-scheme: light)", color: "#f4f8ff" },
   ],
 };
@@ -49,7 +49,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
       lang="id"
-      data-theme="dark"
+      data-theme="obsidian"
       data-text-size="md"
       data-reduced-motion="false"
       className="h-full antialiased"

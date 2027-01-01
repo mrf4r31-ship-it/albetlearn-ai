@@ -55,7 +55,13 @@ export async function prepareChatAttachment(
     };
   }
 
-  // Regular extracted text document (PDF, DOCX, PPTX, TXT, MD)
+  if (parsed.kind === "audio") {
+    throw new Error(
+      "File audio rekaman kuliah dapat diunggah langsung melalui halaman Materi → File untuk transkripsi & ekstraksi modul penuh."
+    );
+  }
+
+  // Regular extracted text document (PDF, DOCX, PPTX, EPUB, XLSX, CSV, HTML, SRT, Code, TXT, MD)
   const cleanText = parsed.text
     .replace(/\[(?:halaman|page|slide|hal\.?)\s*\d+(?:\s*[-–]\s*\d+)?\]\s*/gi, " ")
     .replace(/\s+/g, " ")

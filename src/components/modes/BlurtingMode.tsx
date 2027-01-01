@@ -109,7 +109,7 @@ export function BlurtingMode({
   onAskTutor,
   onDataUpdated,
 }: BlurtingModeProps) {
-  const { extraction, appearance } = useSettingsStore();
+  const { extraction } = useSettingsStore();
   const awardXp = useSettingsStore((s) => s.awardXp);
   const litCrystalIdsRef = useRef<Set<string>>(new Set());
 
@@ -130,10 +130,18 @@ export function BlurtingMode({
   const [engineLabel, setEngineLabel] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [addedMissedCount, setAddedMissedCount] = useState<number | null>(null);
+  const [addingMissed, setAddingMissed] = useState(false);
   const [revealedHintText, setRevealedHintText] = useState<string | null>(null);
+  const evalAbortRef = useRef<AbortController | null>(null);
+  const activeModuleIdRef = useRef(activeModule.id);
+
+  useEffect(() => {
+    activeModuleIdRef.current = activeModule.id;
+  }, [activeModule.id]);
 
   useEffect(() => {
     let active = true;
+    evalAbortRef.current?.abort();
     // Reset blurting state cleanly ONLY when switching modules (never on timer toggle!)
     const resetTimer = window.setTimeout(() => {
       if (!active) return;
@@ -142,12 +150,16 @@ export function BlurtingMode({
       setSecondsLeft(180);
       setDurationMinutes(3);
       setUserText("");
+      setEvaluating(false);
       setResult(null);
       setPreviousRoundScore(null);
       setRoundNumber(1);
       setTimeUpNotice(false);
+      setEngineLabel(null);
       setErrorMsg(null);
       setAddedMissedCount(null);
+      setAddingMissed(false);
+      setRevealedHintText(null);
       litCrystalIdsRef.current = new Set();
     }, 0);
     db.nodes
@@ -162,6 +174,7 @@ export function BlurtingMode({
       });
     return () => {
       active = false;
+      evalAbortRef.current?.abort();
       window.clearTimeout(resetTimer);
     };
   }, [activeModule.id]);
@@ -255,6 +268,7 @@ export function BlurtingMode({
     setResult(null);
     setErrorMsg(null);
     setAddedMissedCount(null);
+    setRevealedHintText(null);
     litCrystalIdsRef.current = new Set();
   };
 
@@ -268,6 +282,7 @@ export function BlurtingMode({
     setResult(null);
     setErrorMsg(null);
     setAddedMissedCount(null);
+    setRevealedHintText(null);
     litCrystalIdsRef.current = new Set();
     playTick();
   };
@@ -281,6 +296,11 @@ export function BlurtingMode({
       return;
     }
     if (evaluating) return;
+
+    const reqModuleId = activeModule.id;
+    evalAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    evalAbortRef.current = ctrl;
 
     setTimerRunning(false);
     setEvaluating(true);
@@ -305,6 +325,7 @@ export function BlurtingMode({
       const res = await fetch("/api/ai/blurting", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: ctrl.signal,
         body: JSON.stringify({
           topicTitle: targetTitle.slice(0, 200),
           targetNodes: payloadNodes,
@@ -319,6 +340,10 @@ export function BlurtingMode({
         error?: string;
       };
 
+      if (ctrl.signal.aborted || activeModuleIdRef.current !== reqModuleId) {
+        return;
+      }
+
       if (!res.ok || !data.evaluation) {
         throw new Error(data.error || "Evaluasi Blurting belum berhasil.");
       }
@@ -328,7 +353,7 @@ export function BlurtingMode({
       setTimeUpNotice(false);
       setEngineLabel(data.meta?.engineLabel ?? "AI Evaluator");
 
-      // Persist blurting session to studyLogs & update BKT mastery / misconception flags
+      // Persist blurting session to studyLogs & update BKT mastery using fresh Dexie rows
       const nowMs = Date.now();
       const elapsedMs = Math.max(
         5_000,
@@ -342,17 +367,18 @@ export function BlurtingMode({
       try {
         await db.transaction("rw", [db.nodes, db.studyLogs], async () => {
           for (const node of targetNodes) {
-            const titleLow = node.title.trim().toLowerCase();
+            const freshNode = (await db.nodes.get(node.id)) ?? node;
+            const titleLow = freshNode.title.trim().toLowerCase();
             const isMissed = Array.from(missedTitles).some(
               (mt) => mt === titleLow || mt.includes(titleLow) || titleLow.includes(mt)
             );
             const nextMastery = updateBktMastery(
-              node.masteryScore,
+              freshNode.masteryScore,
               !isMissed && passed
             );
-            await db.nodes.update(node.id, {
+            await db.nodes.update(freshNode.id, {
               masteryScore: nextMastery,
-              hasMisconception: isMissed ? true : node.hasMisconception,
+              hasMisconception: isMissed ? true : freshNode.hasMisconception,
               lastReviewedAt: nowMs,
               updatedAt: nowMs,
             });
@@ -360,7 +386,7 @@ export function BlurtingMode({
 
           await db.studyLogs.put({
             id: `log_blurt_${nowMs}`,
-            moduleId: activeModule.id,
+            moduleId: reqModuleId,
             nodeId: selectedScope !== "all" ? selectedScope : targetNodes[0]?.id,
             mode: "recall",
             isCorrect: passed,
@@ -369,11 +395,19 @@ export function BlurtingMode({
             createdAt: nowMs,
           });
         });
+        const refreshedNodes = await db.nodes
+          .where("moduleId")
+          .equals(reqModuleId)
+          .toArray();
+        if (activeModuleIdRef.current === reqModuleId) {
+          setNodes(refreshedNodes);
+        }
         await onDataUpdated();
       } catch {
         // Non-blocking persistence
       }
 
+      if (activeModuleIdRef.current !== reqModuleId) return;
       playCorrect(2);
       awardXp(15, "Menyelesaikan Sesi Blurting");
       useSettingsStore.getState().recordQuestProgress("session");
@@ -384,16 +418,32 @@ export function BlurtingMode({
         { force: true }
       );
     } catch (err) {
+      if (
+        (err instanceof DOMException && err.name === "AbortError") ||
+        activeModuleIdRef.current !== reqModuleId
+      ) {
+        return;
+      }
       setErrorMsg(
         err instanceof Error ? err.message : "Gagal mengevaluasi Blurting."
       );
     } finally {
-      setEvaluating(false);
+      if (evalAbortRef.current === ctrl) {
+        setEvaluating(false);
+      }
     }
   };
 
   const handleAddMissedToFlashcards = async () => {
-    if (!result || result.missedConcepts.length === 0) return;
+    if (
+      !result ||
+      result.missedConcepts.length === 0 ||
+      addingMissed ||
+      addedMissedCount !== null
+    ) {
+      return;
+    }
+    setAddingMissed(true);
 
     const now = new Date();
     const nowMs = now.getTime();
@@ -438,6 +488,7 @@ export function BlurtingMode({
     });
 
     setAddedMissedCount(newCards.length);
+    setAddingMissed(false);
     await onDataUpdated();
   };
 
@@ -448,7 +499,7 @@ export function BlurtingMode({
   return (
     <section className="space-y-4">
       {/* Clean 1-Layer Control Strip: Scope Picker + 3/5 Min Timer */}
-      <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-4 sm:p-5 space-y-4">
+      <div className="bento-card rpg-frame p-4 sm:p-5 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex items-start gap-3">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--highlight)]/40 bg-[var(--accent-soft)] text-[var(--highlight)]">
@@ -501,7 +552,13 @@ export function BlurtingMode({
 
             <button
               type="button"
-              onClick={() => setTimerRunning((r) => !r)}
+              onClick={() => {
+                if (!timerRunning && secondsLeft === 0) {
+                  setSecondsLeft(durationMinutes * 60);
+                  setTimeUpNotice(false);
+                }
+                setTimerRunning((r) => !r);
+              }}
               aria-label={timerRunning ? "Jeda timer Blurting" : "Mulai timer Blurting"}
               className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] text-[var(--text-primary)] hover:border-[var(--highlight)]"
             >
@@ -548,7 +605,7 @@ export function BlurtingMode({
       {crystalStates.length > 0 && (
         <div
           data-testid="blurting-crystals"
-          className="rounded-2xl border border-[var(--border-strong)]/80 bg-[var(--surface-panel)] p-4 space-y-3"
+          className="bento-card rpg-frame p-4 space-y-3"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -589,10 +646,8 @@ export function BlurtingMode({
                 title={crystal.lit ? `Terkonfirmasi: ${crystal.title}` : `Konsep #${idx + 1} belum terdeteksi`}
                 className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition-all ${
                   crystal.lit
-                    ? `border-[#38BDF8]/70 bg-[#38BDF8]/18 text-[#7dd3fc] shadow-[0_0_12px_rgba(56,189,248,0.22)] ${
-                        appearance.reducedMotion ? "" : "scale-[1.02]"
-                      }`
-                    : "border-[var(--border-subtle)] bg-[var(--surface-bg)] text-[var(--text-muted)]"
+                    ? "crystal-lit"
+                    : "border-[var(--border-subtle)] bg-[var(--surface-elevated)] text-[var(--text-muted)]"
                 }`}
               >
                 <Gem

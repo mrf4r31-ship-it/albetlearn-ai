@@ -864,14 +864,14 @@ export function TutorChatSidebar({
               src={tutorAvatarSrc}
               alt={MAKIMA_NAME}
               data-testid="tutor-makima-avatar"
-              className={`h-9 w-9 rounded-full border object-cover object-top bg-[#132347] transition-all ${
+              className={`h-9 w-9 rounded-full border object-cover object-top bg-[var(--surface-elevated)] transition-all ${
                 isCompanionSpeaking || speakingMsgId
-                  ? "border-[#38BDF8] ring-2 ring-[#38BDF8]/40"
+                  ? "border-[var(--highlight)] ring-2 ring-[var(--highlight)]/40"
                   : companionAngerStage >= 2 || companionEmotion === "angry"
-                  ? "border-rose-500/80 ring-1 ring-rose-500/40"
+                  ? "border-[var(--status-danger)]/80 ring-1 ring-[var(--status-danger)]/40"
                   : companionEmotion === "shy"
                   ? "border-rose-400/60"
-                  : "border-[#38BDF8]/45"
+                  : "border-[var(--border-strong)]"
               }`}
             />
             <span
@@ -982,8 +982,8 @@ export function TutorChatSidebar({
               type="button"
               data-testid="tutor-new-chat-btn"
               onClick={handleCreateNewTab}
-              title="Buka tab obrolan baru tanpa menghapus riwayat tab sebelumnya"
-              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[#38BDF8]/40 bg-[#2563EB]/15 px-2 py-1 text-[10px] font-bold text-[#38BDF8] transition-colors hover:bg-[#2563EB]/25"
+              title="Buka tab obrolan baru"
+              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-2 py-1 text-[10px] font-semibold text-[var(--highlight)] transition-colors hover:bg-[var(--surface-hover)]"
             >
               <Plus className="h-3 w-3" />
               <span>Tab Baru</span>
@@ -1012,10 +1012,10 @@ export function TutorChatSidebar({
             return (
               <div
                 key={tab.id}
-                className={`inline-flex max-w-[140px] shrink-0 items-center gap-1 rounded-lg border px-2 py-0.5 text-[10px] font-bold transition-colors ${
+                className={`inline-flex max-w-[140px] shrink-0 items-center gap-1 rounded-lg border px-2 py-0.5 text-[10px] font-semibold transition-colors ${
                   isActive
-                    ? "border-[#38BDF8] bg-[#2563EB]/20 text-[var(--text-primary)]"
-                    : "border-[var(--border-subtle)] bg-[var(--surface-bg)] text-[var(--text-secondary)] hover:border-[#38BDF8]/50 hover:text-[var(--text-primary)]"
+                    ? "border-[var(--highlight)] bg-[var(--accent-soft)] text-[var(--text-primary)]"
+                    : "border-[var(--border-subtle)] bg-[var(--surface-bg)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
                 }`}
               >
                 <button
@@ -1076,20 +1076,17 @@ export function TutorChatSidebar({
                 </span>
               </div>
               {effectiveScope === "global" ? (
-                <span>
-                  Santai saja di sini… kamu bebas cerita atau tanya strategi belajar apa pun ke aku tanpa mencampur catatan modulmu.
-                </span>
+                <span>Tanya strategi belajar atau topik apa saja.</span>
               ) : (
                 <span>
-                  Aku sudah baca ringkasan dan{" "}
                   <strong className="text-[var(--text-primary)]">
                     {nodes.length} konsep
                   </strong>{" "}
-                  dari{" "}
+                  siap dibahas dari{" "}
                   <strong className="text-[var(--text-primary)]">
                     {activeModule?.title}
                   </strong>
-                  . Duduk dekat sini ya… bagian mana yang mau kita bedah dulu?
+                  .
                 </span>
               )}
             </div>
@@ -1464,10 +1461,10 @@ export function TutorToggleButton({
       type="button"
       onClick={onClick}
       aria-pressed={open}
-      className={`no-print inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold transition-colors ${
+      className={`no-print inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors ${
         open
-          ? "border-[var(--highlight)] bg-[var(--accent-bg)] text-[var(--accent-fg)]"
-          : "border-[var(--border-strong)] bg-[var(--surface-elevated)] text-[var(--text-primary)] hover:border-[var(--highlight)]"
+          ? "border-[var(--accent-bg)] bg-[var(--accent-bg)] text-[var(--accent-fg)]"
+          : "border-[var(--border-subtle)] bg-[var(--surface-elevated)] text-[var(--text-primary)] hover:border-[var(--border-strong)]"
       }`}
     >
       <MessageSquare className="h-3.5 w-3.5" />

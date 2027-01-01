@@ -256,34 +256,34 @@ export function ModuleReadinessBar({
 
   return (
     <>
-      {/* Compact 1-Line Module Readiness & Weak-Spot Strip */}
+      {/* Compact Single-Row Module Readiness & Weak-Spot Strip */}
       <div
         data-testid="module-readiness-bar"
-        className="no-print flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)]/85 px-3.5 py-2 text-xs"
+        className="no-print flex items-center justify-between gap-2 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)]/90 px-3 py-2 text-xs"
       >
-        <div className="flex flex-wrap items-center gap-3 min-w-0">
-          <div className="flex items-center gap-2">
-            <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <span className="hidden sm:inline font-mono text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
               Kesiapan
             </span>
-            <div className="h-1.5 w-20 overflow-hidden rounded-full bg-[var(--surface-bg)]">
+            <div className="h-1.5 w-14 sm:w-20 overflow-hidden rounded-full bg-[var(--surface-elevated)]">
               <div
-                className="h-full rounded-full bg-gradient-to-r from-[#2563EB] via-[#38BDF8] to-[#22c55e] transition-all duration-300"
+                className="h-full rounded-full bg-[var(--accent-bg)] transition-all duration-300"
                 style={{ width: `${Math.max(4, metrics.readinessPct)}%` }}
               />
             </div>
-            <span className="font-mono text-[11px] font-extrabold text-[var(--text-primary)]">
+            <span className="font-mono text-[11px] font-bold tabular-nums text-[var(--text-primary)]">
               {metrics.readinessPct}%
             </span>
           </div>
 
-          <span className="hidden sm:inline text-[var(--border-strong)]">·</span>
+          <span className="text-[var(--border-strong)]">·</span>
 
-          <span className="font-mono text-[11px] text-[var(--text-secondary)]">
+          <span className="font-mono text-[11px] tabular-nums text-[var(--text-secondary)] shrink-0">
             <strong className="text-[var(--text-primary)]">
               {metrics.masteredNodes}/{metrics.totalNodes}
-            </strong>{" "}
-            konsep
+            </strong>
+            <span className="hidden sm:inline"> konsep</span>
           </span>
 
           {metrics.dueCards > 0 && (
@@ -297,10 +297,10 @@ export function ModuleReadinessBar({
                   playTick();
                   onOpenFlashcards();
                 }}
-                className="inline-flex items-center gap-1 font-mono text-[11px] font-bold text-[#38BDF8] hover:underline"
+                className="hidden sm:inline-flex min-h-8 items-center gap-1 rounded-lg px-2 py-1 font-mono text-[11px] font-semibold tabular-nums text-[var(--highlight)] transition-colors hover:bg-[var(--highlight-soft)]"
               >
-                <Layers className="h-3 w-3" />
-                <span>{metrics.dueCards} kartu due</span>
+                <Layers className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{metrics.dueCards} due</span>
               </button>
             </>
           )}
@@ -310,21 +310,22 @@ export function ModuleReadinessBar({
           type="button"
           data-testid="open-weak-spot-clinic-btn"
           onClick={handleOpenClinic}
-          className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1 text-[11px] font-bold transition-colors ${
+          className={`inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-xl border px-2.5 sm:px-3 py-1 text-[11px] font-semibold tabular-nums transition-colors ${
             metrics.totalWeakCount > 0
-              ? "border-amber-400/45 bg-amber-500/12 text-amber-300 hover:bg-amber-500/20"
-              : "border-emerald-400/40 bg-emerald-500/12 text-emerald-300 hover:bg-emerald-500/20"
+              ? "border-[var(--status-warn)]/45 bg-[var(--status-warn-soft)] text-[var(--status-warn)] hover:brightness-105"
+              : "border-[var(--status-ok)]/40 bg-[var(--status-ok-soft)] text-[var(--status-ok)] hover:brightness-105"
           }`}
         >
           {metrics.totalWeakCount > 0 ? (
             <>
-              <ShieldAlert className="h-3.5 w-3.5" />
-              <span>Klinik Kelemahan ({metrics.totalWeakCount})</span>
+              <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="sm:hidden">Klinik ({metrics.totalWeakCount})</span>
+              <span className="hidden sm:inline">Klinik Kelemahan ({metrics.totalWeakCount})</span>
             </>
           ) : (
             <>
-              <CheckCircle2 className="h-3.5 w-3.5" />
-              <span>Siap Ujian ✓</span>
+              <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Siap Ujian</span>
             </>
           )}
         </button>
@@ -355,9 +356,8 @@ export function ModuleReadinessBar({
                 <h2 className="mt-1 truncate text-base font-extrabold text-[var(--text-primary)]">
                   Klinik Modul: {activeModule.title}
                 </h2>
-                <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-                  Fokus bereskan bagian yang masih lemah saja — hemat waktu
-                  sebelum ujian.
+                <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+                  Fokus perbaiki topik rawan dan soal yang pernah meleset.
                 </p>
               </div>
               <button

@@ -25,13 +25,15 @@ export const ModuleNodeSchema = z.object({
     ),
   examWeight: z
     .number()
-    .min(1)
-    .max(5)
+    .optional()
+    .default(3)
     .describe(
       "Bobot kepentingan konsep dalam ujian dari 1 (dasar/pendukung) hingga 5 (sangat krusial/sering keluar)."
     ),
   mastery: z
     .number()
+    .optional()
+    .default(0)
     .describe(
       "Skor penguasaan awal konsep dalam skala 0 sampai 1. Selalu isi dengan angka 0."
     ),
@@ -52,8 +54,8 @@ export const ModuleEdgeSchema = z.object({
     ),
   fireWeight: z
     .number()
-    .min(0.1)
-    .max(1)
+    .optional()
+    .default(0.35)
     .describe(
       "Bobot kredit Fractional Implicit Repetition (FIRe) antara 0.1 sampai 1.0 yang mengalir dari target ke source."
     ),
@@ -80,6 +82,8 @@ export const ModuleFlashcardSchema = z.object({
     .describe("Jawaban ringkas, akurat, dan mudah diverifikasi di sisi belakang."),
   hint: z
     .string()
+    .optional()
+    .default("")
     .describe(
       "Petunjuk singkat (cue) untuk membantu mengingat tanpa langsung membocorkan jawaban."
     ),
@@ -110,6 +114,8 @@ export const ModuleQuizSchema = z.object({
     .describe("Teks pertanyaan kuis yang menguji pemahaman dan deteksi miskonsepsi."),
   options: z
     .array(z.string())
+    .optional()
+    .default([])
     .describe(
       "Daftar 4 pilihan jawaban untuk pilihan_ganda atau 2 pilihan ['Benar', 'Salah'] untuk benar_salah. Kosongkan ([]) untuk esai/studi_kasus."
     ),
@@ -198,11 +204,17 @@ export const IngestSettingsSchema = z.object({
   extraction: z.object({
     depth: z.enum(["ringkas", "seimbang", "mendalam"]),
     language: z.enum(["id", "en", "bilingual"]),
-    quizFormat: z.enum(["pilihan_ganda", "esai", "campuran"]),
+    quizFormat: z.enum([
+      "pilihan_ganda",
+      "benar_salah",
+      "esai",
+      "studi_kasus",
+      "campuran",
+    ]),
     tutorStyle: z.enum(["socratic", "langsung", "analogi"]),
     targetNodeCount: z.number().int().min(3).max(30),
     targetCardCount: z.number().int().min(0).max(60),
-    targetQuizCount: z.number().int().min(0).max(40).optional(),
+    targetQuizCount: z.number().int().min(0).max(100).optional(),
   }),
   cognitive: z
     .object({
@@ -215,7 +227,7 @@ export const IngestSettingsSchema = z.object({
     .optional(),
   session: z
     .object({
-      quizQuestionCount: z.number().int().min(3).max(30).optional(),
+      quizQuestionCount: z.number().int().min(3).max(100).optional(),
       quizDifficulty: z.enum(["easy", "medium", "hard", "adaptive"]).optional(),
       quizFocus: z.enum(["all", "weak"]).optional(),
     })
@@ -229,9 +241,11 @@ export const IngestRequestSchema = z
     sourceType: z.enum(["pdf", "docx", "pptx", "txt", "md", "text", "image"]),
     sourceName: z.string().optional(),
     textContent: z.string().optional(),
-    imageDataUrl: z.string().optional(),
+    imageDataUrl: z.string().startsWith("data:image/").optional(),
     imageDataUrls: z.array(z.string().startsWith("data:image/")).max(10).optional(),
     imageMimeType: z.string().optional(),
+    audioDataUrl: z.string().startsWith("data:audio/").optional(),
+    audioMimeType: z.string().optional(),
     pageRangeLabel: z.string().optional(),
     isTopicGenerator: z.boolean().optional(),
     settings: IngestSettingsSchema,
@@ -240,10 +254,11 @@ export const IngestRequestSchema = z
     (data) =>
       (typeof data.textContent === "string" && data.textContent.trim().length >= 20) ||
       (typeof data.imageDataUrl === "string" && data.imageDataUrl.startsWith("data:image/")) ||
-      (Array.isArray(data.imageDataUrls) && data.imageDataUrls.length > 0),
+      (Array.isArray(data.imageDataUrls) && data.imageDataUrls.length > 0) ||
+      (typeof data.audioDataUrl === "string" && data.audioDataUrl.startsWith("data:audio/")),
     {
       message:
-        "Masukkan minimal 20 karakter teks materi atau unggah gambar/PDF scan catatan yang valid.",
+        "Masukkan minimal 20 karakter teks materi atau unggah gambar, PDF scan, atau rekaman audio yang valid.",
     }
   );
 

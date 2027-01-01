@@ -1,0 +1,687 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AlbetLearn.ai — Visual UI/UX Design Gallery &amp; Token Inspector</title>
+  <style>
+    :root, html[data-theme="dark"] {
+      --surface-bg: #060d1f;
+      --surface-panel: #0c1730;
+      --surface-elevated: #132347;
+      --surface-hover: #1b3160;
+      --border-subtle: rgba(255, 255, 255, 0.1);
+      --border-strong: rgba(148, 163, 184, 0.26);
+      --text-primary: #f1f5f9;
+      --text-secondary: #cbd5e1;
+      --text-muted: #94a3b8;
+      --accent-bg: #2563eb;
+      --accent-fg: #f8fafc;
+      --highlight: #38bdf8;
+      --highlight-soft: rgba(56, 189, 248, 0.14);
+      --status-ok: #22c55e;
+      --status-ok-soft: rgba(34, 197, 94, 0.14);
+      --status-warn: #f59e0b;
+      --status-warn-soft: rgba(245, 158, 11, 0.14);
+      --status-danger: #ef4444;
+      --status-danger-soft: rgba(239, 68, 68, 0.14);
+      --focus-ring: #38bdf8;
+    }
+
+    html[data-theme="amoled"] {
+      --surface-bg: #020612;
+      --surface-panel: #070e20;
+      --surface-elevated: #0d1936;
+      --surface-hover: #14264f;
+      --border-subtle: rgba(255, 255, 255, 0.1);
+      --border-strong: rgba(148, 163, 184, 0.24);
+      --text-primary: #f8fafc;
+      --text-secondary: #cbd5e1;
+      --text-muted: #94a3b8;
+      --accent-bg: #2563eb;
+      --accent-fg: #ffffff;
+      --highlight: #38bdf8;
+      --highlight-soft: rgba(56, 189, 248, 0.16);
+      --status-ok: #4ade80;
+      --status-ok-soft: rgba(74, 222, 128, 0.14);
+      --status-warn: #fbbf24;
+      --status-warn-soft: rgba(251, 191, 36, 0.15);
+      --status-danger: #f87171;
+      --status-danger-soft: rgba(248, 113, 113, 0.15);
+      --focus-ring: #38bdf8;
+    }
+
+    html[data-theme="light"] {
+      --surface-bg: #f4f8ff;
+      --surface-panel: #ffffff;
+      --surface-elevated: #edf3fe;
+      --surface-hover: #e1ebfc;
+      --border-subtle: rgba(15, 42, 107, 0.12);
+      --border-strong: rgba(15, 42, 107, 0.24);
+      --text-primary: #0b1733;
+      --text-secondary: #334a75;
+      --text-muted: #475d87;
+      --accent-bg: #2563eb;
+      --accent-fg: #ffffff;
+      --highlight: #0284c7;
+      --highlight-soft: rgba(2, 132, 199, 0.11);
+      --status-ok: #15803d;
+      --status-ok-soft: rgba(21, 128, 61, 0.11);
+      --status-warn: #b45309;
+      --status-warn-soft: rgba(180, 83, 9, 0.11);
+      --status-danger: #dc2626;
+      --status-danger-soft: rgba(220, 38, 38, 0.1);
+      --focus-ring: #2563eb;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--surface-bg);
+      color: var(--text-primary);
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+      line-height: 1.5;
+    }
+
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 30;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 24px;
+      background: var(--surface-panel);
+      border-bottom: 1px solid var(--border-subtle);
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 800;
+      font-size: 15px;
+    }
+
+    .badge {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 999px;
+      color: var(--highlight);
+      background: var(--highlight-soft);
+      border: 1px solid var(--border-strong);
+    }
+
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    button {
+      cursor: pointer;
+      font-family: inherit;
+    }
+
+    .pill-btn {
+      border: 1px solid var(--border-strong);
+      background: var(--surface-elevated);
+      color: var(--text-primary);
+      border-radius: 10px;
+      padding: 7px 12px;
+      font-size: 12px;
+      font-weight: 700;
+    }
+
+    .pill-btn.active {
+      background: var(--accent-bg);
+      color: var(--accent-fg);
+      border-color: var(--accent-bg);
+    }
+
+    .container {
+      max-width: 1320px;
+      margin: 0 auto;
+      padding: 24px 20px 64px;
+    }
+
+    .section-head {
+      margin: 28px 0 14px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 10px;
+      border-bottom: 1px solid var(--border-subtle);
+      padding-bottom: 10px;
+    }
+
+    .section-head h2 {
+      margin: 0;
+      font-size: 20px;
+      letter-spacing: -0.015em;
+    }
+
+    .section-head p {
+      margin: 4px 0 0;
+      font-size: 13px;
+      color: var(--text-secondary);
+    }
+
+    .kpi-strip {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 12px;
+      margin-bottom: 20px;
+    }
+
+    .kpi-card {
+      background: var(--surface-panel);
+      border: 1px solid var(--border-subtle);
+      border-radius: 14px;
+      padding: 14px 16px;
+    }
+
+    .kpi-card .k {
+      font-family: ui-monospace, monospace;
+      font-size: 11px;
+      text-transform: uppercase;
+      color: var(--text-muted);
+      font-weight: 700;
+    }
+
+    .kpi-card .v {
+      margin-top: 4px;
+      font-family: ui-monospace, monospace;
+      font-variant-numeric: tabular-nums;
+      font-size: 22px;
+      font-weight: 800;
+      color: var(--text-primary);
+    }
+
+    .kpi-card .s {
+      margin-top: 2px;
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    .swatch-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+      gap: 10px;
+    }
+
+    .swatch-card {
+      background: var(--surface-panel);
+      border: 1px solid var(--border-subtle);
+      border-radius: 12px;
+      overflow: hidden;
+    }
+
+    .swatch-color {
+      height: 52px;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+
+    .swatch-meta {
+      padding: 8px 10px;
+    }
+
+    .swatch-meta .name {
+      font-size: 12px;
+      font-weight: 700;
+    }
+
+    .swatch-meta .var {
+      font-family: ui-monospace, monospace;
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+
+    .kit-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+      margin-top: 14px;
+    }
+
+    .kit-card {
+      background: var(--surface-panel);
+      border: 1px solid var(--border-subtle);
+      border-radius: 14px;
+      padding: 16px;
+    }
+
+    .kit-card h3 {
+      margin: 0 0 10px;
+      font-size: 14px;
+      color: var(--text-primary);
+    }
+
+    .btn-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+
+    .demo-btn {
+      border-radius: 10px;
+      padding: 8px 14px;
+      font-size: 12px;
+      font-weight: 700;
+      border: 1px solid transparent;
+    }
+
+    .demo-primary { background: var(--accent-bg); color: var(--accent-fg); }
+    .demo-cyan { background: var(--highlight-soft); color: var(--highlight); border-color: var(--highlight); }
+    .demo-ok { background: var(--status-ok-soft); color: var(--status-ok); border-color: var(--status-ok); }
+    .demo-warn { background: var(--status-warn-soft); color: var(--status-warn); border-color: var(--status-warn); }
+    .demo-danger { background: var(--status-danger-soft); color: var(--status-danger); border-color: var(--status-danger); }
+    .demo-surface { background: var(--surface-elevated); color: var(--text-primary); border-color: var(--border-strong); }
+
+    .screen-card {
+      background: var(--surface-panel);
+      border: 1px solid var(--border-subtle);
+      border-radius: 18px;
+      padding: 18px;
+      margin-bottom: 20px;
+      break-inside: avoid-page;
+    }
+
+    .screen-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+
+    .screen-title {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 16px;
+      font-weight: 800;
+    }
+
+    .screen-num {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 28px;
+      height: 24px;
+      padding: 0 7px;
+      border-radius: 8px;
+      background: var(--accent-bg);
+      color: var(--accent-fg);
+      font-family: ui-monospace, monospace;
+      font-size: 11px;
+      font-weight: 800;
+    }
+
+    .screen-note {
+      font-size: 12.5px;
+      color: var(--text-secondary);
+      margin: 0 0 12px;
+    }
+
+    .shot-pair {
+      display: grid;
+      grid-template-columns: minmax(0, 3.1fr) minmax(0, 1fr);
+      gap: 14px;
+      align-items: start;
+    }
+
+    .shot-single {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: 14px;
+    }
+
+    .shot-frame {
+      background: var(--surface-bg);
+      border: 1px solid var(--border-strong);
+      border-radius: 14px;
+      overflow: hidden;
+    }
+
+    .shot-cap {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 6px 10px;
+      font-family: ui-monospace, monospace;
+      font-size: 11px;
+      color: var(--text-muted);
+      border-bottom: 1px solid var(--border-subtle);
+      background: var(--surface-elevated);
+    }
+
+    .shot-frame img {
+      display: block;
+      width: 100%;
+      height: auto;
+      cursor: zoom-in;
+    }
+
+    .lightbox {
+      position: fixed;
+      inset: 0;
+      z-index: 100;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      background: rgba(2, 6, 23, 0.88);
+    }
+
+    .lightbox.open { display: flex; }
+
+    .lightbox img {
+      max-width: 96vw;
+      max-height: 92vh;
+      border-radius: 12px;
+      border: 1px solid rgba(56, 189, 248, 0.45);
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.7);
+    }
+
+    .lightbox-close {
+      position: fixed;
+      top: 16px;
+      right: 20px;
+      border: 1px solid rgba(255, 255, 255, 0.25);
+      background: #0c1730;
+      color: #ffffff;
+      border-radius: 10px;
+      padding: 8px 14px;
+      font-weight: 700;
+      font-size: 12px;
+    }
+
+    @media (max-width: 860px) {
+      .kpi-strip, .kit-grid, .shot-pair { grid-template-columns: 1fr; }
+    }
+
+    @media print {
+      @page { size: A4 landscape; margin: 10mm; }
+      .topbar, .lightbox { display: none !important; }
+      .container { max-width: 100%; padding: 0; }
+      .screen-card { page-break-after: always; break-after: page; margin-bottom: 12px; }
+      .shot-pair { grid-template-columns: minmax(0, 3.1fr) minmax(0, 1fr) !important; }
+      * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span>AlbetLearn.ai — Visual UI/UX Design Gallery</span>
+      <span class="badge">v2.9 · 31 Live Captures</span>
+    </div>
+    <div class="controls">
+      <button class="pill-btn active" data-theme-btn="dark" onclick="setTheme('dark')">Deep Navy</button>
+      <button class="pill-btn" data-theme-btn="amoled" onclick="setTheme('amoled')">AMOLED</button>
+      <button class="pill-btn" data-theme-btn="light" onclick="setTheme('light')">Light Navy</button>
+      <button class="pill-btn" onclick="window.print()">Cetak / Simpan PDF</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <div class="kpi-strip">
+      <div class="kpi-card">
+        <div class="k">Total Layar Diaudit</div>
+        <div class="v">20 Layar</div>
+        <div class="s">Desktop 1280×800 &amp; Mobile 390×844</div>
+      </div>
+      <div class="kpi-card">
+        <div class="k">E2E Verification</div>
+        <div class="v" style="color:var(--status-ok)">18 / 18 Pass</div>
+        <div class="s">0 page error · 0 console error</div>
+      </div>
+      <div class="kpi-card">
+        <div class="k">Layout &amp; A11y</div>
+        <div class="v" style="color:var(--highlight)">0px Overflow</div>
+        <div class="s">0 unlabeled button · WCAG AA ≥ 4.5:1</div>
+      </div>
+      <div class="kpi-card">
+        <div class="k">Mode Tema</div>
+        <div class="v">3 Tema</div>
+        <div class="s">Deep Navy · AMOLED · Light Navy</div>
+      </div>
+    </div>
+
+    <div class="section-head">
+      <div>
+        <h2>1. Live Design Tokens &amp; Komponen</h2>
+        <p>Klik tombol tema di kanan atas (Deep Navy / AMOLED / Light Navy) untuk mengamati perubahan seluruh token &amp; komponen secara langsung.</p>
+      </div>
+      <span class="badge">src/app/globals.css · tokens.json</span>
+    </div>
+
+    <div class="swatch-grid">
+      <div class="swatch-card"><div class="swatch-color" style="background:var(--surface-bg)"></div><div class="swatch-meta"><div class="name">Surface Background</div><div class="var">--surface-bg</div></div></div>
+      <div class="swatch-card"><div class="swatch-color" style="background:var(--surface-panel)"></div><div class="swatch-meta"><div class="name">Surface Panel</div><div class="var">--surface-panel</div></div></div>
+      <div class="swatch-card"><div class="swatch-color" style="background:var(--surface-elevated)"></div><div class="swatch-meta"><div class="name">Surface Elevated</div><div class="var">--surface-elevated</div></div></div>
+      <div class="swatch-card"><div class="swatch-color" style="background:var(--surface-hover)"></div><div class="swatch-meta"><div class="name">Surface Hover</div><div class="var">--surface-hover</div></div></div>
+      <div class="swatch-card"><div class="swatch-color" style="background:var(--accent-bg)"></div><div class="swatch-meta"><div class="name">Primary CTA</div><div class="var">--accent-bg</div></div></div>
+      <div class="swatch-card"><div class="swatch-color" style="background:var(--highlight)"></div><div class="swatch-meta"><div class="name">Highlight / Focus</div><div class="var">--highlight</div></div></div>
+      <div class="swatch-card"><div class="swatch-color" style="background:var(--status-ok)"></div><div class="swatch-meta"><div class="name">Status OK</div><div class="var">--status-ok</div></div></div>
+      <div class="swatch-card"><div class="swatch-color" style="background:var(--status-warn)"></div><div class="swatch-meta"><div class="name">Status Warning</div><div class="var">--status-warn</div></div></div>
+      <div class="swatch-card"><div class="swatch-color" style="background:var(--status-danger)"></div><div class="swatch-meta"><div class="name">Status Danger</div><div class="var">--status-danger</div></div></div>
+    </div>
+
+    <div class="kit-grid">
+      <div class="kit-card">
+        <h3>Tombol &amp; Badge Semantik</h3>
+        <div class="btn-row">
+          <button class="demo-btn demo-primary">Primary CTA</button>
+          <button class="demo-btn demo-cyan">Aksi AI / Sekunder</button>
+          <button class="demo-btn demo-ok">Siap Ujian</button>
+          <button class="demo-btn demo-warn">Klinik Kelemahan</button>
+          <button class="demo-btn demo-danger">Hapus Modul</button>
+          <button class="demo-btn demo-surface">Surface Button</button>
+        </div>
+      </div>
+      <div class="kit-card">
+        <h3>Skala Tipografi &amp; Tabular Figures</h3>
+        <div style="font-size:22px;font-weight:800;line-height:1.2;">Heading Utama · AlbetLearn.ai</div>
+        <div style="font-size:14px;color:var(--text-secondary);margin-top:4px;">Body copy 14–16px dengan line-height 1.5–1.65 dan lebar baca ideal 60–72ch.</div>
+        <div style="margin-top:8px;font-family:ui-monospace,monospace;font-variant-numeric:tabular-nums;font-size:13px;color:var(--highlight);">
+          LV.12 · 1,450 XP · Streak 7 hr · 85% Kesiapan · 25:00
+        </div>
+      </div>
+    </div>
+
+    <div class="section-head">
+      <div>
+        <h2>2. Galeri Tangkapan Layar Nyata (Desktop 1280×800 vs Mobile 390×844)</h2>
+        <p>Klik gambar mana saja untuk memperbesar (lightbox). Seluruh gambar diambil langsung dari build produksi terbaru melalui <code>npx e2e run</code>.</p>
+      </div>
+      <span class="badge">docs/ui-ux-snapshot/screenshots/</span>
+    </div>
+
+    <div id="gallery-root"></div>
+  </main>
+
+  <div id="lightbox" class="lightbox" onclick="closeLightbox()">
+    <button class="lightbox-close" onclick="closeLightbox()">Tutup (ESC)</button>
+    <img id="lightbox-img" src="" alt="Preview layar penuh" onclick="event.stopPropagation()" />
+  </div>
+
+  <script>
+    const SCREENS = [
+      {
+        num: "01",
+        title: "Landing Showcase — Deep Navy (Default)",
+        note: "Hero, floating pill navbar, switcher tema, CTA Mulai Belajar Gratis & Coba Modul Demo Instan, skip-link aksesibel.",
+        desktop: "ui-ux-snapshot/screenshots/001-desktop-1280-01-landing-dark.png",
+        mobile: "ui-ux-snapshot/screenshots/001-mobile-390-01-landing-dark.png"
+      },
+      {
+        num: "02",
+        title: "Landing Showcase — Light Navy",
+        note: "Mode terang kontras tinggi WCAG AA (>= 4.5:1) dengan permukaan biru pucat #f4f8ff & kartu putih bersih.",
+        desktop: "ui-ux-snapshot/screenshots/002-desktop-1280-01b-landing-light.png",
+        mobile: "ui-ux-snapshot/screenshots/002-mobile-390-01b-landing-light.png"
+      },
+      {
+        num: "03",
+        title: "Onboarding Cepat 30 Detik (Modal)",
+        note: "4 preset tujuan belajar 1-klik, fokus keyboard otomatis masuk dialog, dan bisa ditutup dengan Escape atau Lewati.",
+        desktop: "ui-ux-snapshot/screenshots/003-desktop-1280-02-onboarding-modal.png",
+        mobile: "ui-ux-snapshot/screenshots/003-mobile-390-02-onboarding-modal.png"
+      },
+      {
+        num: "04",
+        title: "Beranda (FocusHome)",
+        note: "Hero Lanjutkan Belajar, Tactical Arena bar, 3 kartu statistik tabular-nums (Streak & Liga, Kartu Due, Misi Hari Ini), dan dek Stage & Modul.",
+        desktop: "ui-ux-snapshot/screenshots/013-desktop-1280-09-beranda-dark.png",
+        mobile: "ui-ux-snapshot/screenshots/009-mobile-390-09-beranda-dark.png"
+      },
+      {
+        num: "05",
+        title: "Materi — Unggah & Modul",
+        note: "Sub-tab Unggah & Modul, Sumber, dan Tempel; dukungan unggah PDF, Link, Teks, Foto, dan Topik AI.",
+        desktop: "ui-ux-snapshot/screenshots/014-desktop-1280-10a-materi-upload.png",
+        mobile: "ui-ux-snapshot/screenshots/010-mobile-390-10a-materi-upload.png"
+      },
+      {
+        num: "06",
+        title: "Belajar — Peta Konsep (Skill Archipelago)",
+        note: "Bar kontrol Peta Konsep terpisah rapi di atas kanvas React Flow tanpa menimpa Node 1; ModuleReadinessBar dengan target sentuh lega.",
+        desktop: "ui-ux-snapshot/screenshots/004-desktop-1280-03-belajar-peta.png",
+        mobile: "ui-ux-snapshot/screenshots/004-mobile-390-03-belajar-peta.png"
+      },
+      {
+        num: "07",
+        title: "Belajar — Catatan Terstruktur & Split Tutor AI",
+        note: "Mode Baca/Cornell/Split/Edit, pencarian sub-bab, tombol Ringkas AI berlabel aksesibel, dan sidebar Tutor AI kontekstual.",
+        desktop: "ui-ux-snapshot/screenshots/005-desktop-1280-04-belajar-catatan.png",
+        mobile: "ui-ux-snapshot/screenshots/005-mobile-390-04-belajar-catatan.png"
+      },
+      {
+        num: "08",
+        title: "Belajar — Flashcard (Active Recall FSRS)",
+        note: "Kartu flip, kalibrasi keyakinan, serta tombol Sumber / Edit / Hapus berukuran nyaman (>= 32px, gap 8px).",
+        desktop: "ui-ux-snapshot/screenshots/006-desktop-1280-05-belajar-flashcard.png",
+        mobile: "ui-ux-snapshot/screenshots/006-mobile-390-05-belajar-flashcard.png"
+      },
+      {
+        num: "09",
+        title: "Belajar — Kuis Adaptif",
+        note: "3 preset siap jalan (Cepat, Standar, Boss Bab) dengan progressive disclosure untuk Atur Manual di bagian bawah.",
+        desktop: "ui-ux-snapshot/screenshots/007-desktop-1280-06-belajar-kuis.png",
+        mobile: "ui-ux-snapshot/screenshots/007-mobile-390-06-belajar-kuis.png"
+      },
+      {
+        num: "10",
+        title: "Belajar — Boss Bab",
+        note: "Arena tantangan soal konsep terlemah dengan tampilan visual tegas dan kontras status terjaga.",
+        desktop: "ui-ux-snapshot/screenshots/008-desktop-1280-07-belajar-boss.png",
+        mobile: "ui-ux-snapshot/screenshots/008-mobile-390-07-belajar-boss.png"
+      },
+      {
+        num: "11",
+        title: "Belajar — Podcast AI (Lainnya)",
+        note: "Dialog audio 2 peran (Host & Mentor) dengan kontrol pemutaran dan transkrip sinkron.",
+        desktop: "ui-ux-snapshot/screenshots/009-desktop-1280-08-belajar-podcast.png"
+      },
+      {
+        num: "12",
+        title: "Belajar — Blurting (Lainnya)",
+        note: "Latihan kertas kosong berbatas waktu 3–5 menit untuk mendeteksi celah ingatan secara aktif.",
+        desktop: "ui-ux-snapshot/screenshots/010-desktop-1280-08-belajar-blurting.png"
+      },
+      {
+        num: "13",
+        title: "Belajar — Feynman Voice & Socratic AI (Lainnya)",
+        note: "Uji pemahaman dengan mengajar ulang lewat suara atau teks dengan panduan kerangka 3 langkah.",
+        desktop: "ui-ux-snapshot/screenshots/011-desktop-1280-08-belajar-feynman.png"
+      },
+      {
+        num: "14",
+        title: "Belajar — Mode H-1 Cram (Lainnya)",
+        note: "Drill kilat menjelang ujian yang memprioritaskan konsep rawan lupa dan ringkasan poin penting.",
+        desktop: "ui-ux-snapshot/screenshots/012-desktop-1280-08-belajar-cram.png"
+      },
+      {
+        num: "15",
+        title: "Makima AI Studio",
+        note: "Stage karakter 2D/VRM dengan kontrol zoom proporsional, badge ramah pengguna (Karakter Live), Telepon Makima, dan ruang obrolan kontekstual.",
+        desktop: "ui-ux-snapshot/screenshots/015-desktop-1280-11-makima-studio.png",
+        mobile: "ui-ux-snapshot/screenshots/011-mobile-390-11-makima-studio.png"
+      },
+      {
+        num: "16",
+        title: "Progres & Statistik (Study Analytics)",
+        note: "Heatmap aktivitas 30 hari, penguasaan per modul, akurasi kalibrasi keyakinan, dan daftar Topik Rawan Lupa.",
+        desktop: "ui-ux-snapshot/screenshots/016-desktop-1280-12-progres-analytics.png",
+        mobile: "ui-ux-snapshot/screenshots/012-mobile-390-12-progres-analytics.png"
+      },
+      {
+        num: "17",
+        title: "Rank Ladder (Tangga Liga)",
+        note: "Progres liga Iron hingga Mythic, streak freeze, dan pencapaian XP.",
+        desktop: "ui-ux-snapshot/screenshots/017-desktop-1280-13-rank-ladder.png"
+      },
+      {
+        num: "18",
+        title: "Settings Studio (4 Tab Auto-Save)",
+        note: "Panel slide-over 4 tab (Umum, Belajar, Makima & Suara, Lanjutan) dengan auto-save instan dan tata letak lega di desktop maupun mobile.",
+        desktop: "ui-ux-snapshot/screenshots/018-desktop-1280-14-settings-studio.png",
+        mobile: "ui-ux-snapshot/screenshots/013-mobile-390-14-settings-studio.png"
+      }
+    ];
+
+    const root = document.getElementById("gallery-root");
+    root.innerHTML = SCREENS.map((s) => `
+      <article class="screen-card">
+        <div class="screen-header">
+          <div class="screen-title"><span class="screen-num">${s.num}</span><span>${s.title}</span></div>
+          <span class="badge">${s.mobile ? "Desktop + Mobile" : "Desktop"}</span>
+        </div>
+        <p class="screen-note">${s.note}</p>
+        <div class="${s.mobile ? "shot-pair" : "shot-single"}">
+          <figure class="shot-frame" style="margin:0">
+            <figcaption class="shot-cap"><span>Desktop</span><span>1280 × 800</span></figcaption>
+            <img src="${s.desktop}" alt="${s.title} — Desktop" loading="lazy" onclick="openLightbox(this.src)" />
+          </figure>
+          ${s.mobile ? `
+          <figure class="shot-frame" style="margin:0">
+            <figcaption class="shot-cap"><span>Mobile</span><span>390 × 844</span></figcaption>
+            <img src="${s.mobile}" alt="${s.title} — Mobile" loading="lazy" onclick="openLightbox(this.src)" />
+          </figure>` : ""}
+        </div>
+      </article>
+    `).join("");
+
+    function setTheme(theme) {
+      document.documentElement.dataset.theme = theme;
+      document.querySelectorAll("[data-theme-btn]").forEach((btn) => {
+        btn.classList.toggle("active", btn.getAttribute("data-theme-btn") === theme);
+      });
+    }
+
+    function openLightbox(src) {
+      const lb = document.getElementById("lightbox");
+      document.getElementById("lightbox-img").src = src;
+      lb.classList.add("open");
+    }
+
+    function closeLightbox() {
+      document.getElementById("lightbox").classList.remove("open");
+    }
+
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") closeLightbox();
+    });
+  </script>
+</body>
+</html>

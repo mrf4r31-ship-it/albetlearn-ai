@@ -151,7 +151,7 @@ function ToggleRow({
       <span
         className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors ${
           checked
-            ? "border-[#2563EB] bg-[#2563EB]"
+            ? "border-[var(--accent-bg)] bg-[var(--accent-bg)]"
             : "border-[var(--border-strong)] bg-[var(--surface-panel)]"
         }`}
       >
@@ -208,10 +208,11 @@ function SegmentedRow<T extends string>({
             <button
               key={opt.value}
               type="button"
+              aria-pressed={active}
               onClick={() => onChange(opt.value)}
-              className={`flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors ${
+              className={`flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors ${
                 active
-                  ? "border-[#2563EB] bg-[#2563EB] text-white"
+                  ? "border-[var(--accent-bg)] bg-[var(--accent-bg)] text-[var(--accent-fg)]"
                   : "border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
               }`}
             >
@@ -267,6 +268,7 @@ function SliderRow({
       </div>
       <input
         type="range"
+        aria-label={label}
         min={min}
         max={max}
         step={step}
@@ -347,6 +349,7 @@ export function SettingsStudio({
   const normalizedTab = normalizeSettingsTab(activeTab);
 
   const {
+    activePreset,
     learningModes,
     extraction,
     cognitive,
@@ -588,16 +591,6 @@ export function SettingsStudio({
     }
   };
 
-  const simpleThemeValue: "dark" | "light" | "system" =
-    appearance.theme === "light"
-      ? "light"
-      : appearance.theme === "system"
-      ? "system"
-      : "dark";
-
-  const simpleTextSizeValue: "md" | "lg" =
-    appearance.textSize === "lg" ? "lg" : "md";
-
   const simpleQuizDefault: "5" | "10" =
     session.quizQuestionCount <= 6 ? "5" : "10";
 
@@ -626,20 +619,19 @@ export function SettingsStudio({
           />
 
           <motion.aside
-            initial={appearance.reducedMotion ? { x: 0 } : { x: "100%" }}
-            animate={{ x: 0 }}
-            exit={appearance.reducedMotion ? { opacity: 0 } : { x: "100%" }}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
             transition={{
-              type: "tween",
-              duration: appearance.reducedMotion ? 0 : 0.2,
+              duration: appearance.reducedMotion ? 0 : 0.14,
             }}
             className="relative z-10 flex h-dvh w-full max-w-xl flex-col border-l border-[var(--border-strong)] bg-[var(--surface-panel)] shadow-2xl"
           >
             {/* Compact Header with Auto-Save Badge */}
-            <div className="flex items-center justify-between gap-3 border-b border-[var(--divider-subtle)] px-5 py-4">
+            <div className="flex items-center justify-between gap-3 border-b border-[var(--border-subtle)] px-5 py-4">
               <div className="flex items-center gap-3 min-w-0">
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#2563EB] text-white">
-                  <Sliders className="h-4 w-4" />
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] text-[var(--highlight)]">
+                  <Sliders className="h-4 w-4" aria-hidden="true" />
                 </div>
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
@@ -653,7 +645,7 @@ export function SettingsStudio({
                           animate={{ opacity: 1, y: 0 }}
                           exit={{ opacity: 0 }}
                           data-testid="settings-autosave-badge"
-                          className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-semibold text-emerald-400"
+                          className="inline-flex items-center gap-1 rounded-full bg-[var(--status-ok-soft)] px-2 py-0.5 text-[11px] font-semibold text-[var(--status-ok)]"
                         >
                           <Check className="h-3 w-3" />
                           <span>Tersimpan</span>
@@ -661,8 +653,8 @@ export function SettingsStudio({
                       )}
                     </AnimatePresence>
                   </div>
-                  <p className="truncate text-xs text-[var(--text-secondary)]">
-                    Semua perubahan langsung disimpan otomatis.
+                  <p className="truncate text-xs text-[var(--text-muted)]">
+                    Disimpan otomatis.
                   </p>
                 </div>
               </div>
@@ -671,40 +663,38 @@ export function SettingsStudio({
                 type="button"
                 onClick={onClose}
                 aria-label="Tutup Pengaturan"
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
             {/* 4 Clean Tabs */}
-            <div
-              role="tablist"
-              aria-label="Tab Pengaturan"
-              className="grid grid-cols-4 border-b border-[var(--divider-subtle)] bg-[var(--surface-panel)] px-3 pt-1.5"
-            >
-              {TABS.map((tab) => {
-                const Icon = tab.icon;
-                const isActive = normalizedTab === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    role="tab"
-                    data-testid={`settings-tab-${tab.id}`}
-                    aria-selected={isActive}
-                    onClick={() => onTabChange(tab.id)}
-                    className={`flex min-h-[46px] flex-col sm:flex-row items-center justify-center gap-1.5 border-b-2 px-1.5 py-2 text-[11px] sm:text-xs font-semibold transition-colors ${
-                      isActive
-                        ? "border-[#2563EB] text-[var(--text-primary)]"
-                        : "border-transparent text-[var(--text-muted)] hover:text-[var(--text-secondary)]"
-                    }`}
-                  >
-                    <Icon className="h-3.5 w-3.5 shrink-0" />
-                    <span className="truncate">{tab.label}</span>
-                  </button>
-                );
-              })}
+            <div className="border-b border-[var(--border-subtle)] px-4 py-2.5">
+              <div
+                role="tablist"
+                aria-label="Tab Pengaturan"
+                className="tab-tray grid w-full grid-cols-4"
+              >
+                {TABS.map((tab) => {
+                  const Icon = tab.icon;
+                  const isActive = normalizedTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      role="tab"
+                      data-testid={`settings-tab-${tab.id}`}
+                      aria-selected={isActive}
+                      onClick={() => onTabChange(tab.id)}
+                      className="tab-item min-w-0 flex-col sm:flex-row justify-center px-1.5 py-1.5 text-[11px] sm:text-xs"
+                    >
+                      <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span className="truncate">{tab.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             {/* Tab Content */}
@@ -713,28 +703,107 @@ export function SettingsStudio({
               {normalizedTab === "general" && (
                 <>
                   <SettingCard>
-                    <SegmentedRow<"dark" | "light" | "system">
-                      label="Tema Tampilan"
-                      description="Pilih warna latar yang paling nyaman untuk matamu."
-                      value={simpleThemeValue}
+                    <div className="px-4 py-3.5 space-y-2.5">
+                      <div>
+                        <div className="text-sm font-semibold text-[var(--text-primary)]">
+                          Tema Tampilan
+                        </div>
+                        <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+                          Kontras WCAG 2.2 AA (≥ 4.5:1).
+                        </p>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        {(
+                          [
+                            {
+                              value: "obsidian" as ThemeMode,
+                              label: "Obsidian",
+                              desc: "Bento Gelap",
+                              bg: "#121215",
+                              fg: "#f8fafc",
+                            },
+                            {
+                              value: "dark" as ThemeMode,
+                              label: "Deep Navy",
+                              desc: "Navy Klasik",
+                              bg: "#0c1730",
+                              fg: "#f1f5f9",
+                            },
+                            {
+                              value: "amoled" as ThemeMode,
+                              label: "AMOLED",
+                              desc: "Hitam Pekat",
+                              bg: "#04060c",
+                              fg: "#f8fafc",
+                            },
+                            {
+                              value: "light" as ThemeMode,
+                              label: "Light Navy",
+                              desc: "Terang AA",
+                              bg: "#ffffff",
+                              fg: "#0b1733",
+                            },
+                          ] as const
+                        ).map((opt) => {
+                          const active = appearance.theme === opt.value;
+                          return (
+                            <button
+                              key={opt.value}
+                              type="button"
+                              data-testid={`settings-theme-${opt.value}`}
+                              aria-pressed={active}
+                              onClick={() => {
+                                updateAppearance({ theme: opt.value });
+                                flashSaved();
+                              }}
+                              style={{
+                                backgroundColor: opt.bg,
+                                color: opt.fg,
+                                borderColor: active
+                                  ? "var(--accent-bg)"
+                                  : "var(--border-subtle)",
+                              }}
+                              className="flex flex-col items-start rounded-xl border-2 p-3 text-left transition-transform active:scale-[0.98]"
+                            >
+                              <div className="flex w-full items-center justify-between gap-1">
+                                <span className="text-xs font-semibold">
+                                  {opt.label}
+                                </span>
+                                {active && (
+                                  <Check className="h-3.5 w-3.5 text-[#2563eb]" aria-hidden="true" />
+                                )}
+                              </div>
+                              <span className="mt-0.5 text-[10px] opacity-75">
+                                {opt.desc}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <button
+                        type="button"
+                        data-testid="settings-theme-system"
+                        onClick={() => {
+                          updateAppearance({ theme: "system" });
+                          flashSaved();
+                        }}
+                        className={`w-full rounded-xl border px-3 py-2 text-xs font-medium transition-colors ${
+                          appearance.theme === "system"
+                            ? "border-[var(--accent-bg)] bg-[var(--accent-soft)] text-[var(--text-primary)] font-semibold"
+                            : "border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]"
+                        }`}
+                      >
+                        Ikut Tema Sistem OS
+                      </button>
+                    </div>
+
+                    <SegmentedRow<TextSize>
+                      label="Ukuran Teks"
+                      description="14px / 16px / 18px."
+                      value={appearance.textSize}
                       columns={3}
                       options={[
-                        { value: "dark", label: "Gelap" },
-                        { value: "light", label: "Terang" },
-                        { value: "system", label: "Ikut Sistem" },
-                      ]}
-                      onChange={(theme) => {
-                        updateAppearance({ theme });
-                        flashSaved();
-                      }}
-                    />
-
-                    <SegmentedRow<"md" | "lg">
-                      label="Ukuran Teks"
-                      description="Perbesar huruf catatan, kartu, dan soal jika ingin lebih lega dibaca."
-                      value={simpleTextSizeValue}
-                      columns={2}
-                      options={[
+                        { value: "sm", label: "Kecil" },
                         { value: "md", label: "Normal" },
                         { value: "lg", label: "Besar" },
                       ]}
@@ -744,9 +813,19 @@ export function SettingsStudio({
                       }}
                     />
 
+                    <ToggleRow
+                      label="Kurangi Gerakan"
+                      description="Nonaktifkan animasi RPG dan transisi."
+                      checked={appearance.reducedMotion}
+                      onChange={(reducedMotion) => {
+                        updateAppearance({ reducedMotion });
+                        flashSaved();
+                      }}
+                    />
+
                     <SegmentedRow<string>
                       label="Target Belajar Harian"
-                      description="Durasi santai harian yang ingin kamu capai secara konsisten."
+                      description="Durasi fokus harian."
                       value={String(appearance.dailyGoalMinutes ?? 15)}
                       columns={3}
                       options={[
@@ -878,6 +957,7 @@ export function SettingsStudio({
                       updateAppearance({
                         theme: DEFAULT_APPEARANCE.theme,
                         textSize: DEFAULT_APPEARANCE.textSize,
+                        reducedMotion: DEFAULT_APPEARANCE.reducedMotion,
                         dailyGoalMinutes: DEFAULT_APPEARANCE.dailyGoalMinutes,
                       });
                       flashSaved();
@@ -896,7 +976,7 @@ export function SettingsStudio({
                       value={companion.personaTone}
                       columns={3}
                       options={[
-                        { value: "flirty_soft", label: "Makima Klasik (Awal)" },
+                        { value: "flirty_soft", label: "Penyayang & Centil" },
                         { value: "warm_calm", label: "Ramah Kalem" },
                         { value: "pro_casual", label: "Profesional Santai" },
                       ]}
@@ -990,13 +1070,13 @@ export function SettingsStudio({
                 </>
               )}
 
-              {/* TAB 3: MAKIMA & SUARA (ULTRA-SIMPLE & 100% BEKERJA) */}
+              {/* TAB 3: MAKIMA & SUARA (SIMPEL & BEBAS CLUTTER) */}
               {normalizedTab === "makima" && (
                 <>
                   <SettingCard>
                     <ToggleRow
                       label="Tampilkan Makima di Layar"
-                      description="Munculkan Makima di pojok layar untuk menyemangati selama belajar."
+                      description="Munculkan ikon/karakter Makima di sudut layar."
                       checked={companion.enabled}
                       onChange={(next) => {
                         companion.setEnabled(next);
@@ -1005,11 +1085,11 @@ export function SettingsStudio({
                     />
 
                     <SliderRow
-                      label="Ukuran Karakter Makima"
-                      description="Bebas perbesar atau perkecil Makima (55%–165%)."
-                      value={companion.scalePercent}
-                      min={55}
-                      max={165}
+                      label="Ukuran Karakter"
+                      description="Skala karakter bebas dari mungil hingga penuh layar (45%–400%)."
+                      value={Math.min(400, companion.scalePercent)}
+                      min={45}
+                      max={400}
                       step={5}
                       formatValue={(v) => `${v}%`}
                       onChange={(pct) => {
@@ -1020,7 +1100,7 @@ export function SettingsStudio({
 
                     <SegmentedRow<VoiceProfileId>
                       label="Suara Makima"
-                      description="Pilih suara wanita Makima dalam 1 klik."
+                      description="Pilih suara atau bisukan."
                       value={activeVoiceProfile}
                       columns={2}
                       options={[
@@ -1028,7 +1108,7 @@ export function SettingsStudio({
                           value: opt.id as VoiceProfileId,
                           label: opt.label,
                         })),
-                        { value: "mute", label: "Bisu (Matikan Suara)" },
+                        { value: "mute", label: "Bisu" },
                       ]}
                       onChange={(profileId) => {
                         companion.selectVoiceProfile(profileId);
@@ -1036,72 +1116,22 @@ export function SettingsStudio({
                       }}
                     />
 
-                    {/* Info Sumber Model Suara Aktif + Panduan Gemini TTS */}
-                    {(() => {
-                      const activeOpt = VOICE_PROFILE_OPTIONS.find(
-                        (o) => o.id === activeVoiceProfile
-                      );
-                      return (
-                        <div className="px-4 py-3 space-y-2">
-                          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-3 py-2 text-[11px] space-y-1">
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <span className="text-[var(--text-secondary)]">
-                                Sumber model dipakai:
-                              </span>
-                              <span className="font-mono font-bold text-[var(--text-primary)]">
-                                {activeOpt
-                                  ? `${activeOpt.engineSource} · ${activeOpt.modelCode}`
-                                  : "Bisu (Suara Dimatikan)"}
-                              </span>
-                            </div>
-                            {activeVoiceProfile !== "mute" &&
-                              companion.lastActiveTtsProvider && (
-                                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)]/60 pt-1">
-                                  <span className="text-[var(--text-secondary)]">
-                                    Audio terakhir diputar:
-                                  </span>
-                                  <span className="font-mono font-bold text-[#38BDF8]">
-                                    {companion.lastActiveTtsProvider}
-                                  </span>
-                                </div>
-                              )}
+                    {activeVoiceProfile === "gemini_leda" &&
+                      companion.voiceNotice &&
+                      companion.voiceNotice.reason !== "recovered" && (
+                        <div className="px-4 py-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--status-warn)]/40 bg-[var(--status-warn-soft)] px-3 py-2 text-[11px] text-[var(--status-warn)]">
+                            <span>{companion.voiceNotice.title}</span>
+                            <button
+                              type="button"
+                              onClick={() => void companion.retryGeminiTts()}
+                              className="rounded-md border border-[var(--status-warn)]/50 px-2 py-0.5 text-[10px] font-semibold"
+                            >
+                              Coba Lagi
+                            </button>
                           </div>
-
-                          {activeVoiceProfile === "gemini_leda" && (
-                            <div className="rounded-xl border border-[#38BDF8]/35 bg-[#132347]/60 px-3 py-2 text-[11px] leading-relaxed text-slate-200 space-y-1.5">
-                              <div>
-                                <strong className="text-[#38BDF8]">
-                                  Info Mode Gemini TTS (Leda):
-                                </strong>{" "}
-                                Suara diproses studio AI Google (lebih ekspresif, jeda awal 1–3 detik, memakai kuota API Gemini). Jika kuota Gemini penuh/sibuk, suara otomatis memakai cadangan wanita{" "}
-                                <strong className="text-white">
-                                  Edge Neural · Gadis (ID)
-                                </strong>{" "}
-                                agar tetap halus.
-                              </div>
-                              {companion.voiceNotice &&
-                                companion.voiceNotice.reason !== "recovered" && (
-                                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-400/35 bg-amber-500/12 px-2.5 py-1.5 text-amber-200">
-                                    <span>
-                                      <strong className="text-amber-100">
-                                        {companion.voiceNotice.title}:
-                                      </strong>{" "}
-                                      {companion.voiceNotice.message}
-                                    </span>
-                                    <button
-                                      type="button"
-                                      onClick={() => void companion.retryGeminiTts()}
-                                      className="shrink-0 rounded-md border border-amber-300/45 bg-amber-400/20 px-2 py-0.5 text-[10px] font-bold text-amber-100 hover:bg-amber-400/30"
-                                    >
-                                      Coba Gemini Lagi
-                                    </button>
-                                  </div>
-                                )}
-                            </div>
-                          )}
                         </div>
-                      );
-                    })()}
+                      )}
 
                     {activeVoiceProfile === "browser" && (
                       <div className="px-4 py-3.5 space-y-1.5">
@@ -1109,7 +1139,7 @@ export function SettingsStudio({
                           htmlFor="makima-simple-browser-voice-select"
                           className="block text-sm font-semibold text-[var(--text-primary)]"
                         >
-                          Suara Browser Terpasang
+                          Suara Browser
                         </label>
                         <select
                           id="makima-simple-browser-voice-select"
@@ -1118,9 +1148,9 @@ export function SettingsStudio({
                             companion.setBrowserVoiceUri(e.target.value);
                             flashSaved();
                           }}
-                          className="mt-1 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-3 py-2 text-xs font-semibold text-[var(--text-primary)] focus:border-[#38BDF8] focus:outline-none"
+                          className="mt-1 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-3 py-2 text-xs font-medium text-[var(--text-primary)] focus:border-[var(--border-strong)] focus:outline-none"
                         >
-                          <option value="">Otomatis (Indonesia Terbaik)</option>
+                          <option value="">Otomatis (Indonesia)</option>
                           {browserVoices.map((v) => (
                             <option key={v.uri} value={v.uri}>
                               {v.name} ({v.lang})
@@ -1134,13 +1164,13 @@ export function SettingsStudio({
                       <>
                         <SegmentedRow<VoiceStylePreset>
                           label="Vibe Suara"
-                          description="Atur tempo & nuansa bicara Makima."
+                          description="Tempo & nuansa bicara."
                           value={companion.voicePreset}
                           columns={3}
                           options={[
-                            { value: "sweet", label: "Manja & Ceria" },
-                            { value: "alluring", label: "Lembut & Santai" },
-                            { value: "natural", label: "Fokus Belajar" },
+                            { value: "sweet", label: "Ceria" },
+                            { value: "alluring", label: "Santai" },
+                            { value: "natural", label: "Fokus" },
                           ]}
                           onChange={(preset) => {
                             companion.setVoicePreset(preset);
@@ -1149,20 +1179,20 @@ export function SettingsStudio({
                         />
 
                         <SliderRow
-                          label="Volume Suara"
-                          description="Atur seberapa keras suara Makima secara langsung (0% = bisu)."
+                          label="Volume"
+                          description="0% = bisu."
                           value={Math.round(companion.voiceVolume * 100)}
                           min={0}
                           max={100}
                           step={5}
-                          formatValue={(v) => (v === 0 ? "0% (Bisu)" : `${v}%`)}
+                          formatValue={(v) => (v === 0 ? "Bisu" : `${v}%`)}
                           onChange={(pct) => {
                             companion.setVoiceVolume(pct / 100);
                             flashSaved();
                           }}
                         />
 
-                        <div className="px-4 py-3.5">
+                        <div className="flex gap-2 px-4 py-3.5">
                           <button
                             type="button"
                             data-testid="settings-test-voice-btn"
@@ -1173,30 +1203,39 @@ export function SettingsStudio({
                                 void companion.testVoice();
                               }
                             }}
-                            className={`inline-flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold text-white transition-colors ${
+                            className={`flex-1 inline-flex min-h-[38px] items-center justify-center gap-2 rounded-xl px-4 text-xs font-semibold transition-colors ${
                               companion.isAudioPlaying
-                                ? "bg-rose-500 hover:bg-rose-600"
-                                : companion.isSpeaking
-                                ? "border border-[#38BDF8]/50 bg-[#132347] text-[#38BDF8] hover:bg-[#1A2F5E]"
-                                : "bg-[#2563EB] hover:bg-[#1D4ED8]"
+                                ? "bg-[var(--status-danger)] text-white"
+                                : "bg-[var(--accent-bg)] text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
                             }`}
                           >
                             {companion.isAudioPlaying ? (
                               <>
-                                <Square className="h-3.5 w-3.5 fill-current" />
-                                <span>Hentikan Suara</span>
+                                <Square className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                                <span>Stop</span>
                               </>
                             ) : companion.isSpeaking ? (
                               <>
-                                <Loader2 className="h-4 w-4 animate-spin" />
-                                <span>Menyiapkan Suara…</span>
+                                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                                <span>Memuat…</span>
                               </>
                             ) : (
                               <>
-                                <Volume2 className="h-4 w-4" />
+                                <Volume2 className="h-4 w-4" aria-hidden="true" />
                                 <span>Tes Suara</span>
                               </>
                             )}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              companion.resetPosition();
+                              flashSaved();
+                            }}
+                            className="btn-secondary min-h-[38px] px-3 text-xs"
+                          >
+                            Reset Posisi
                           </button>
                         </div>
                       </>
@@ -1512,9 +1551,11 @@ export function SettingsStudio({
                       value={extraction.quizFormat}
                       columns={3}
                       options={[
-                        { value: "pilihan_ganda", label: "Pilihan Ganda" },
-                        { value: "esai", label: "Esai" },
                         { value: "campuran", label: "Campuran" },
+                        { value: "pilihan_ganda", label: "Pilihan Ganda" },
+                        { value: "benar_salah", label: "Benar/Salah" },
+                        { value: "esai", label: "Esai" },
+                        { value: "studi_kasus", label: "Studi Kasus" },
                       ]}
                       onChange={(quizFormat) => {
                         updateExtraction({ quizFormat });
@@ -1689,14 +1730,14 @@ export function SettingsStudio({
                     />
 
                     <SegmentedRow<ThemeMode>
-                      label="Opsi Tema Tambahan (AMOLED)"
+                      label="Tema Lengkap"
                       value={appearance.theme}
                       columns={4}
                       options={[
+                        { value: "obsidian", label: "Obsidian" },
                         { value: "dark", label: "Deep Navy" },
                         { value: "amoled", label: "AMOLED" },
-                        { value: "light", label: "Terang" },
-                        { value: "system", label: "Sistem" },
+                        { value: "light", label: "Light Navy" },
                       ]}
                       onChange={(theme) => {
                         updateAppearance({ theme });
@@ -1971,7 +2012,9 @@ export function SettingsStudio({
 
             {/* Subtle Footer */}
             <div className="flex items-center justify-between gap-2 border-t border-[var(--divider-subtle)] bg-[var(--surface-bg)]/60 px-5 py-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] text-[11px] text-[var(--text-muted)]">
-              <span>{PRESET_DEFINITIONS.mastery_penuh.label} · Auto-Save Aktif</span>
+              <span>
+                {(PRESET_DEFINITIONS[activePreset] ?? PRESET_DEFINITIONS.mastery_penuh).label} · Auto-Save Aktif
+              </span>
               <span>{APP_INFO.name}</span>
             </div>
           </motion.aside>

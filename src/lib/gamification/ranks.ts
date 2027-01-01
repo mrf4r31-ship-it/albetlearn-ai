@@ -190,7 +190,7 @@ export function getPlayerRankProgress(rawXp: number): PlayerRankProgress {
     const mythicStars = Math.floor(offset / tier.divisionStep) + 1;
     const xpInStep = offset % tier.divisionStep;
     const stepSize = tier.divisionStep;
-    const progressPct = Math.min(100, Math.round((xpInStep / stepSize) * 100));
+    const progressPct = Math.min(99, Math.floor((xpInStep / stepSize) * 100));
     const baseIndex = (RANK_TIERS.length - 1) * 3;
     return {
       tier,
@@ -212,7 +212,7 @@ export function getPlayerRankProgress(rawXp: number): PlayerRankProgress {
   const division = DIVISIONS[divIdx];
   const xpInStep = offset - divIdx * tier.divisionStep;
   const stepSize = tier.divisionStep;
-  const progressPct = Math.min(100, Math.round((xpInStep / stepSize) * 100));
+  const progressPct = Math.min(99, Math.floor((xpInStep / stepSize) * 100));
 
   let nextLabel: string;
   if (divIdx < 2) {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   BrainCircuit,
   Code2,
@@ -26,33 +26,29 @@ const GOAL_CARDS: {
   {
     id: "exam",
     title: "Kebut Ujian H-1",
-    subtitle:
-      "Fokus Active Recall cepat, Kuis adaptif, dan Cram H-1 tanpa penguncian materi.",
-    badge: "Preset Kebut Ujian",
+    subtitle: "Flashcard cepat, kuis kilat, dan lembar Mode H-1.",
+    badge: "Cepat",
     icon: Flame,
   },
   {
     id: "mastery",
     title: "Kuliah Rutin / Mastery",
-    subtitle:
-      "Semua 5 mode aktif lengkap dengan peta prasyarat, FIRe, dan retensi jangka panjang 90%.",
-    badge: "Preset Mastery Penuh",
+    subtitle: "Peta konsep FIRe, FSRS retensi 90%, dan Boss Bab.",
+    badge: "Rekomendasi",
     icon: Crown,
   },
   {
     id: "language",
     title: "Belajar Bahasa",
-    subtitle:
-      "Fokus hafalan kosakata FSRS, Cram harian, plus latihan pelafalan & suara Feynman.",
-    badge: "Bilingual + Voice",
+    subtitle: "Kosakata FSRS bilingual plus latihan suara Feynman.",
+    badge: "Bilingual",
     icon: Languages,
   },
   {
     id: "programming",
     title: "Pemrograman & IT",
-    subtitle:
-      "Materi mendalam dengan peta konsep, latihan debugging, dan penjelasan Feynman ketat.",
-    badge: "Konsep & Praktik",
+    subtitle: "Peta konsep mendalam dan bedah kode bertahap.",
+    badge: "Praktik",
     icon: Code2,
   },
 ];
@@ -66,6 +62,8 @@ export function QuickOnboardingModal() {
   } = useSettingsStore();
 
   const [open, setOpen] = useState(false);
+  const dialogPanelRef = useRef<HTMLDivElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -74,6 +72,10 @@ export function QuickOnboardingModal() {
       try {
         const done = window.localStorage.getItem(ONBOARDING_STORAGE_KEY);
         if (done !== "1") {
+          previousFocusRef.current =
+            document.activeElement instanceof HTMLElement
+              ? document.activeElement
+              : null;
           setOpen(true);
         }
       } catch {
@@ -85,6 +87,14 @@ export function QuickOnboardingModal() {
     };
   }, []);
 
+  useEffect(() => {
+    if (!open) return;
+    const raf = window.requestAnimationFrame(() => {
+      dialogPanelRef.current?.focus();
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [open]);
+
   const markDone = () => {
     try {
       window.localStorage.setItem(ONBOARDING_STORAGE_KEY, "1");
@@ -92,6 +102,9 @@ export function QuickOnboardingModal() {
       // Ignore storage errors
     }
     setOpen(false);
+    window.requestAnimationFrame(() => {
+      previousFocusRef.current?.focus?.();
+    });
   };
 
   useEffect(() => {
@@ -135,30 +148,37 @@ export function QuickOnboardingModal() {
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Onboarding Cepat AlbetLearn.ai"
+      aria-labelledby="onboarding-dialog-title"
       className="fixed inset-0 z-50 flex items-center justify-center p-4"
     >
       <div
         onClick={markDone}
+        aria-hidden="true"
         className="fixed inset-0 bg-black/70 backdrop-blur-[2px]"
       />
-      <div className="relative z-10 max-h-[90dvh] w-full max-w-xl overflow-y-auto rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-panel)] p-5 sm:p-6 shadow-2xl space-y-5">
+      <div
+        ref={dialogPanelRef}
+        tabIndex={-1}
+        className="bento-card rpg-frame relative z-10 max-h-[90dvh] w-full max-w-xl overflow-y-auto p-6 shadow-2xl space-y-5 outline-none"
+      >
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-start gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--border-strong)] bg-[var(--accent-bg)] text-[var(--accent-fg)]">
-              <BrainCircuit className="h-5 w-5" />
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] text-[var(--highlight)]">
+              <BrainCircuit className="h-5 w-5" aria-hidden="true" />
             </div>
             <div>
-              <div className="inline-flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase tracking-widest text-[var(--text-muted)]">
-                <Sparkles className="h-3 w-3" />
-                <span>Setup Cepat 30 Detik</span>
+              <div className="inline-flex items-center gap-1.5 font-mono text-[11px] font-medium uppercase tracking-wider text-[var(--highlight)]">
+                <Sparkles className="h-3 w-3" aria-hidden="true" />
+                <span>Setup Cepat · 1 Klik</span>
               </div>
-              <h2 className="mt-0.5 text-lg font-bold tracking-tight text-[var(--text-primary)]">
+              <h2
+                id="onboarding-dialog-title"
+                className="mt-0.5 text-lg font-bold tracking-tight text-[var(--text-primary)]"
+              >
                 Apa tujuan belajarmu hari ini?
               </h2>
-              <p className="mt-1 text-xs text-[var(--text-secondary)]">
-                AlbetLearn.ai akan menyesuaikan mode belajar dan preset secara
-                otomatis. Kamu bisa mengubahnya kapan saja di Settings Studio.
+              <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+                Pilih preset — bisa diubah kapan saja di Pengaturan.
               </p>
             </div>
           </div>
@@ -167,31 +187,51 @@ export function QuickOnboardingModal() {
             type="button"
             onClick={markDone}
             aria-label="Tutup onboarding"
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-bg)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] text-[var(--text-muted)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
           >
-            <X className="h-4 w-4" />
+            <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
 
-        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           {GOAL_CARDS.map((card) => {
             const Icon = card.icon;
+            const isRecommended = card.id === "mastery";
             return (
               <button
                 key={card.id}
                 type="button"
                 onClick={() => handleChooseGoal(card.id)}
-                className="group flex flex-col items-start rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] p-4 text-left transition-colors hover:border-[var(--accent-bg)] hover:bg-[var(--surface-elevated)]"
+                className={`group flex flex-col items-start rounded-2xl border p-4 text-left transition-colors ${
+                  isRecommended
+                    ? "border-[var(--accent-bg)] bg-[var(--accent-soft)] hover:opacity-95"
+                    : "border-[var(--border-subtle)] bg-[var(--surface-elevated)] hover:border-[var(--border-strong)] hover:bg-[var(--surface-hover)]"
+                }`}
               >
                 <div className="flex w-full items-center justify-between gap-2">
-                  <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border-strong)] bg-[var(--surface-panel)] text-[var(--text-primary)] group-hover:bg-[var(--accent-bg)] group-hover:text-[var(--accent-fg)]">
-                    <Icon className="h-4 w-4" />
-                  </div>
-                  <span className="rounded-md border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2 py-0.5 font-mono text-[10px] font-semibold text-[var(--text-muted)]">
-                    {card.badge}
+                  <Icon
+                    className={`h-4 w-4 ${
+                      isRecommended
+                        ? "text-[var(--highlight)]"
+                        : card.id === "exam"
+                          ? "text-[var(--status-warn)]"
+                          : card.id === "language"
+                            ? "text-[var(--status-ok)]"
+                            : "text-[var(--highlight)]"
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <span
+                    className={`font-mono text-[10px] font-medium ${
+                      isRecommended
+                        ? "text-[var(--highlight)]"
+                        : "text-[var(--text-muted)]"
+                    }`}
+                  >
+                    {isRecommended ? "Rekomendasi" : card.badge}
                   </span>
                 </div>
-                <div className="mt-3 text-sm font-bold text-[var(--text-primary)]">
+                <div className="mt-2.5 text-sm font-semibold text-[var(--text-primary)]">
                   {card.title}
                 </div>
                 <p className="mt-1 text-xs leading-relaxed text-[var(--text-secondary)]">
@@ -204,12 +244,12 @@ export function QuickOnboardingModal() {
 
         <div className="flex items-center justify-between border-t border-[var(--border-subtle)] pt-3.5">
           <span className="text-[11px] text-[var(--text-muted)]">
-            Hanya muncul sekali saat pertama membuka aplikasi.
+            Bisa diubah kapan saja di Pengaturan Studio.
           </span>
           <button
             type="button"
             onClick={markDone}
-            className="rounded-xl border border-[var(--border-strong)] bg-[var(--surface-bg)] px-4 py-2 text-xs font-bold text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+            className="btn-secondary min-h-[38px] text-xs"
           >
             Lewati
           </button>

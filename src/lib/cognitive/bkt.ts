@@ -81,10 +81,12 @@ export function updateBktMastery(
       confidence === "yakin" ? 0.24 : confidence === "tebak" ? 0.08 : 0.16;
     updated = Math.max(updated, priorMastery + minGain);
   } else if (confidence === "yakin") {
-    // Active misconception: pull below prior decisively
-    updated = Math.min(updated, Math.max(0.05, priorMastery - 0.22));
+    // Active misconception: pull below prior decisively without ever increasing 0% mastery
+    const floorVal = priorMastery < 0.05 ? 0 : 0.05;
+    updated = Math.min(updated, priorMastery, Math.max(floorVal, priorMastery - 0.22));
   } else {
-    updated = Math.min(updated, Math.max(0.05, priorMastery - 0.1));
+    const floorVal = priorMastery < 0.05 ? 0 : 0.05;
+    updated = Math.min(updated, priorMastery, Math.max(floorVal, priorMastery - 0.1));
   }
 
   return clamp01(updated);

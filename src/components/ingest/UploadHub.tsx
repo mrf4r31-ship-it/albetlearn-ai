@@ -13,19 +13,23 @@ import {
   ClipboardPaste,
   Cloud,
   Cpu,
+  FileAudio,
   FileImage,
   FileText,
   GitMerge,
   Link2,
   Loader2,
-  LogIn,
+  Mic,
+  MicOff,
   MoreHorizontal,
   Pencil,
+  Plus,
   Share2,
   SlidersHorizontal,
   Sparkles,
   Trash2,
   Upload,
+  Wand2,
   Wrench,
   X,
 } from "lucide-react";
@@ -73,8 +77,11 @@ import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { DiagnosticTest } from "@/components/modes/DiagnosticTest";
 import {
+  ACCEPTED_UPLOAD_EXTENSIONS,
   PDF_PAGE_PICKER_THRESHOLD,
+  cleanPastedTranscriptOrMarkup,
   detectFileKind,
+  fitImagesWithinPayloadBudget,
   inspectPdfFile,
   inspectPptxFile,
   parseDocumentFile,
@@ -89,7 +96,85 @@ import { useCompanionStore } from "@/store/useCompanionStore";
 
 type InputTab = "file" | "url" | "paste" | "image" | "topic";
 type TopicLevel = "pemula" | "menengah" | "lanjutan";
+type TopicStyle = "kuliah" | "ujian" | "coding" | "bahasa";
 type ExtractionStage = "idle" | "parsing" | "ai" | "saving" | "done" | "error";
+
+interface SpeechRecognitionAlternativeLike {
+  transcript: string;
+}
+
+interface SpeechRecognitionResultLike {
+  isFinal: boolean;
+  length: number;
+  [index: number]: SpeechRecognitionAlternativeLike;
+}
+
+interface SpeechRecognitionEventLike {
+  resultIndex: number;
+  results: {
+    length: number;
+    [index: number]: SpeechRecognitionResultLike;
+  };
+}
+
+interface SpeechRecognitionLike {
+  lang: string;
+  continuous: boolean;
+  interimResults: boolean;
+  onresult: ((ev: SpeechRecognitionEventLike) => void) | null;
+  onerror: ((ev: { error?: string }) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+}
+
+type SpeechRecognitionCtor = new () => SpeechRecognitionLike;
+
+function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
+  if (typeof window === "undefined") return null;
+  const w = window as unknown as {
+    SpeechRecognition?: SpeechRecognitionCtor;
+    webkitSpeechRecognition?: SpeechRecognitionCtor;
+  };
+  return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
+}
+
+function base64DataUrlToFile(dataUrl: string, fileName: string, mimeType: string): File {
+  const base64 = dataUrl.includes(",") ? dataUrl.split(",")[1] : dataUrl;
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new File([bytes], fileName, { type: mimeType });
+}
+
+const MAX_UPLOAD_FILES = 5;
+const MAX_UPLOAD_IMAGES = 8;
+const MAX_URL_BATCH = 3;
+
+const URL_PLATFORM_BADGES = [
+  "YouTube",
+  "Google Docs/Slides",
+  "Wikipedia",
+  "GitHub",
+  "ArXiv",
+  "Link PDF",
+  "Notion / Artikel",
+] as const;
+
+const URL_KIND_LABELS: Record<string, string> = {
+  youtube: "YouTube",
+  google_doc: "Google Docs",
+  google_slides: "Google Slides",
+  google_sheets: "Google Sheets",
+  wikipedia: "Wikipedia",
+  github: "GitHub",
+  arxiv: "ArXiv",
+  raw_file: "File Teks/Data",
+  remote_pdf: "PDF Online",
+  article: "Artikel Web",
+};
 
 const TOPIC_QUICK_IDEAS = [
   {
@@ -255,7 +340,7 @@ export function UploadHub({
   onOpenSettings,
 }: UploadHubProps) {
   const { learningModes, extraction, cognitive, session } = useSettingsStore();
-  const { user, openAuthModal } = useAuth();
+  const { user } = useAuth();
 
   const [inputTab, setInputTab] = useState<InputTab>("file");
   const [selectedDomain, setSelectedDomain] = useState<SubjectDomain>("auto");
@@ -264,9 +349,10 @@ export function UploadHub({
     null
   );
 
-  // Drag & Drop File state
+  // Drag & Drop File state (supports 1–5 multi-file batching!)
   const [isDragging, setIsDragging] = useState(false);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [queuedFiles, setQueuedFiles] = useState<File[]>([]);
   const [pdfInspection, setPdfInspection] = useState<PdfInspection | null>(null);
   const [pptxInspection, setPptxInspection] = useState<PptxInspection | null>(
     null
@@ -277,16 +363,22 @@ export function UploadHub({
   const [pdfEndInput, setPdfEndInput] = useState("15");
   const [ocrInfoNote, setOcrInfoNote] = useState<string | null>(null);
 
-  // Paste Text state
+  // Paste Text + Live Voice Dictation state
   const [pasteTitle, setPasteTitle] = useState("");
   const [pasteText, setPasteText] = useState("");
+  const [isDictating, setIsDictating] = useState(false);
+  const [dictateLang, setDictateLang] = useState<"id-ID" | "en-US">("id-ID");
+  const [pasteHelperNotice, setPasteHelperNotice] = useState<string | null>(null);
+  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
 
-  // Link URL (YouTube / Web Article) state
+  // Link URL (YouTube / Google Docs / Wikipedia / GitHub / ArXiv / PDF / Web — up to 3 URLs)
   const [urlInput, setUrlInput] = useState("");
+  const [extraUrls, setExtraUrls] = useState<string[]>([]);
 
   // Topic-to-Module Generator state (Belajar dari Nol tanpa upload file)
   const [topicTitle, setTopicTitle] = useState("");
   const [topicLevel, setTopicLevel] = useState<TopicLevel>("menengah");
+  const [topicStyle, setTopicStyle] = useState<TopicStyle>("kuliah");
   const [topicFocus, setTopicFocus] = useState("");
 
   // Step-by-Step Solver & Module Share Import state
@@ -393,12 +485,33 @@ export function UploadHub({
     setOcrInfoNote(null);
   };
 
-  const handleIncomingFile = async (file: File) => {
-    resetFeedback();
+  const handleIncomingFile = useCallback(async (file: File, appendToQueue = false) => {
+    setErrorMessage(null);
+    setLastCreatedModule(null);
+    setOcrInfoNote(null);
     const kind = detectFileKind(file);
+
+    if (kind === "share_pack") {
+      try {
+        const raw = await file.text();
+        const imported = await importSingleModulePack(raw, cognitive.masteryGating);
+        await onModulesChanged(imported.id);
+        setShareFeedback(
+          `Paket modul "${imported.title}" (${imported.nodeCount} konsep) berhasil diimpor!`
+        );
+        window.setTimeout(() => setShareFeedback(null), 4500);
+      } catch (err) {
+        setStage("error");
+        setErrorMessage(
+          err instanceof Error ? err.message : "Gagal mengimpor paket modul."
+        );
+      }
+      return;
+    }
 
     if (kind === "doc_legacy") {
       setSelectedFile(null);
+      setQueuedFiles([]);
       setPdfInspection(null);
       setPptxInspection(null);
       setErrorMessage(
@@ -409,11 +522,8 @@ export function UploadHub({
     }
 
     if (kind === "unsupported") {
-      setSelectedFile(null);
-      setPdfInspection(null);
-      setPptxInspection(null);
       setErrorMessage(
-        `Format "${file.name}" belum didukung. Gunakan PDF, DOCX, PPTX, TXT, MD, atau gambar (PNG/JPG/WEBP).`
+        `Format "${file.name}" belum didukung. Gunakan PDF, DOCX, PPTX, EPUB, XLSX, CSV, HTML, SRT/VTT, Kode, Audio MP3/WAV, atau Foto.`
       );
       setStage("error");
       return;
@@ -428,7 +538,7 @@ export function UploadHub({
       try {
         const imgDoc = await parseImageFile(file);
         setParsedImage(imgDoc);
-        setParsedImages((prev) => [...prev, imgDoc].slice(0, 5));
+        setParsedImages((prev) => [...prev, imgDoc].slice(0, MAX_UPLOAD_IMAGES));
         setStage("idle");
         setProgressPercent(0);
         setStatusMessage("");
@@ -442,7 +552,22 @@ export function UploadHub({
     }
 
     setInputTab("file");
+    if (appendToQueue) {
+      setQueuedFiles((prev) => {
+        const exists = prev.some((f) => f.name === file.name && f.size === file.size);
+        const next = exists ? prev : [...prev, file].slice(0, MAX_UPLOAD_FILES);
+        setSelectedFile(next[0] ?? null);
+        if (next.length > 1) {
+          setPdfInspection(null);
+          setPptxInspection(null);
+        }
+        return next;
+      });
+      return;
+    }
+
     setSelectedFile(file);
+    setQueuedFiles([file]);
     setPdfInspection(null);
     setPptxInspection(null);
 
@@ -465,6 +590,7 @@ export function UploadHub({
         setStatusMessage("");
       } catch (err) {
         setSelectedFile(null);
+        setQueuedFiles([]);
         setPdfInspection(null);
         setStage("error");
         setErrorMessage(
@@ -486,12 +612,238 @@ export function UploadHub({
         setStatusMessage("");
       } catch (err) {
         setSelectedFile(null);
+        setQueuedFiles([]);
         setPptxInspection(null);
         setStage("error");
         setErrorMessage(
           err instanceof Error ? err.message : "Gagal memeriksa file PPTX."
         );
       }
+    }
+  }, [cognitive.masteryGating, onModulesChanged]);
+
+  const handleIncomingFiles = async (fileList: FileList | File[]) => {
+    const rawFiles = Array.from(fileList);
+    if (rawFiles.length === 0) return;
+    if (rawFiles.length === 1) {
+      await handleIncomingFile(
+        rawFiles[0],
+        queuedFiles.length > 0 &&
+          detectFileKind(rawFiles[0]) !== "image" &&
+          detectFileKind(rawFiles[0]) !== "share_pack"
+      );
+      return;
+    }
+
+    // Separate images vs documents BEFORE capping so up to 8 images work properly
+    const imageFiles = rawFiles.filter((f) => detectFileKind(f) === "image");
+    const docFiles = rawFiles.filter((f) => {
+      const k = detectFileKind(f);
+      return k !== "image" && k !== "unsupported" && k !== "doc_legacy";
+    });
+
+    if (imageFiles.length === 0 && docFiles.length === 0) {
+      setStage("error");
+      setErrorMessage(
+        "Format file tidak didukung. Gunakan PDF, DOCX, PPTX, TXT, MD, atau foto JPG/PNG/WebP."
+      );
+      return;
+    }
+
+    if (imageFiles.length > 0 && docFiles.length === 0) {
+      for (const img of imageFiles.slice(0, MAX_UPLOAD_IMAGES)) {
+        await handleIncomingFile(img);
+      }
+      return;
+    }
+
+    if (docFiles.length > 0) {
+      setInputTab("file");
+      setPdfInspection(null);
+      setPptxInspection(null);
+      setQueuedFiles((prev) => {
+        const merged = [...prev];
+        for (const f of docFiles) {
+          if (!merged.some((m) => m.name === f.name && m.size === f.size)) {
+            merged.push(f);
+          }
+        }
+        const capped = merged.slice(0, MAX_UPLOAD_FILES);
+        setSelectedFile(capped[0] ?? null);
+        return capped;
+      });
+    }
+  };
+
+  // Stop live speech dictation on unmount or tab leave
+  useEffect(() => {
+    const onUploadTab = (ev: Event) => {
+      const tab = (ev as CustomEvent<{ tab?: InputTab }>).detail?.tab;
+      if (
+        tab === "file" ||
+        tab === "url" ||
+        tab === "paste" ||
+        tab === "image" ||
+        tab === "topic"
+      ) {
+        setInputTab(tab);
+      }
+    };
+    const onOpenSolver = () => setSolverOpen(true);
+    window.addEventListener("albetlearn:upload-tab", onUploadTab);
+    window.addEventListener("albetlearn:open-solver", onOpenSolver);
+    return () => {
+      window.removeEventListener("albetlearn:upload-tab", onUploadTab);
+      window.removeEventListener("albetlearn:open-solver", onOpenSolver);
+      try {
+        recognitionRef.current?.stop();
+      } catch {
+        // Ignore
+      }
+      recognitionRef.current = null;
+    };
+  }, []);
+
+  // Allow Ctrl+V / Cmd+V screenshot pasting anywhere while on Foto tab
+  useEffect(() => {
+    if (inputTab !== "image") return;
+    const onPaste = (e: ClipboardEvent) => {
+      const items = Array.from(e.clipboardData?.items ?? []);
+      const imgItems = items.filter((it) => it.type.startsWith("image/"));
+      if (imgItems.length === 0) return;
+      e.preventDefault();
+      void (async () => {
+        for (const item of imgItems.slice(0, MAX_UPLOAD_IMAGES)) {
+          const blob = item.getAsFile();
+          if (!blob) continue;
+          const file = new File(
+            [blob],
+            blob.name || `screenshot-${Date.now()}.png`,
+            { type: blob.type || "image/png" }
+          );
+          await handleIncomingFile(file);
+        }
+      })();
+    };
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+  }, [inputTab, handleIncomingFile]);
+
+  const handleToggleDictation = () => {
+    if (isDictating) {
+      try {
+        recognitionRef.current?.stop();
+      } catch {
+        // Ignore
+      }
+      recognitionRef.current = null;
+      setIsDictating(false);
+      return;
+    }
+
+    const Ctor = getSpeechRecognitionCtor();
+    if (!Ctor) {
+      setPasteHelperNotice(
+        "Browser ini belum mendukung dikte suara langsung. Gunakan Chrome/Edge atau unggah file rekaman MP3/WAV di tab File."
+      );
+      window.setTimeout(() => setPasteHelperNotice(null), 4500);
+      return;
+    }
+
+    try {
+      const rec = new Ctor();
+      rec.lang = dictateLang;
+      rec.continuous = true;
+      rec.interimResults = false;
+      rec.onresult = (ev) => {
+        const chunks: string[] = [];
+        for (let i = ev.resultIndex; i < ev.results.length; i++) {
+          const res = ev.results[i];
+          if (res?.isFinal && res[0]?.transcript) {
+            chunks.push(res[0].transcript.trim());
+          }
+        }
+        if (chunks.length > 0) {
+          setPasteText((prev) => {
+            const sep = prev.trim().length > 0 ? " " : "";
+            return `${prev}${sep}${chunks.join(" ")}`;
+          });
+        }
+      };
+      rec.onerror = () => {
+        setIsDictating(false);
+        recognitionRef.current = null;
+      };
+      rec.onend = () => {
+        setIsDictating(false);
+        recognitionRef.current = null;
+      };
+      recognitionRef.current = rec;
+      rec.start();
+      setIsDictating(true);
+      setPasteHelperNotice(null);
+    } catch {
+      setIsDictating(false);
+      setPasteHelperNotice("Gagal mengakses mikrofon. Pastikan izin mikrofon aktif.");
+      window.setTimeout(() => setPasteHelperNotice(null), 3500);
+    }
+  };
+
+  const handlePasteFromClipboardText = async (target: "paste" | "url") => {
+    try {
+      if (!navigator.clipboard?.readText) {
+        throw new Error("Clipboard tidak tersedia.");
+      }
+      const clip = (await navigator.clipboard.readText()).trim();
+      if (!clip) {
+        setPasteHelperNotice("Clipboard teks sedang kosong.");
+        window.setTimeout(() => setPasteHelperNotice(null), 2500);
+        return;
+      }
+      if (target === "url") {
+        const urls = clip
+          .split(/\s+/)
+          .filter((token) => /^https?:\/\//i.test(token))
+          .slice(0, MAX_URL_BATCH);
+        if (urls.length > 0) {
+          setUrlInput(urls[0]);
+          if (urls.length > 1) setExtraUrls(urls.slice(1));
+        } else {
+          setUrlInput(clip);
+        }
+      } else {
+        setPasteText((prev) => (prev.trim() ? `${prev}\n\n${clip}` : clip));
+      }
+    } catch {
+      setPasteHelperNotice("Tekan Ctrl+V / tahan lalu Tempel langsung di kolom.");
+      window.setTimeout(() => setPasteHelperNotice(null), 3000);
+    }
+  };
+
+  const handlePasteImageFromClipboard = async () => {
+    try {
+      if (!navigator.clipboard?.read) {
+        throw new Error("Gunakan Ctrl+V langsung untuk menempel screenshot.");
+      }
+      const items = await navigator.clipboard.read();
+      let found = 0;
+      for (const item of items) {
+        const imgType = item.types.find((t) => t.startsWith("image/"));
+        if (!imgType) continue;
+        const blob = await item.getType(imgType);
+        const file = new File([blob], `clipboard-${Date.now()}.png`, {
+          type: imgType,
+        });
+        await handleIncomingFile(file);
+        found++;
+      }
+      if (found === 0) {
+        setErrorMessage("Tidak ada gambar di clipboard. Salin gambar atau ambil screenshot dulu.");
+        setStage("error");
+      }
+    } catch {
+      setErrorMessage("Tekan Ctrl+V di halaman ini untuk menempel screenshot langsung dari clipboard.");
+      setStage("error");
     }
   };
 
@@ -502,6 +854,8 @@ export function UploadHub({
     imageDataUrl?: string;
     imageDataUrls?: string[];
     imageMimeType?: string;
+    audioDataUrl?: string;
+    audioMimeType?: string;
     pageRangeLabel?: string;
     isTopicGenerator?: boolean;
     ocrPageCount?: number;
@@ -510,11 +864,13 @@ export function UploadHub({
     setStage("ai");
     setProgressPercent(55);
     setStatusMessage(
-      payload.ocrPageCount
-        ? `Memproses OCR Gemini Vision pada ${payload.ocrPageCount} halaman PDF scan...`
-        : payload.isTopicGenerator
-          ? `Merancang kurikulum, alur bertahap, flashcard & kuis untuk "${payload.sourceName || "topik Anda"}"...`
-          : "Mengekstrak DAG konsep, flashcard FSRS, kuis diagnosis & cram H-1..."
+      payload.audioDataUrl
+        ? `Mentranskrip rekaman audio & menyusun modul belajar dari "${payload.sourceName || "audio"}"...`
+        : payload.ocrPageCount
+          ? `Memproses OCR Gemini Vision pada ${payload.ocrPageCount} halaman PDF scan...`
+          : payload.isTopicGenerator
+            ? `Merancang kurikulum, alur bertahap, flashcard & kuis untuk "${payload.sourceName || "topik Anda"}"...`
+            : "Mengekstrak DAG konsep, flashcard FSRS, kuis diagnosis & cram H-1..."
     );
 
     const effectiveDomain = resolveEffectiveSubjectDomain(
@@ -542,6 +898,8 @@ export function UploadHub({
         imageDataUrl: payload.imageDataUrl,
         imageDataUrls: payload.imageDataUrls,
         imageMimeType: payload.imageMimeType,
+        audioDataUrl: payload.audioDataUrl,
+        audioMimeType: payload.audioMimeType,
         pageRangeLabel: payload.pageRangeLabel,
         isTopicGenerator: payload.isTopicGenerator,
         subjectDomain: effectiveDomain,
@@ -757,13 +1115,75 @@ export function UploadHub({
   };
 
   const handleExtractFile = async () => {
-    if (!selectedFile || isBusy) return;
+    const activeFiles =
+      queuedFiles.length > 0 ? queuedFiles : selectedFile ? [selectedFile] : [];
+    if (activeFiles.length === 0 || isBusy) return;
     resetFeedback();
 
     try {
       setStage("parsing");
       setProgressPercent(15);
-      setStatusMessage(`Membaca ${selectedFile.name} secara lokal di browser...`);
+
+      // Multi-file batch combine mode (2–5 files)
+      if (activeFiles.length > 1) {
+        const textBlocks: string[] = [];
+        const collectedImages: string[] = [];
+        let audioPayload: { dataUrl: string; mimeType: string; name: string } | null = null;
+
+        for (let i = 0; i < activeFiles.length; i++) {
+          const f = activeFiles[i];
+          setStatusMessage(`Membaca file ${i + 1}/${activeFiles.length}: ${f.name}...`);
+          const parsed = await parseDocumentFile(f, undefined, (pct) => {
+            const overall = Math.round(((i + pct / 100) / activeFiles.length) * 48);
+            setProgressPercent(Math.max(10, Math.min(48, overall)));
+          });
+
+          if (parsed.kind === "text") {
+            textBlocks.push(`=== [Sumber: ${parsed.fileName}] ===\n${parsed.text}`);
+            if (parsed.diagramImageDataUrls?.length) {
+              collectedImages.push(...parsed.diagramImageDataUrls);
+            }
+          } else if (parsed.kind === "pdf_scan") {
+            collectedImages.push(...parsed.imageDataUrls);
+            if (parsed.extractedTextHint) {
+              textBlocks.push(`=== [Sumber Scan: ${parsed.fileName}] ===\n${parsed.extractedTextHint}`);
+            }
+          } else if (parsed.kind === "image") {
+            collectedImages.push(parsed.base64DataUrl);
+          } else if (parsed.kind === "audio" && !audioPayload) {
+            audioPayload = {
+              dataUrl: parsed.base64DataUrl,
+              mimeType: parsed.mimeType,
+              name: parsed.fileName,
+            };
+          }
+        }
+
+        const mergedText = textBlocks.join("\n\n").trim();
+        const safeBatchImages =
+          collectedImages.length > 0
+            ? await fitImagesWithinPayloadBudget(collectedImages.slice(0, 8))
+            : [];
+        const batchName = `${activeFiles[0].name} (+${activeFiles.length - 1} file)`;
+        setOcrInfoNote(
+          `${activeFiles.length} file digabungkan menjadi 1 modul terpadu.`
+        );
+        await runAiIngest({
+          sourceType: "text",
+          sourceName: batchName,
+          textContent: mergedText || undefined,
+          imageDataUrls: safeBatchImages.length > 0 ? safeBatchImages : undefined,
+          imageMimeType: safeBatchImages.length > 0 ? "image/jpeg" : undefined,
+          audioDataUrl: audioPayload?.dataUrl,
+          audioMimeType: audioPayload?.mimeType,
+          originalFile: activeFiles[0],
+        });
+        return;
+      }
+
+      // Single file mode (supports PDF chapter picker, PPTX, Audio, EPUB, XLSX, Code, etc.)
+      const primaryFile = activeFiles[0];
+      setStatusMessage(`Membaca ${primaryFile.name} secara lokal di browser...`);
 
       const pdfRange = pdfInspection
         ? {
@@ -776,7 +1196,7 @@ export function UploadHub({
         : undefined;
 
       const parsed = await parseDocumentFile(
-        selectedFile,
+        primaryFile,
         pdfRange,
         (pct, detail) => {
           setProgressPercent(Math.min(48, Math.round(pct * 0.48)));
@@ -784,13 +1204,23 @@ export function UploadHub({
         }
       );
 
-      if (parsed.kind === "image") {
+      if (parsed.kind === "audio") {
+        setOcrInfoNote(
+          `Audio ${(parsed.sizeBytes / 1024).toFixed(0)} KB siap ditranskrip & diekstrak langsung oleh AI.`
+        );
+        await runAiIngest({
+          sourceType: "text",
+          sourceName: parsed.fileName,
+          audioDataUrl: parsed.base64DataUrl,
+          audioMimeType: parsed.mimeType,
+        });
+      } else if (parsed.kind === "image") {
         await runAiIngest({
           sourceType: "image",
           sourceName: parsed.fileName,
           imageDataUrl: parsed.base64DataUrl,
           imageMimeType: parsed.mimeType,
-          originalFile: selectedFile,
+          originalFile: primaryFile,
         });
       } else if (parsed.kind === "pdf_scan") {
         const sizeKb = Math.round(parsed.totalBase64Bytes / 1024);
@@ -809,7 +1239,7 @@ export function UploadHub({
           imageMimeType: parsed.mimeType,
           pageRangeLabel: parsed.pageRangeLabel,
           ocrPageCount: parsed.ocrPageCount,
-          originalFile: selectedFile,
+          originalFile: primaryFile,
         });
       } else {
         if (parsed.diagramImageDataUrls && parsed.diagramImageDataUrls.length > 0) {
@@ -824,7 +1254,7 @@ export function UploadHub({
           imageDataUrls: parsed.diagramImageDataUrls,
           imageMimeType: parsed.diagramImageDataUrls ? "image/jpeg" : undefined,
           pageRangeLabel: parsed.pageRangeLabel,
-          originalFile: selectedFile,
+          originalFile: primaryFile,
         });
       }
     } catch (err) {
@@ -880,9 +1310,19 @@ export function UploadHub({
           ? "Lanjutan / HOTS — bahas mekanisme mendalam, analisis kasus kompleks, edge-case, dan soal penalaran tingkat tinggi."
           : "Menengah / Siap Ujian — seimbangkan fondasi konsep, rumus/penerapan inti, dan jebakan soal yang paling sering muncul di ujian.";
 
+    const styleDescription =
+      topicStyle === "ujian"
+        ? "Persiapan Ujian / UTBK — fokus pada konsep paling sering keluar, rumus cepat, latihan soal bertingkat, dan jebakan jawaban."
+        : topicStyle === "coding"
+          ? "Coding & Teknis — sertakan potongan kode nyata, pola arsitektur, debugging, dan studi kasus implementasi."
+          : topicStyle === "bahasa"
+            ? "Bahasa Asing — fokus pada kosakata inti, tata bahasa praktis, contoh percakapan, dan latihan terjemahan."
+            : "Kuliah / Akademik Umum — susun konsep dari definisi fondasi, mekanisme, contoh aplikatif, hingga ringkasan bab.";
+
     const structuredBrief = [
       `TOPIK PEMBELAJARAN: ${cleanTopic}`,
       `LEVEL TARGET: ${levelDescription}`,
+      `GAYA KURIKULUM: ${styleDescription}`,
       topicFocus.trim()
         ? `FOKUS / SILABUS / TUJUAN PENGGUNA: ${topicFocus.trim()}`
         : "FOKUS: Susun kurikulum inti paling esensial, urut dari prasyarat fondasi sampai konsep terapan dan soal latihan ujian.",
@@ -911,52 +1351,119 @@ export function UploadHub({
     if (isBusy) return;
     resetFeedback();
 
-    const trimmed = urlInput.trim();
-    if (!/^https?:\/\//i.test(trimmed)) {
+    const allUrls = [urlInput, ...extraUrls]
+      .flatMap((raw) => raw.split(/[\r\n]+/))
+      .map((u) => u.trim())
+      .filter(Boolean)
+      .slice(0, MAX_URL_BATCH);
+
+    if (allUrls.length === 0 || !allUrls.every((u) => /^https?:\/\//i.test(u))) {
       setStage("error");
       setErrorMessage(
-        "Masukkan tautan lengkap yang diawali https:// (YouTube atau artikel web)."
+        "Masukkan tautan lengkap yang diawali https:// (YouTube, Google Docs/Slides, Wikipedia, GitHub, ArXiv, Link PDF, atau artikel web)."
       );
       return;
     }
 
     try {
       setStage("parsing");
-      setProgressPercent(25);
-      setStatusMessage(
-        "Mengambil transkrip YouTube / teks artikel dari tautan..."
-      );
+      setProgressPercent(20);
 
-      const urlRes = await fetch("/api/ingest/url", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url: trimmed }),
-      });
+      const extractedTexts: string[] = [];
+      const extractedImages: string[] = [];
+      const titles: string[] = [];
+      const summaries: string[] = [];
 
-      const urlData = (await urlRes.json()) as {
-        kind?: "youtube" | "article";
-        title?: string;
-        text?: string;
-        error?: string;
-      };
+      for (let i = 0; i < allUrls.length; i++) {
+        const targetUrl = allUrls[i];
+        setStatusMessage(
+          allUrls.length > 1
+            ? `Mengambil tautan ${i + 1}/${allUrls.length}...`
+            : "Mengambil materi dari tautan..."
+        );
+        setProgressPercent(15 + Math.round((i / allUrls.length) * 30));
 
-      if (!urlRes.ok || !urlData.text) {
-        throw new Error(
-          urlData.error ??
-            "Gagal membaca isi tautan. Pastikan halaman bersifat publik."
+        const urlRes = await fetch("/api/ingest/url", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url: targetUrl }),
+        });
+
+        const urlData = (await urlRes.json()) as {
+          kind?: string;
+          title?: string;
+          text?: string;
+          note?: string;
+          fileName?: string;
+          base64DataUrl?: string;
+          error?: string;
+        };
+
+        if (!urlRes.ok) {
+          throw new Error(
+            urlData.error ??
+              `Gagal membaca tautan (${targetUrl}). Pastikan halaman bersifat publik.`
+          );
+        }
+
+        // Handle direct remote PDF link seamlessly with browser PDF parser + OCR!
+        if (urlData.kind === "remote_pdf" && urlData.base64DataUrl) {
+          setStatusMessage(`Memproses PDF online: ${urlData.fileName || "dokumen.pdf"}...`);
+          const pdfFile = base64DataUrlToFile(
+            urlData.base64DataUrl,
+            urlData.fileName || "dokumen-online.pdf",
+            "application/pdf"
+          );
+          const parsedPdf = await parseDocumentFile(pdfFile);
+          titles.push(urlData.title || pdfFile.name);
+          if (parsedPdf.kind === "pdf_scan") {
+            extractedImages.push(...parsedPdf.imageDataUrls);
+            if (parsedPdf.extractedTextHint) {
+              extractedTexts.push(parsedPdf.extractedTextHint);
+            }
+            summaries.push(`PDF Online OCR (${parsedPdf.ocrPageCount} hal.)`);
+          } else if (parsedPdf.kind === "text") {
+            extractedTexts.push(parsedPdf.text);
+            if (parsedPdf.diagramImageDataUrls?.length) {
+              extractedImages.push(...parsedPdf.diagramImageDataUrls);
+            }
+            summaries.push(`PDF Online (${parsedPdf.text.length.toLocaleString("id-ID")} kar.)`);
+          }
+          continue;
+        }
+
+        if (!urlData.text) {
+          throw new Error(
+            urlData.error ?? "Tautan tidak mengembalikan teks yang dapat dibaca."
+          );
+        }
+
+        const label = URL_KIND_LABELS[urlData.kind ?? "article"] ?? "Artikel Web";
+        titles.push(urlData.title || targetUrl);
+        extractedTexts.push(
+          allUrls.length > 1
+            ? `=== [${label}: ${urlData.title || targetUrl}] ===\n${urlData.text}`
+            : urlData.text
+        );
+        summaries.push(
+          `${label} (${urlData.text.length.toLocaleString("id-ID")} kar.)${
+            urlData.note ? ` · ${urlData.note}` : ""
+          }`
         );
       }
 
-      setOcrInfoNote(
-        urlData.kind === "youtube"
-          ? `Transkrip YouTube berhasil diambil (${urlData.text.length.toLocaleString("id-ID")} karakter).`
-          : `Teks artikel web berhasil diambil (${urlData.text.length.toLocaleString("id-ID")} karakter).`
-      );
+      setOcrInfoNote(`Sumber tautan siap: ${summaries.join(" + ")}.`);
 
       await runAiIngest({
         sourceType: "text",
-        sourceName: urlData.title || trimmed,
-        textContent: urlData.text,
+        sourceName:
+          titles.length > 1
+            ? `${titles[0]} (+${titles.length - 1} link)`
+            : titles[0] || allUrls[0],
+        textContent: extractedTexts.join("\n\n").trim() || undefined,
+        imageDataUrls:
+          extractedImages.length > 0 ? extractedImages.slice(0, 8) : undefined,
+        imageMimeType: extractedImages.length > 0 ? "image/jpeg" : undefined,
       });
     } catch (err) {
       setStage("error");
@@ -1006,16 +1513,19 @@ export function UploadHub({
 
     try {
       const isMulti = activeImages.length > 1;
+      const safeImageUrls = isMulti
+        ? await fitImagesWithinPayloadBudget(
+            activeImages.map((img) => img.base64DataUrl)
+          )
+        : [activeImages[0].base64DataUrl];
       await runAiIngest({
         sourceType: "image",
         sourceName: isMulti
           ? `${activeImages[0].fileName} (+${activeImages.length - 1} foto)`
           : activeImages[0].fileName,
-        imageDataUrl: isMulti ? undefined : activeImages[0].base64DataUrl,
-        imageDataUrls: isMulti
-          ? activeImages.map((img) => img.base64DataUrl)
-          : undefined,
-        imageMimeType: activeImages[0].mimeType,
+        imageDataUrl: isMulti ? undefined : safeImageUrls[0],
+        imageDataUrls: isMulti ? safeImageUrls : undefined,
+        imageMimeType: isMulti ? "image/jpeg" : activeImages[0].mimeType,
         textContent: imageNote.trim() || undefined,
         originalFile: selectedImageFile,
       });
@@ -1112,8 +1622,8 @@ export function UploadHub({
               </span>
             )}
           </div>
-          <p className="mt-1 text-sm text-[var(--text-secondary)] line-clamp-1">
-            Ubah PDF, slide PPTX, link YouTube, teks, foto catatan — atau cukup ketik topik untuk dibuatkan modul belajar otomatis.
+          <p className="mt-1 text-xs sm:text-sm text-[var(--text-muted)]">
+            Dari file apa pun, tautan web, suara/teks, foto screenshot, atau langsung dari topik.
           </p>
         </div>
 
@@ -1122,36 +1632,22 @@ export function UploadHub({
             type="button"
             disabled={isBusy}
             onClick={() => void handleLoadDemoModule()}
-            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-panel)] px-3.5 py-2 text-xs font-semibold text-[var(--text-primary)] transition-colors hover:border-[#38BDF8] disabled:opacity-50"
+            className="btn-secondary min-h-[38px] text-xs"
           >
-            <Sparkles className="h-3.5 w-3.5 text-[#38BDF8]" />
-            <span>Muat Demo</span>
+            <Sparkles className="h-3.5 w-3.5 text-[var(--highlight)]" aria-hidden="true" />
+            <span>Muat Demo Instan</span>
           </button>
           <button
             type="button"
             data-testid="open-step-solver-btn"
             onClick={() => setSolverOpen(true)}
-            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-3.5 py-2 text-xs font-semibold text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+            className="btn-secondary min-h-[38px] text-xs"
           >
-            <Wrench className="h-3.5 w-3.5 text-[#38BDF8]" />
+            <Wrench className="h-3.5 w-3.5 text-[var(--highlight)]" aria-hidden="true" />
             <span>Bedah Soal</span>
           </button>
         </div>
       </div>
-
-      {!user && (
-        <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-4 py-2.5 text-xs text-[var(--text-secondary)]">
-          <span>Login Google untuk kuota AI 40/hari dan sinkronisasi otomatis.</span>
-          <button
-            type="button"
-            onClick={() => openAuthModal("login")}
-            className="inline-flex shrink-0 items-center gap-1 font-semibold text-[#38BDF8] hover:underline"
-          >
-            <LogIn className="h-3.5 w-3.5" />
-            <span>Masuk</span>
-          </button>
-        </div>
-      )}
 
       {/* Inline Diagnostic Test when chosen after module creation */}
       {diagnosticModule && (
@@ -1172,19 +1668,19 @@ export function UploadHub({
       )}
 
       {/* Input Tabs (File | Link | Teks | Foto | Topik AI) + Roomy Dropzone + Folded Opsi Lanjutan */}
-      <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-5 sm:p-6">
+      <section className="bento-card rpg-frame p-5 sm:p-6">
         <div
           role="tablist"
           aria-label="Metode Input Materi"
-          className="inline-grid w-full grid-cols-5 gap-1 rounded-xl bg-[var(--surface-bg)] p-1 sm:w-auto"
+          className="tab-tray albet-no-scrollbar grid w-full grid-cols-5 sm:inline-flex sm:w-auto"
         >
           {(
             [
-              { id: "file", label: "File", icon: Upload },
-              { id: "url", label: "Link", icon: Link2 },
-              { id: "paste", label: "Teks", icon: ClipboardPaste },
-              { id: "image", label: "Foto", icon: Camera },
-              { id: "topic", label: "Topik AI", icon: Sparkles },
+              { id: "file", label: "File", mobileLabel: "File", icon: Upload },
+              { id: "url", label: "Link", mobileLabel: "Link", icon: Link2 },
+              { id: "paste", label: "Teks", mobileLabel: "Teks", icon: ClipboardPaste },
+              { id: "image", label: "Foto", mobileLabel: "Foto", icon: Camera },
+              { id: "topic", label: "Topik AI", mobileLabel: "Topik", icon: Sparkles },
             ] as const
           ).map((tab) => {
             const Icon = tab.icon;
@@ -1200,14 +1696,11 @@ export function UploadHub({
                   setInputTab(tab.id);
                   resetFeedback();
                 }}
-                className={`flex items-center justify-center gap-1 rounded-lg px-2.5 sm:px-3.5 py-1.5 text-[11px] sm:text-xs font-semibold transition-colors ${
-                  active
-                    ? "bg-[#2563EB] text-white"
-                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                }`}
+                className="tab-item justify-center gap-1 px-1.5 sm:gap-1.5 sm:px-3 text-[11px] sm:text-xs"
               >
-                <Icon className="h-3.5 w-3.5 shrink-0" />
-                <span className="truncate">{tab.label}</span>
+                <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span className="sm:hidden truncate">{tab.mobileLabel}</span>
+                <span className="hidden sm:inline">{tab.label}</span>
               </button>
             );
           })}
@@ -1216,14 +1709,9 @@ export function UploadHub({
         {/* TAB 5: TOPIK AI (BELAJAR DARI NOL TANPA UPLOAD FILE) */}
         {inputTab === "topic" && (
           <div data-testid="topic-generator-panel" className="mt-5 space-y-4">
-            <div className="rounded-xl border border-[#38BDF8]/35 bg-[#2563EB]/10 p-3.5 text-xs text-[var(--text-secondary)]">
-              <strong className="text-[#38BDF8]">
-                Belajar dari Nol Tanpa File:
-              </strong>{" "}
-              Cukup ketik topik atau bab yang ingin kamu kuasai — AI langsung
-              menyusun Alur Belajar Bertahap, Peta Konsep, Catatan, Flashcard
-              FSRS, Kuis, &amp; Mode H-1.
-            </div>
+            <p className="text-xs text-[var(--text-secondary)]">
+              Ketik topik atau bab — AI menyusun Peta Konsep, Catatan, Flashcard, dan Kuis otomatis.
+            </p>
 
             <div className="space-y-3">
               <div>
@@ -1288,6 +1776,36 @@ export function UploadHub({
                 </div>
               </div>
 
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] font-semibold text-[var(--text-muted)] mr-1">
+                  Gaya:
+                </span>
+                {(
+                  [
+                    { id: "kuliah" as const, label: "Kuliah / Umum" },
+                    { id: "ujian" as const, label: "Ujian / UTBK" },
+                    { id: "coding" as const, label: "Coding & Teknis" },
+                    { id: "bahasa" as const, label: "Bahasa Asing" },
+                  ] as const
+                ).map((st) => {
+                  const active = topicStyle === st.id;
+                  return (
+                    <button
+                      key={st.id}
+                      type="button"
+                      onClick={() => setTopicStyle(st.id)}
+                      className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                        active
+                          ? "border-[var(--highlight)] bg-[var(--accent-soft)] text-[var(--text-primary)]"
+                          : "border-[var(--border-subtle)] bg-[var(--surface-bg)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]"
+                      }`}
+                    >
+                      {st.label}
+                    </button>
+                  );
+                })}
+              </div>
+
               <div>
                 <label
                   htmlFor="topic-focus-input"
@@ -1343,34 +1861,88 @@ export function UploadHub({
           </div>
         )}
 
-        {/* TAB 2: LINK YOUTUBE / ARTIKEL WEB */}
+        {/* TAB 2: LINK MULTI-PLATFORM (YOUTUBE, GOOGLE DOCS, WIKIPEDIA, GITHUB, ARXIV, PDF, ARTIKEL) */}
         {inputTab === "url" && (
           <div className="mt-5 space-y-4">
-            <div className="rounded-xl border border-[var(--highlight)]/35 bg-[var(--accent-soft)] p-3.5 text-xs text-[var(--text-secondary)]">
-              <strong className="text-[var(--highlight)]">
-                YouTube &amp; Artikel Web Otomatis:
-              </strong>{" "}
-              Tempel tautan video YouTube (bersubtitle) atau artikel blog/Wikipedia.
-              AlbetLearn menarik transkrip/teksnya otomatis lalu memecahnya jadi
-              Catatan, Flashcard, dan Kuis.
+            <div className="flex flex-wrap items-center gap-1.5">
+              {URL_PLATFORM_BADGES.map((platform) => (
+                <span
+                  key={platform}
+                  className="rounded-md border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-2 py-0.5 font-mono text-[10px] font-medium text-[var(--text-secondary)]"
+                >
+                  {platform}
+                </span>
+              ))}
             </div>
 
-            <div>
-              <label
-                htmlFor="url-ingest-input"
-                className="text-xs font-bold text-[var(--text-primary)]"
-              >
-                Tautan YouTube atau Artikel Web
-              </label>
+            <div className="space-y-2.5">
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                <label
+                  htmlFor="url-ingest-input"
+                  className="text-xs font-bold text-[var(--text-primary)]"
+                >
+                  Tautan Sumber (maks {MAX_URL_BATCH} link)
+                </label>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => void handlePasteFromClipboardText("url")}
+                    className="inline-flex shrink-0 whitespace-nowrap items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-2.5 py-1 text-[11px] font-semibold text-[var(--text-secondary)] hover:border-[var(--highlight)] hover:text-[var(--text-primary)]"
+                  >
+                    <ClipboardPaste className="h-3 w-3" />
+                    <span>Tempel Link</span>
+                  </button>
+                  {extraUrls.length < MAX_URL_BATCH - 1 && (
+                    <button
+                      type="button"
+                      data-testid="add-extra-url-btn"
+                      onClick={() => setExtraUrls((prev) => [...prev, ""])}
+                      className="inline-flex shrink-0 whitespace-nowrap items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-2.5 py-1 text-[11px] font-semibold text-[var(--highlight)] hover:border-[var(--highlight)]"
+                    >
+                      <Plus className="h-3 w-3" />
+                      <span>Tambah Link</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
               <input
                 id="url-ingest-input"
                 data-testid="url-ingest-input"
                 type="url"
                 value={urlInput}
                 onChange={(e) => setUrlInput(e.target.value)}
-                placeholder="https://www.youtube.com/watch?v=... atau https://id.wikipedia.org/wiki/..."
-                className="mt-1.5 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-3.5 py-2.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--highlight)] focus:outline-none"
+                placeholder="https://youtube.com/... · docs.google.com/... · wikipedia.org/... · github.com/... · file.pdf"
+                className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-3.5 py-2.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--highlight)] focus:outline-none"
               />
+
+              {extraUrls.map((extraVal, idx) => (
+                <div key={`extra-url-${idx}`} className="flex items-center gap-2">
+                  <input
+                    type="url"
+                    aria-label={`Tautan tambahan ${idx + 2}`}
+                    value={extraVal}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setExtraUrls((prev) =>
+                        prev.map((item, i) => (i === idx ? val : item))
+                      );
+                    }}
+                    placeholder={`Tautan tambahan #${idx + 2} (opsional)...`}
+                    className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-3.5 py-2 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--highlight)] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    aria-label={`Hapus tautan ${idx + 2}`}
+                    onClick={() =>
+                      setExtraUrls((prev) => prev.filter((_, i) => i !== idx))
+                    }
+                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              ))}
             </div>
 
             <button
@@ -1385,12 +1957,16 @@ export function UploadHub({
               ) : (
                 <Link2 className="h-4 w-4" />
               )}
-              <span>Ambil &amp; Ekstrak Materi dari Tautan</span>
+              <span>
+                {extraUrls.some((u) => u.trim())
+                  ? `Gabung & Ekstrak ${1 + extraUrls.filter((u) => u.trim()).length} Tautan`
+                  : "Ambil & Ekstrak Materi dari Tautan"}
+              </span>
             </button>
           </div>
         )}
 
-        {/* TAB 1: FILE DROPZONE */}
+        {/* TAB 1: UNIVERSAL FILE DROPZONE (MULTI-FILE 1-5 + DOCS/EBOOK/SPREADSHEET/SUBTITLE/CODE/AUDIO) */}
         {inputTab === "file" && (
           <div className="mt-5 space-y-4">
             <div
@@ -1402,11 +1978,12 @@ export function UploadHub({
               onDrop={(e) => {
                 e.preventDefault();
                 setIsDragging(false);
-                const dropped = e.dataTransfer.files?.[0];
-                if (dropped) void handleIncomingFile(dropped);
+                if (e.dataTransfer.files?.length) {
+                  void handleIncomingFiles(e.dataTransfer.files);
+                }
               }}
               onClick={() => fileInputRef.current?.click()}
-              className={`flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed px-6 py-10 text-center transition-colors ${
+              className={`flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed px-5 py-9 text-center transition-colors ${
                 isDragging
                   ? "border-[var(--accent-bg)] bg-[var(--surface-hover)]"
                   : "border-[var(--border-strong)] bg-[var(--surface-bg)] hover:bg-[var(--surface-elevated)]"
@@ -1415,11 +1992,13 @@ export function UploadHub({
               <input
                 ref={fileInputRef}
                 type="file"
-                accept=".pdf,.docx,.pptx,.txt,.md,.markdown,image/*"
+                multiple
+                accept={ACCEPTED_UPLOAD_EXTENSIONS}
                 className="hidden"
                 onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (file) void handleIncomingFile(file);
+                  if (e.target.files?.length) {
+                    void handleIncomingFiles(e.target.files);
+                  }
                   e.target.value = "";
                 }}
               />
@@ -1427,18 +2006,108 @@ export function UploadHub({
                 <Upload className="h-5 w-5 text-[var(--text-primary)]" />
               </div>
               <p className="mt-3 text-sm font-semibold text-[var(--text-primary)]">
-                Tarik &amp; lepas file di sini, atau klik untuk memilih
+                Tarik &amp; lepas 1–{MAX_UPLOAD_FILES} file, atau klik untuk memilih
               </p>
-              <p className="mt-1 font-mono text-xs text-[var(--text-muted)]">
-                Mendukung .PDF (teks &amp; scan OCR) · .DOCX · .PPTX · .TXT · .MD · Foto Catatan
+              <p className="mt-1.5 max-w-xl font-mono text-[11px] leading-relaxed text-[var(--text-muted)]">
+                PDF (teks &amp; OCR) · DOCX/PPTX/ODT · EPUB · XLSX/CSV · HTML/RTF · SRT/VTT · Audio MP3/WAV · Kode · Foto
               </p>
             </div>
 
-            {selectedFile && (
+            {queuedFiles.length > 1 ? (
+              <div className="rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] p-4 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-[var(--text-primary)]">
+                    {queuedFiles.length} File Siap Digabung (maks {MAX_UPLOAD_FILES})
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    {queuedFiles.length < MAX_UPLOAD_FILES && (
+                      <button
+                        type="button"
+                        onClick={() => fileInputRef.current?.click()}
+                        className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-2 py-1 text-[11px] font-semibold text-[var(--highlight)] hover:border-[var(--highlight)]"
+                      >
+                        + Tambah
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQueuedFiles([]);
+                        setSelectedFile(null);
+                      }}
+                      className="rounded-lg border border-[var(--border-subtle)] px-2 py-1 text-[11px] font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    >
+                      Bersihkan
+                    </button>
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  {queuedFiles.map((f, idx) => {
+                    const isAudio = detectFileKind(f) === "audio";
+                    return (
+                      <div
+                        key={`${f.name}-${f.size}-${idx}`}
+                        className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-3 py-2"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          {isAudio ? (
+                            <FileAudio className="h-4 w-4 shrink-0 text-[var(--highlight)]" />
+                          ) : (
+                            <FileText className="h-4 w-4 shrink-0 text-[var(--text-secondary)]" />
+                          )}
+                          <span className="truncate text-xs font-semibold text-[var(--text-primary)]">
+                            {f.name}
+                          </span>
+                          <span className="shrink-0 font-mono text-[10px] text-[var(--text-muted)]">
+                            {(f.size / 1024).toFixed(0)} KB
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          aria-label={`Hapus ${f.name}`}
+                          onClick={() => {
+                            setQueuedFiles((prev) => {
+                              const next = prev.filter((_, i) => i !== idx);
+                              setSelectedFile(next[0] ?? null);
+                              return next;
+                            });
+                          }}
+                          className="rounded p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => void handleExtractFile()}
+                    className="inline-flex items-center gap-2 rounded-xl border border-[var(--accent-bg)] bg-[var(--accent-bg)] px-4 py-2.5 text-xs font-bold text-[var(--accent-fg)] transition-opacity hover:opacity-90 disabled:opacity-50"
+                  >
+                    {isBusy ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Sparkles className="h-4 w-4" />
+                    )}
+                    <span>Gabung &amp; Ekstrak {queuedFiles.length} File</span>
+                  </button>
+                </div>
+              </div>
+            ) : (
+              selectedFile && (
               <div className="rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] p-4 space-y-4">
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex items-center gap-3 min-w-0">
-                    <FileText className="h-5 w-5 shrink-0 text-[var(--text-primary)]" />
+                    {detectFileKind(selectedFile) === "audio" ? (
+                      <FileAudio className="h-5 w-5 shrink-0 text-[var(--highlight)]" />
+                    ) : (
+                      <FileText className="h-5 w-5 shrink-0 text-[var(--text-primary)]" />
+                    )}
                     <div className="min-w-0">
                       <div className="truncate text-sm font-semibold text-[var(--text-primary)]">
                         {selectedFile.name}
@@ -1449,22 +2118,34 @@ export function UploadHub({
                           ? ` · ${pdfInspection.numPages} halaman`
                           : pptxInspection
                             ? ` · ${pptxInspection.slideCount} slide terbaca`
-                            : ""}
+                            : detectFileKind(selectedFile) === "audio"
+                              ? " · Transkripsi Audio AI"
+                              : ""}
                       </div>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedFile(null);
-                      setPdfInspection(null);
-                      setPptxInspection(null);
-                    }}
-                    aria-label="Hapus file terpilih"
-                    className="rounded-lg border border-[var(--border-subtle)] p-1.5 text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
-                  >
-                    <X className="h-4 w-4" />
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-2 py-1 text-[11px] font-semibold text-[var(--text-secondary)] hover:border-[var(--highlight)] hover:text-[var(--text-primary)]"
+                    >
+                      + Tambah File
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedFile(null);
+                        setQueuedFiles([]);
+                        setPdfInspection(null);
+                        setPptxInspection(null);
+                      }}
+                      aria-label="Hapus file terpilih"
+                      className="rounded-lg border border-[var(--border-subtle)] p-1.5 text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
                 </div>
 
                 {/* PDF > 15 pages range / chapter picker */}
@@ -1636,18 +2317,82 @@ export function UploadHub({
                     <span>
                       {pdfInspection?.requiresPageSelection
                         ? `Ekstrak Halaman ${pdfStartPage}–${pdfEndPage}`
-                        : "Ekstrak Dokumen dengan AI"}
+                        : detectFileKind(selectedFile) === "audio"
+                          ? "Transkrip & Ekstrak Audio AI"
+                          : "Ekstrak Dokumen dengan AI"}
                     </span>
                   </button>
                 </div>
               </div>
+              )
             )}
           </div>
         )}
 
-        {/* TAB 2: PASTE TEXT */}
+        {/* TAB 3: PASTE TEXT + LIVE VOICE DICTATION + SMART CLEAN */}
         {inputTab === "paste" && (
           <div className="mt-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  data-testid="paste-clipboard-btn"
+                  onClick={() => void handlePasteFromClipboardText("paste")}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-2.5 py-1.5 text-xs font-semibold text-[var(--text-primary)] hover:border-[var(--highlight)]"
+                >
+                  <ClipboardPaste className="h-3.5 w-3.5 text-[var(--highlight)]" />
+                  <span>Tempel Clipboard</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="voice-dictate-btn"
+                  onClick={handleToggleDictation}
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                    isDictating
+                      ? "border-[var(--status-danger)] bg-[var(--status-danger-soft)] text-[var(--status-danger)]"
+                      : "border-[var(--border-subtle)] bg-[var(--surface-bg)] text-[var(--text-primary)] hover:border-[var(--highlight)]"
+                  }`}
+                >
+                  {isDictating ? (
+                    <MicOff className="h-3.5 w-3.5" />
+                  ) : (
+                    <Mic className="h-3.5 w-3.5 text-[var(--highlight)]" />
+                  )}
+                  <span>{isDictating ? "Stop Rekam" : "Dikte Suara"}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setDictateLang((prev) => (prev === "id-ID" ? "en-US" : "id-ID"))
+                  }
+                  aria-label="Ubah bahasa dikte suara"
+                  className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-2 py-1.5 font-mono text-[11px] font-bold text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                >
+                  {dictateLang === "id-ID" ? "ID" : "EN"}
+                </button>
+              </div>
+
+              {pasteText.trim().length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const cleaned = cleanPastedTranscriptOrMarkup(pasteText);
+                    if (cleaned) setPasteText(cleaned);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-2.5 py-1.5 text-xs font-semibold text-[var(--text-secondary)] hover:border-[var(--highlight)] hover:text-[var(--text-primary)]"
+                >
+                  <Wand2 className="h-3.5 w-3.5 text-[var(--highlight)]" />
+                  <span>Rapikan Transkrip/HTML</span>
+                </button>
+              )}
+            </div>
+
+            {pasteHelperNotice && (
+              <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-3 py-1.5 text-xs text-[var(--text-secondary)]">
+                {pasteHelperNotice}
+              </div>
+            )}
+
             <input
               type="text"
               value={pasteTitle}
@@ -1659,12 +2404,13 @@ export function UploadHub({
               rows={8}
               value={pasteText}
               onChange={(e) => setPasteText(e.target.value)}
-              placeholder="Tempelkan materi kuliah, ringkasan bab, transkrip video, atau catatan belajar Anda di sini (minimal 20 karakter)..."
+              placeholder="Tempel catatan WhatsApp/Notion, transkrip YouTube/Zoom, kode program, atau klik Dikte Suara untuk merekam penjelasan langsung..."
               className="w-full resize-y rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] p-3.5 text-sm leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-bg)] focus:outline-none"
             />
             <div className="flex flex-wrap items-center justify-between gap-3">
               <span className="font-mono text-xs text-[var(--text-muted)]">
                 {pasteText.trim().length.toLocaleString("id-ID")} karakter
+                {isDictating ? " · Mendengarkan..." : ""}
               </span>
               <div className="flex items-center gap-2">
                 {pasteText.length > 0 && (
@@ -1694,9 +2440,18 @@ export function UploadHub({
           </div>
         )}
 
-        {/* TAB 3: IMAGE / CAMERA */}
+        {/* TAB 4: IMAGE / CAMERA / SCREENSHOT PASTE (1-8 FOTO) */}
         {inputTab === "image" && (
-          <div className="mt-5 space-y-4">
+          <div
+            className="mt-5 space-y-4"
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={(e) => {
+              e.preventDefault();
+              if (e.dataTransfer.files?.length) {
+                void handleIncomingFiles(e.dataTransfer.files);
+              }
+            }}
+          >
             <input
               ref={imageInputRef}
               type="file"
@@ -1704,7 +2459,7 @@ export function UploadHub({
               multiple
               className="hidden"
               onChange={(e) => {
-                const files = Array.from(e.target.files ?? []).slice(0, 5);
+                const files = Array.from(e.target.files ?? []).slice(0, MAX_UPLOAD_IMAGES);
                 void (async () => {
                   for (const file of files) {
                     await handleIncomingFile(file);
@@ -1726,30 +2481,42 @@ export function UploadHub({
               }}
             />
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
               <button
                 type="button"
                 onClick={() => imageInputRef.current?.click()}
-                className="flex items-center justify-center gap-2.5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-bg)] px-4 py-5 text-sm font-semibold text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-elevated)]"
+                className="flex items-center justify-center gap-2 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-bg)] px-3.5 py-4 text-xs sm:text-sm font-semibold text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-elevated)]"
               >
-                <FileImage className="h-5 w-5" />
-                <span>Pilih 1–5 Foto / Papan Tulis</span>
+                <FileImage className="h-4 w-4 text-[var(--highlight)]" />
+                <span>Pilih 1–{MAX_UPLOAD_IMAGES} Foto</span>
               </button>
               <button
                 type="button"
                 onClick={() => cameraInputRef.current?.click()}
-                className="flex items-center justify-center gap-2.5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-bg)] px-4 py-5 text-sm font-semibold text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-elevated)]"
+                className="flex items-center justify-center gap-2 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-bg)] px-3.5 py-4 text-xs sm:text-sm font-semibold text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-elevated)]"
               >
-                <Camera className="h-5 w-5" />
-                <span>Ambil Foto Kamera</span>
+                <Camera className="h-4 w-4 text-[var(--highlight)]" />
+                <span>Ambil Kamera</span>
+              </button>
+              <button
+                type="button"
+                data-testid="paste-screenshot-btn"
+                onClick={() => void handlePasteImageFromClipboard()}
+                className="flex items-center justify-center gap-2 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-bg)] px-3.5 py-4 text-xs sm:text-sm font-semibold text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-elevated)]"
+              >
+                <ClipboardPaste className="h-4 w-4 text-[var(--highlight)]" />
+                <span>Tempel Screenshot</span>
               </button>
             </div>
+            <p className="text-center font-mono text-[11px] text-[var(--text-muted)]">
+              Tip: Ambil screenshot slide/Zoom lalu tekan Ctrl+V langsung di sini, atau seret foto catatan.
+            </p>
 
             {(parsedImages.length > 0 || parsedImage) && (
               <div className="rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] p-4 space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-bold text-[var(--text-primary)]">
-                    {(parsedImages.length > 0 ? parsedImages : parsedImage ? [parsedImage] : []).length} Foto Siap Ekstrak (maks 5 halaman)
+                    {(parsedImages.length > 0 ? parsedImages : parsedImage ? [parsedImage] : []).length} Foto Siap Ekstrak (maks {MAX_UPLOAD_IMAGES} halaman)
                   </span>
                   <button
                     type="button"
@@ -1836,24 +2603,24 @@ export function UploadHub({
           </div>
         )}
 
-        {/* OCR Info Note for Scanned PDFs */}
+        {/* Info Note for OCR / URL / Multi-file / Audio */}
         {ocrInfoNote && (
           <div className="mt-4 rounded-xl border border-[var(--highlight)]/45 bg-[var(--accent-soft)] px-3.5 py-2.5 text-xs font-medium text-[var(--text-primary)]">
-            <span className="font-bold text-[var(--highlight)]">OCR PDF Scan:</span>{" "}
+            <span className="font-bold text-[var(--highlight)]">Info Sumber:</span>{" "}
             {ocrInfoNote}
           </div>
         )}
 
-        {/* Extraction Progress Bar + Abort Button */}
+        {/* Extraction Progress Bar + Zero-CLS Skeleton + Abort Button */}
         {isBusy && (
-          <div className="mt-5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-bg)] p-4">
+          <div className="mt-5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-4 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
               <span className="inline-flex items-center gap-2 font-semibold text-[var(--text-primary)]">
-                <Loader2 className="h-4 w-4 animate-spin" />
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
                 <span>{statusMessage}</span>
               </span>
               <div className="flex items-center gap-2">
-                <span className="font-mono font-bold text-[var(--text-primary)]">
+                <span className="font-mono font-bold tabular-nums text-[var(--text-primary)]">
                   {progressPercent}%
                 </span>
                 <button
@@ -1866,17 +2633,21 @@ export function UploadHub({
                     setStatusMessage("");
                     setErrorMessage("Proses ekstraksi dibatalkan oleh pengguna.");
                   }}
-                  className="rounded-lg border border-rose-500/50 bg-rose-500/12 px-2.5 py-1 text-[11px] font-bold text-rose-300 hover:bg-rose-500/20"
+                  className="rounded-lg border border-[var(--status-danger)]/50 bg-[var(--status-danger-soft)] px-2.5 py-1 text-[11px] font-semibold text-[var(--status-danger)]"
                 >
                   Batalkan
                 </button>
               </div>
             </div>
-            <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-[var(--border-subtle)]">
+            <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--ring-track)]">
               <div
                 className="h-full rounded-full bg-[var(--accent-bg)] transition-all duration-300"
                 style={{ width: `${Math.max(8, progressPercent)}%` }}
               />
+            </div>
+            <div className="space-y-1.5 pt-1" aria-hidden="true">
+              <div className="skeleton-box h-2.5 w-3/4" />
+              <div className="skeleton-box h-2.5 w-1/2" />
             </div>
           </div>
         )}
@@ -1908,20 +2679,20 @@ export function UploadHub({
             onClick={() => setAdvancedOpen((v) => !v)}
             className="flex w-full items-center justify-between gap-2 text-left text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
           >
-            <span className="inline-flex items-center gap-1.5">
+            <span className="inline-flex items-center gap-1.5 min-w-0">
               {advancedOpen ? (
-                <ChevronDown className="h-3.5 w-3.5 text-[var(--highlight)]" />
+                <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--highlight)]" />
               ) : (
-                <ChevronRight className="h-3.5 w-3.5 text-[var(--highlight)]" />
+                <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--highlight)]" />
               )}
-              <span>Opsi Lanjutan</span>
-              <span className="rounded-md bg-[var(--surface-bg)] px-2 py-0.5 font-mono text-[10px] font-semibold text-[var(--text-secondary)]">
-                Bidang: {SUBJECT_PROFILES[selectedDomain].shortLabel}
-                {appendTargetModuleId ? " · Gabung Modul" : " · Modul Baru"}
+              <span className="shrink-0">Opsi Lanjutan</span>
+              <span className="truncate rounded-md bg-[var(--surface-elevated)] px-2 py-0.5 font-mono text-[10px] font-medium text-[var(--text-muted)]">
+                {SUBJECT_PROFILES[selectedDomain].shortLabel}
+                {appendTargetModuleId ? " · Gabung" : ""}
               </span>
             </span>
-            <span className="font-mono text-[10px] text-[var(--text-muted)]">
-              {advancedOpen ? "Lipat" : "Ubah bidang / gabung"}
+            <span className="shrink-0 font-mono text-[10px] text-[var(--text-muted)]">
+              {advancedOpen ? "Lipat" : "Atur"}
             </span>
           </button>
 
@@ -2071,7 +2842,7 @@ export function UploadHub({
       </section>
 
       {/* Saved Modules List (AlbetLearnDB) */}
-      <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-5 sm:p-6">
+      <section className="bento-card p-5 sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-base font-bold tracking-tight text-[var(--text-primary)]">

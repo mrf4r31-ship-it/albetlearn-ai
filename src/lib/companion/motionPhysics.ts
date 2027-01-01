@@ -1014,16 +1014,16 @@ export function triggerPoseTransitionAnticipation(
     : "same-silhouette";
 
   if (isDifferentSilhouette) {
-    // Fast 165ms (within 145-190ms) tight cubic swap to prevent double-hand ghosting
-    state.poseBlendDuration = 0.165;
-    // Brief ~55ms anticipation micro-dip (2.5px, scale 0.985)
-    state.anticipationTimer = 0.055;
+    // Graceful 215ms cubic handoff with gentle anticipation (zero jerky pop, zero ghosting)
+    state.poseBlendDuration = 0.215;
+    // Soft ~48ms anticipation micro-dip (1.4px, scale 0.991)
+    state.anticipationTimer = 0.048;
     // Queue subtle hair/shoulder follow-through impulse right as the new pose lands
     state.landingImpulsePending = true;
-    // Reset uProcBlink = 0 for ~220ms across mismatched tiltDeg and defer native blink until arm swap lands
+    // Reset uProcBlink = 0 for ~240ms across mismatched tiltDeg and defer native blink until arm swap lands
     notifyDirectorPoseTransition(state.director, true);
     if (autoBlinkLipSync && state.blink.phase === "idle") {
-      state.blink.nextBlinkIn = Math.max(state.blink.nextBlinkIn, 0.24);
+      state.blink.nextBlinkIn = Math.max(state.blink.nextBlinkIn, 0.26);
     }
   } else {
     // Dual-frame viseme morph cross-fade (~38-65ms) during speech; smooth ~240ms dissolve for blink/smile
@@ -1598,53 +1598,54 @@ export function stepMotionPhysics(
   else if (input.visualPose === "side") moodTiltBias = -0.55;
   else if (input.speechTone === "comforting") moodTiltBias = 0.85;
 
-  const breathHeadMicroTilt = (state.breathChest - 0.45) * 0.52 * activeMotion;
+  const breathHeadMicroTilt = (state.breathChest - 0.45) * 0.46 * activeMotion;
+  // Smooth organic conversational head sway (1.85 + 3.05 rad/s — never jittery bobblehead!)
   const vocalHeadRhythm =
     input.isSpeaking && activeMotion > 0.05
-      ? (Math.sin(state.elapsed * 2.8 + state.director.phaseA) * 0.65 +
-          Math.sin(state.elapsed * 4.7 + state.director.phaseB) * 0.35) *
-        Math.min(1, 0.28 + state.mouthOpen * 1.15) *
-        0.92 *
+      ? (Math.sin(state.elapsed * 1.85 + state.director.phaseA) * 0.65 +
+          Math.sin(state.elapsed * 3.05 + state.director.phaseB) * 0.35) *
+        Math.min(1, 0.24 + state.mouthOpen * 0.95) *
+        0.58 *
         activeMotion
       : 0;
   const targetHeadTilt =
-    (state.lookX * 1.9 + moodTiltBias) * activeMotion +
+    (state.lookX * 1.75 + moodTiltBias) * activeMotion +
     breathHeadMicroTilt +
     vocalHeadRhythm +
     dirOut.headSwayTiltDeg +
     dirOut.speechAccentTiltDeg +
     gRt.headTiltDeg * activeMotion;
-  // Fluid organic head spring (zeta=0.80 gives natural follow-through instead of stiff robotic lock!)
-  stepDampedSpring(state.headTilt, targetHeadTilt, 8.6, 0.8, dt);
+  // Fluid critically-weighted head spring (omega=7.2, zeta=0.86 -> silky organic motion, zero snap!)
+  stepDampedSpring(state.headTilt, targetHeadTilt, 7.2, 0.86, dt);
 
-  // Phrase-peak micro-nod impulse (produces ~+2px gentle nod then settles cleanly)
+  // Phrase-peak gentle micro-nod impulse (produces ~1.6px natural nod then settles smoothly)
   if (dirOut.speechNodImpulse > 0 && activeMotion > 0.05) {
-    state.nodSpring.velocity += 28 * dirOut.speechNodImpulse;
+    state.nodSpring.velocity += 15 * dirOut.speechNodImpulse;
   }
-  stepDampedSpring(state.nodSpring, 0, 10.5, 0.88, dt);
+  stepDampedSpring(state.nodSpring, 0, 8.8, 0.9, dt);
 
-  // Phrase lean-in spring (omega=10.5, zeta=0.88)
-  stepDampedSpring(state.leanSpring, dirOut.speechAccentLean, 10.5, 0.88, dt);
+  // Phrase lean-in spring (omega=8.5, zeta=0.90)
+  stepDampedSpring(state.leanSpring, dirOut.speechAccentLean, 8.5, 0.9, dt);
 
   // Layered drift levitation
-  state.floatX = damp(state.floatX, dirOut.levitateX, 5.5, dt);
-  state.floatY = damp(state.floatY, dirOut.levitateY, 5.5, dt);
-  state.floatRot = damp(state.floatRot, dirOut.levitateRotDeg, 5.5, dt);
+  state.floatX = damp(state.floatX, dirOut.levitateX, 5.0, dt);
+  state.floatY = damp(state.floatY, dirOut.levitateY, 5.0, dt);
+  state.floatRot = damp(state.floatRot, dirOut.levitateRotDeg, 5.0, dt);
 
   // Startle double-click micro-hop
-  stepDampedSpring(state.startleSpring, 0, 13.5, 0.86, dt);
+  stepDampedSpring(state.startleSpring, 0, 11.5, 0.88, dt);
 
-  // Two-phase pose Anticipation (~55ms, dip 2.5px, scale 0.985) -> Settle (omega=10.5, zeta=0.88)
+  // Two-phase pose Anticipation (~48ms, soft dip 1.4px, scale 0.991) -> Settle (omega=8.8, zeta=0.90)
   if (state.anticipationTimer > 0) {
     state.anticipationTimer = Math.max(0, state.anticipationTimer - dt);
   }
   const targetScale =
-    state.anticipationTimer > 0 ? 1 - 0.015 * activeMotion : 1;
-  const targetDipY = state.anticipationTimer > 0 ? 2.5 * activeMotion : 0;
-  stepDampedSpring(state.poseScaleSpring, targetScale, 10.5, 0.88, dt);
-  stepDampedSpring(state.poseDipYSpring, targetDipY, 10.5, 0.88, dt);
+    state.anticipationTimer > 0 ? 1 - 0.009 * activeMotion : 1;
+  const targetDipY = state.anticipationTimer > 0 ? 1.4 * activeMotion : 0;
+  stepDampedSpring(state.poseScaleSpring, targetScale, 8.8, 0.9, dt);
+  stepDampedSpring(state.poseDipYSpring, targetDipY, 8.8, 0.9, dt);
 
-  // Advance cross-dissolve blend factor & trigger follow-through landing impulse on different-silhouette swaps
+  // Advance cross-dissolve blend factor & trigger gentle follow-through landing impulse on different-silhouette swaps
   if (state.poseBlend < 1) {
     const step = input.reducedMotion
       ? 1
@@ -1655,11 +1656,11 @@ export function stepMotionPhysics(
       state.landingImpulsePending = false;
       if (!input.reducedMotion && activeMotion > 0.05) {
         const dirSign = state.lookX >= 0 ? 1 : -1;
-        state.hairSpringX.velocity += dirSign * 2.1 * hairSpringScale;
-        state.hairSpringY.velocity += 1.85 * hairSpringScale;
-        state.tieSpringX.velocity += dirSign * 1.65 * hairSpringScale;
-        state.torsoSpringY.velocity += 0.72 * activeMotion;
-        state.headTilt.velocity += dirSign * 2.2 * activeMotion;
+        state.hairSpringX.velocity += dirSign * 1.4 * hairSpringScale;
+        state.hairSpringY.velocity += 1.2 * hairSpringScale;
+        state.tieSpringX.velocity += dirSign * 1.1 * hairSpringScale;
+        state.torsoSpringY.velocity += 0.45 * activeMotion;
+        state.headTilt.velocity += dirSign * 1.25 * activeMotion;
       }
     }
   }
@@ -1709,43 +1710,43 @@ export function stepMotionPhysics(
   state.glowRgb[1] = damp(state.glowRgb[1], targetRgb[1], 5.5, dt);
   state.glowRgb[2] = damp(state.glowRgb[2], targetRgb[2], 5.5, dt);
 
-  // Container transform pivoted at upper chest (51%, 44%) with lively grounded weight shift (±3.8px)
-  const weightShiftPx = state.weightShiftX * 3.8;
-  const weightCounterTiltDeg = -state.weightShiftX * 0.68;
+  // Container transform pivoted at upper chest (51%, 44%) with grounded natural weight shift (±3.2px)
+  const weightShiftPx = state.weightShiftX * 3.2;
+  const weightCounterTiltDeg = -state.weightShiftX * 0.55;
   const lookRotDeg = Math.max(
-    -4.6,
+    -3.4,
     Math.min(
-      4.6,
+      3.4,
       state.floatRot +
         weightCounterTiltDeg +
-        state.headTilt.value * 0.62 +
-        state.torsoSpringX.value * 1.45 +
+        state.headTilt.value * 0.54 +
+        state.torsoSpringX.value * 1.2 +
         gRt.bodyTiltDeg * activeMotion
     )
   );
-  const dragRotDeg = Math.max(-5.5, Math.min(5.5, -state.dragVelX.value * 4.8));
-  const transformRotateDeg = Math.max(-6.0, Math.min(6.0, lookRotDeg + dragRotDeg));
+  const dragRotDeg = Math.max(-4.2, Math.min(4.2, -state.dragVelX.value * 3.8));
+  const transformRotateDeg = Math.max(-4.4, Math.min(4.4, lookRotDeg + dragRotDeg));
 
-  const leanOffsetY = -2.0 * state.leanSpring.value;
-  const exhaleShoulderDropY = dirOut.speechAccentShoulder < 0 ? -dirOut.speechAccentShoulder * 18 : 0;
+  const leanOffsetY = -1.6 * state.leanSpring.value;
+  const exhaleShoulderDropY = dirOut.speechAccentShoulder < 0 ? -dirOut.speechAccentShoulder * 14 : 0;
 
-  const breathLiftY = -(state.breathChest - 0.35) * 1.45 * activeMotion;
+  const breathLiftY = -(state.breathChest - 0.35) * 1.25 * activeMotion;
   const transformX =
     state.floatX +
     weightShiftPx +
-    state.torsoSpringX.value * 4.2 * activeMotion +
+    state.torsoSpringX.value * 3.6 * activeMotion +
     gRt.offsetX * activeMotion +
-    Math.max(-5.5, Math.min(5.5, state.angerShakeSpring.value * 0.22 * activeMotion));
+    Math.max(-3.2, Math.min(3.2, state.angerShakeSpring.value * 0.14 * activeMotion));
   const transformY =
     state.floatY +
     breathLiftY +
-    state.torsoSpringY.value * 2.6 * activeMotion +
+    state.torsoSpringY.value * 2.2 * activeMotion +
     state.poseDipYSpring.value +
     leanOffsetY +
     exhaleShoulderDropY +
     gRt.offsetY * activeMotion +
-    Math.max(-1.5, Math.min(2.6, state.nodSpring.value * 0.14)) +
-    Math.max(-4.5, Math.min(4.5, state.startleSpring.value * 0.08));
+    Math.max(-1.2, Math.min(2.0, state.nodSpring.value * 0.11)) +
+    Math.max(-3.2, Math.min(3.2, state.startleSpring.value * 0.06));
   const touchScaleDip = Math.max(
     -0.032,
     Math.min(0.02, state.touchScaleDipSpring.value * activeMotion)

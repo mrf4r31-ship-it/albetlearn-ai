@@ -33,6 +33,7 @@ const PodcastRequestSchema = z.object({
     .min(1)
     .max(50),
   language: z.enum(["id", "en", "bilingual"]).optional(),
+  style: z.enum(["makima_host", "classic_duo"]).optional().default("makima_host"),
 });
 
 const PodcastOutputSchema = z.object({
@@ -77,11 +78,18 @@ export async function POST(req: Request) {
       );
     }
 
-    const { moduleTitle, moduleSummary, nodes, language = "id" } = parsed.data;
+    const {
+      moduleTitle,
+      moduleSummary,
+      nodes,
+      language = "id",
+      style = "makima_host",
+    } = parsed.data;
     const actor = await resolveActorQuota(req);
 
     const cacheKey = computeAiCacheKey([
-      "podcast-v1",
+      "podcast-v2",
+      style,
       moduleTitle,
       nodes.map((n) => n.title).join("|"),
       language,
@@ -109,17 +117,31 @@ export async function POST(req: Request) {
           ? "Gunakan Bahasa Indonesia santai dan natural untuk diucapkan audio TTS, pertahankan istilah teknis kunci dalam Bahasa Inggris."
           : "Gunakan Bahasa Indonesia percakapan yang santai, natural, dan enak didengar saat dibacakan Web Speech API.";
 
-    const systemPrompt = [
-      "Anda adalah produser podcast edukasi AlbetLearn.ai yang menyusun skrip audio dialog 2 peran (~3–5 menit).",
-      languageRule,
-      "PERAN PEMBICARA:",
-      "- Host: penasaran, mewakili pelajar, bertanya tentang konsep yang sulit, potensi salah paham, dan meminta analogi nyata.",
-      "- Mentor: hangat, jernih, menjelaskan dengan analogi kehidupan sehari-hari dan contoh konkret tanpa menggurui.",
-      "ATURAN FORMAT:",
-      "- Bagi menjadi 4–5 segmen berurutan (Pembukaan, 2–3 segmen inti konsep, Penutup).",
-      "- Setiap segmen wajib memiliki 2 poin ringkas (summaryPoints) dan 2–4 baris dialog bergantian Host & Mentor.",
-      "- Hindari simbol Markdown atau LaTeX mentah di dalam `text` dialog agar pembacaan suara TTS mengalir lancar.",
-    ].join("\n");
+    const systemPrompt =
+      style === "makima_host"
+        ? [
+            "Anda adalah produser eksekutif Studio Podcast AlbetLearn.ai yang menyusun skrip podcast mendalam namun super santai (~3–5 menit) bersama Host utama Makima.",
+            languageRule,
+            "PERAN PEMBICARA (WAJIB IKUTI SKEMA `Host` DAN `Mentor`):",
+            "- `Host` (Makima — Host Profesional & Asik): host podcast edukasi yang sangat menguasai materi, penyayang, pengertian, cerdas, lincah membawakan acara, dan pandai menyelipkan candaan ringan / analogi lucu yang cerdas serta sedikit godaan hangat agar pendengar sama sekali tidak tegang. Makima menjelaskan inti konsep, sebab-akibat, dan jebakan ujian secara mendalam, jernih, dan runtut.",
+            "- `Mentor` (Co-Host / Pendengar Kritis): partner ngobrol di studio yang mewakili rasa penasaran pendengar—melontarkan pertanyaan polos, candaan balik yang seru, menanyakan potensi salah paham, dan meminta analogi kehidupan nyata dari Makima.",
+            "ATURAN FORMAT, AKURASI & ANTI-HALUSINASI:",
+            "- SEMUA definisi, hubungan sebab-akibat, dan contoh WAJIB bersumber akurat dari daftar Konsep Modul yang diberikan (DILARANG mengarang rumus, angka, atau fakta fiktif di luar materi).",
+            "- Bagi menjadi 4–5 segmen berurutan (Sapaan Hangat & Gambaran Besar, 2–3 segmen Bedah Konsep Mendalam + Analogi Nyata, Penutup & Tantangan Ringan).",
+            "- Setiap segmen wajib memiliki 2–3 poin ringkas tajam (summaryPoints) dan 3–5 baris dialog bergantian Host & Mentor yang terasa hidup seperti siaran podcast sungguhan (bukan baca buku teks!).",
+            "- Hindari simbol Markdown, emoji, tanda kurung panggung (*tertawa*), atau LaTeX mentah di dalam `text` dialog agar pembacaan suara TTS & sinkronisasi bibir mengalir alami.",
+          ].join("\n")
+        : [
+            "Anda adalah produser podcast edukasi AlbetLearn.ai yang menyusun skrip audio dialog 2 peran (~3–5 menit).",
+            languageRule,
+            "PERAN PEMBICARA:",
+            "- Host: penasaran, mewakili pelajar, bertanya tentang konsep yang sulit, potensi salah paham, dan meminta analogi nyata.",
+            "- Mentor: hangat, jernih, menjelaskan dengan analogi kehidupan sehari-hari dan contoh konkret tanpa menggurui.",
+            "ATURAN FORMAT:",
+            "- Bagi menjadi 4–5 segmen berurutan (Pembukaan, 2–3 segmen inti konsep, Penutup).",
+            "- Setiap segmen wajib memiliki 2 poin ringkas (summaryPoints) dan 2–4 baris dialog bergantian Host & Mentor.",
+            "- Hindari simbol Markdown atau LaTeX mentah di dalam `text` dialog agar pembacaan suara TTS mengalir lancar.",
+          ].join("\n");
 
     const prompt = [
       `Judul Modul: ${moduleTitle}`,
@@ -159,6 +181,7 @@ export async function POST(req: Request) {
           moduleSummary,
           nodes,
           language,
+          style,
         }),
     });
 

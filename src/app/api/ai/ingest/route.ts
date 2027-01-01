@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { generateObject } from "ai";
+import { generateObject, generateText } from "ai";
 import {
   executeWithAutoConnectAI,
   getAIProviderStatus,
@@ -34,11 +34,59 @@ const MAX_INPUT_CHARS = 36_000;
  * - Key headings / slide/page markers from the middle section (~25%)
  * - Closing conclusions & summary sections (last 25%)
  */
+/**
+ * Strips repeated cross-slide institutional headers/footers & standalone page numbers
+ * server-side before smart truncation so token budget is spent on real study material.
+ */
+function stripServerIngestBoilerplate(rawText: string): string {
+  const blocks = rawText
+    .replace(/\r\n/g, "\n")
+    .split(/\n{2,}/)
+    .map((b) => b.trim())
+    .filter(Boolean);
+  if (blocks.length < 3) return rawText.trim();
+
+  const minRepeat = Math.max(3, Math.ceil(blocks.length * 0.35));
+  const prefixCounts = new Map<string, { raw: string; count: number }>();
+
+  for (const block of blocks) {
+    const body = block.replace(/^\[(?:Halaman|Slide|Bab|Hal\.?)\s*\d+[^\]]*\]\s*\n?/i, "");
+    const firstLine = body.split("\n")[0]?.trim() ?? "";
+    const words = firstLine.split(/\s+/).filter(Boolean);
+    for (let len = 4; len <= Math.min(14, words.length); len++) {
+      const phrase = words.slice(0, len).join(" ");
+      if (phrase.length < 22) continue;
+      const key = phrase.toLowerCase();
+      const prev = prefixCounts.get(key);
+      if (prev) prev.count += 1;
+      else prefixCounts.set(key, { raw: phrase, count: 1 });
+    }
+  }
+
+  const topPrefix = Array.from(prefixCounts.values())
+    .filter((entry) => entry.count >= minRepeat)
+    .sort((a, b) => b.raw.length - a.raw.length || b.count - a.count)[0];
+
+  if (!topPrefix) return rawText.trim();
+  const re = new RegExp(
+    topPrefix.raw
+      .replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+      .replace(/\s+/g, "\\s+"),
+    "gi"
+  );
+  const cleaned = rawText
+    .replace(re, " ")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+  return cleaned.length >= 40 ? cleaned : rawText.trim();
+}
+
 function smartTruncateDocumentText(
   rawText: string,
   maxChars: number = MAX_INPUT_CHARS
 ): { text: string; truncated: boolean } {
-  const normalized = rawText.replace(/\r\n/g, "\n").trim();
+  const normalized = stripServerIngestBoilerplate(rawText);
   if (normalized.length <= maxChars) {
     return { text: normalized, truncated: false };
   }
@@ -111,9 +159,13 @@ function buildSystemPrompt(
   const quizFormatRule =
     extraction.quizFormat === "pilihan_ganda"
       ? "Prioritaskan soal bertipe 'pilihan_ganda' (wajib 4 opsi masuk akal dengan pengecoh berbasis miskonsepsi nyata)."
-      : extraction.quizFormat === "esai"
-        ? "Prioritaskan soal bertipe 'esai' dan 'studi_kasus' (options kosong [], correctAnswer berisi kunci rubrik padat)."
-        : "Campur tipe soal secara proporsional ('pilihan_ganda', 'benar_salah', 'esai', 'studi_kasus').";
+      : extraction.quizFormat === "benar_salah"
+        ? "Prioritaskan soal bertipe 'benar_salah' dengan options ['Benar', 'Salah'] dan pernyataan konseptual tajam."
+        : extraction.quizFormat === "esai"
+          ? "Prioritaskan soal bertipe 'esai' (options kosong [], correctAnswer berisi kunci rubrik padat)."
+          : extraction.quizFormat === "studi_kasus"
+            ? "Prioritaskan soal bertipe 'studi_kasus' berbasis skenario nyata HOTS (options kosong [], correctAnswer berisi rubrik analisis)."
+            : "Campur tipe soal secara proporsional ('pilihan_ganda', 'benar_salah', 'esai', 'studi_kasus').";
 
   const tutorStyleRule =
     extraction.tutorStyle === "socratic"
@@ -218,6 +270,8 @@ export async function POST(req: Request) {
       imageDataUrl,
       imageDataUrls,
       imageMimeType,
+      audioDataUrl,
+      audioMimeType,
       pageRangeLabel,
       isTopicGenerator,
       settings,
@@ -242,6 +296,7 @@ export async function POST(req: Request) {
       ...(Array.isArray(imageDataUrls) ? imageDataUrls : []),
     ].slice(0, 10);
     const hasImage = allImages.length > 0;
+    const hasAudio = Boolean(audioDataUrl && audioDataUrl.startsWith("data:audio/"));
 
     const { text: clippedText, truncated: wasTruncated } = textContent
       ? smartTruncateDocumentText(textContent, MAX_INPUT_CHARS)
@@ -255,10 +310,15 @@ export async function POST(req: Request) {
       })
       .join("|");
 
+    const audioFingerprint = audioDataUrl
+      ? `audio:${audioDataUrl.length}:${audioDataUrl.slice(0, 256)}:${audioDataUrl.slice(-256)}`
+      : "";
+
     const cacheKey = computeAiCacheKey([
       actor.userId || "guest",
       clippedText || sourceName || "",
       imageFingerprint,
+      audioFingerprint,
       JSON.stringify(settings.extraction),
       JSON.stringify(settings.learningModes),
       JSON.stringify(settings.session ?? {}),
@@ -307,9 +367,26 @@ export async function POST(req: Request) {
     const userContentParts: (
       | { type: "text"; text: string }
       | { type: "image"; image: string; mediaType?: string }
+      | { type: "file"; data: string; mediaType: string }
     )[] = [];
 
-    if (hasImage) {
+    if (hasAudio && audioDataUrl) {
+      const inferredAudioMime =
+        audioDataUrl.match(/^data:(audio\/[a-zA-Z0-9.+-]+);base64,/)?.[1] ||
+        audioMimeType ||
+        "audio/mpeg";
+      userContentParts.push({
+        type: "text",
+        text: `${headerNote}\n\nDengarkan dan transkripsikan inti penjelasan dari rekaman audio/kuliah berikut secara teliti, lalu ekstrak seluruh konsep utama, contoh, flashcard, soal kuis, dan ringkasan cram H-1 menjadi modul pembelajaran adaptif lengkap sesuai skema.${
+          clippedText ? `\n\nCatatan konteks tambahan:\n${clippedText}` : ""
+        }`,
+      });
+      userContentParts.push({
+        type: "file",
+        data: audioDataUrl,
+        mediaType: inferredAudioMime,
+      });
+    } else if (hasImage) {
       userContentParts.push({
         type: "text",
         text: `${headerNote}\n\nBaca seluruh teks, diagram, tabel, rumus, dan catatan pada ${
@@ -344,7 +421,7 @@ export async function POST(req: Request) {
     }
 
     const routed = await executeWithAutoConnectAI<ModuleOutput>({
-      hasImage,
+      hasImage: hasImage || hasAudio,
       quotaAllowed: actor.allowed,
       totalBudgetMs: 50_000,
       providerTimeoutsMs: {
@@ -353,23 +430,47 @@ export async function POST(req: Request) {
         openrouter: 14_000,
       },
       task: async (candidate, abortSignal) => {
-        const { object } = await generateObject({
-          model: candidate.model,
-          maxRetries: 0,
-          abortSignal,
-          schema: ModuleOutputSchema,
-          schemaName: "AlbetLearnModuleOutput",
-          schemaDescription:
-            "Modul pembelajaran adaptif AlbetLearn.ai berisi DAG konsep, flashcards, kuis diagnosis, ringkasan cram H-1, dan mnemonik.",
-          system: systemPrompt,
-          messages: [
-            {
-              role: "user",
-              content: userContentParts,
-            },
-          ],
-        });
-        return sanitizeModuleOutput(object);
+        try {
+          const { object } = await generateObject({
+            model: candidate.model,
+            maxRetries: 0,
+            abortSignal,
+            schema: ModuleOutputSchema,
+            schemaName: "AlbetLearnModuleOutput",
+            schemaDescription:
+              "Modul pembelajaran adaptif AlbetLearn.ai berisi DAG konsep, flashcards, kuis diagnosis, ringkasan cram H-1, dan mnemonik.",
+            system: systemPrompt,
+            messages: [
+              {
+                role: "user",
+                content: userContentParts,
+              },
+            ],
+          });
+          return sanitizeModuleOutput(object);
+        } catch (objErr) {
+          // Schema-resilience fallback: if strict structured output fails on a provider,
+          // recover valid JSON via generateText before falling back to another tier.
+          if (abortSignal.aborted) throw objErr;
+          const { text } = await generateText({
+            model: candidate.model,
+            maxRetries: 0,
+            abortSignal,
+            system: `${systemPrompt}\n\nPENTING: Kembalikan HANYA 1 objek JSON valid (tanpa markdown codefence) dengan properti: title, summary, nodes (array of {id, title, microLesson, workedExample, examWeight, mastery}), edges (array of {source, target, fireWeight}), flashcards (array of {id, nodeId, front, back, hint}), quizzes (array of {id, nodeId, type, difficulty, question, options, correctAnswer, explanation}), cramSummary, mnemonics (array of {concept, mnemonic, explanation}).`,
+            messages: [
+              {
+                role: "user",
+                content: userContentParts,
+              },
+            ],
+          });
+          const jsonMatch = text.match(/\{[\s\S]*\}/);
+          if (!jsonMatch) throw objErr;
+          const parsedJson: unknown = JSON.parse(jsonMatch[0]);
+          const validated = ModuleOutputSchema.safeParse(parsedJson);
+          if (!validated.success) throw objErr;
+          return sanitizeModuleOutput(validated.data);
+        }
       },
       offlineFallback: () =>
         generateOfflineModuleOutput({

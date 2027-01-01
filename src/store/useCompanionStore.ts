@@ -2,6 +2,7 @@
 
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
+import { db } from "@/lib/db/dexie";
 import { type BodyZoneHitResult } from "@/lib/companion/bodyZones";
 import {
   computeAngerStageForPatience,
@@ -26,6 +27,7 @@ import {
 import {
   agentActionSignature,
   detectDirectUserAgentAction,
+  detectDirectUserAgentActions,
   executeAgentActionSequence,
   hasAppAgentIntent,
   needsHeavyStructuredAgent,
@@ -34,6 +36,12 @@ import {
   type AgentActionReceipt,
   type AgentNavigationTarget,
 } from "@/lib/companion/agentActions";
+import {
+  detectBadBehaviorTease,
+  inferHumanEmotionCue,
+  stripControlDirectivesFromReply,
+  type CheatDetectionResult,
+} from "@/lib/companion/integrityGuard";
 import { captureLiveScreenContext } from "@/lib/companion/screenContext";
 import {
   ANIME_CUTE_PROSODY,
@@ -686,6 +694,8 @@ interface CompanionStoreState {
   isTurnActive: boolean;
   isPodcastPlaying: boolean;
   voiceCallActive: boolean;
+  cheatAlertCount: number;
+  lastCheatAlert: (CheatDetectionResult & { detectedAt: number }) | null;
 
   emotion: EmotionType;
   gesture: GestureType;
@@ -776,6 +786,8 @@ interface CompanionStoreState {
   setMinimized: (minimized: boolean) => void;
   setPodcastPlaying: (playing: boolean) => void;
   setVoiceCallActive: (active: boolean) => void;
+  setListeningCue: (listening: boolean) => void;
+  clearCheatAlert: () => void;
   setPose: (pose: PoseKey) => void;
   cyclePose: () => void;
 
@@ -932,6 +944,77 @@ const TOUCH_ESCALATION_WINDOW_MS = 12_000;
 // Strict single-channel speech coordination & priority queue
 let speechGeneration = 0;
 let turnSequence = 0;
+let touchAiRequestSeq = 0;
+let touchAiAbortController: AbortController | null = null;
+
+interface AiTouchBrainResult {
+  reply: string;
+  pose: PoseKey;
+  gesture: GestureType;
+  emotion: EmotionType;
+  speechTone: SpeechTone;
+  visualPose: VisualPoseId;
+  gazeHint: GazeHint;
+}
+
+async function requestAiTouchBrain(payload: {
+  zoneId: TouchZoneId;
+  mode: "normal" | "cold" | "peak_anger" | "forgive";
+  isHeadpat?: boolean;
+  isRapidSpam?: boolean;
+  angerStage: AngerStage;
+  zoneTouchCount: number;
+  personaTone: PersonaTonePreset;
+  bondLevel: number;
+  moduleTitle?: string;
+  activeMode?: string;
+  userApologyText?: string;
+  recentReplies: string[];
+}): Promise<{ seq: number; data: AiTouchBrainResult | null; aborted: boolean }> {
+  const mySeq = ++touchAiRequestSeq;
+  if (touchAiAbortController) {
+    touchAiAbortController.abort();
+  }
+  const controller = new AbortController();
+  touchAiAbortController = controller;
+  try {
+    const res = await fetch("/api/ai/companion/touch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      signal: controller.signal,
+    });
+    if (!res.ok) return { seq: mySeq, data: null, aborted: false };
+    const json = (await res.json()) as Partial<AiTouchBrainResult> & {
+      fallback?: boolean;
+    };
+    if (json.fallback || !json.reply) {
+      return { seq: mySeq, data: null, aborted: false };
+    }
+    return {
+      seq: mySeq,
+      data: {
+        reply: json.reply,
+        pose: (json.pose as PoseKey) ?? "idle",
+        gesture: (json.gesture as GestureType) ?? "head_tilt",
+        emotion: (json.emotion as EmotionType) ?? "happy",
+        speechTone: normalizeSpeechTone(json.speechTone),
+        visualPose: (json.visualPose as VisualPoseId) ?? "smile",
+        gazeHint: (json.gazeHint as GazeHint) ?? "center",
+      },
+      aborted: false,
+    };
+  } catch (err) {
+    const aborted =
+      controller.signal.aborted ||
+      (err instanceof Error && err.name === "AbortError");
+    return { seq: mySeq, data: null, aborted };
+  } finally {
+    if (touchAiAbortController === controller) {
+      touchAiAbortController = null;
+    }
+  }
+}
 let isAudioBusy = false;
 let isStreamDraining = false;
 let currentSpeechPriority = -1;
@@ -1037,9 +1120,10 @@ function normalizeVoiceSource(
   src: VoiceSourceMode
 ): "gemini" | "neural" | "elevenlabs" | "browser" | "mute" {
   if (src === "mute") return "mute";
-  // "gemini" routes via /api/ai/tts hybrid auto-natural chain:
-  // Gemini Native Human Audio TTS first (ultra-natural!), seamless fallback to warm Studio-Mic `id-ID-GadisNeural` (Rp0 unlimited)
-  return "gemini";
+  if (src === "browser") return "browser";
+  if (src === "gemini") return "gemini";
+  if (src === "neural" || src === "elevenlabs") return "neural";
+  return "neural";
 }
 
 function buildVoiceNoticeForReason(
@@ -1458,13 +1542,15 @@ export const useCompanionStore = create<CompanionStoreState>()(
         yapPlayback: null,
 
         chatOpen: false,
-        minimized: false,
+        minimized: true,
         isSpeaking: false,
         isAudioPlaying: false,
         isThinking: false,
         isTurnActive: false,
         isPodcastPlaying: false,
         voiceCallActive: false,
+        cheatAlertCount: 0,
+        lastCheatAlert: null,
 
         emotion: "happy",
         gesture: "idle",
@@ -1623,7 +1709,7 @@ export const useCompanionStore = create<CompanionStoreState>()(
 
         setScalePercent: (scalePercent) =>
           set({
-            scalePercent: Math.max(55, Math.min(165, Math.round(scalePercent))),
+            scalePercent: Math.max(45, Math.min(500, Math.round(scalePercent))),
           }),
 
         setPosition: (position) =>
@@ -2134,13 +2220,43 @@ export const useCompanionStore = create<CompanionStoreState>()(
               window.clearTimeout(pendingDrainTimer);
               pendingDrainTimer = null;
             }
+            const cur = get();
+            const unmutedVoice =
+              normalizeVoiceSource(cur.voiceSource) === "mute"
+                ? cur.lastUnmutedVoiceSource || "neural"
+                : cur.voiceSource;
             set({
               voiceCallActive: true,
+              voiceSource: unmutedVoice,
+              manualPoseLocked: false,
               chatOpen: true,
               minimized: false,
+              emotion: "happy",
+              visualPoseOverride: "smile",
+              pose: "encourage",
+              gazeHint: "center",
+              gesture: "greet",
+              gestureSeq: cur.gestureSeq + 1,
             });
           }
         },
+
+        setListeningCue: (listening) => {
+          const s = get();
+          if (!s.voiceCallActive || s.isSpeaking || s.isThinking) return;
+          if (listening) {
+            set({
+              gazeHint: "center",
+              gesture: "head_tilt",
+              visualPoseOverride: s.manualPoseLocked
+                ? s.visualPoseOverride
+                : "idle",
+              gestureSeq: s.gestureSeq + 1,
+            });
+          }
+        },
+
+        clearCheatAlert: () => set({ lastCheatAlert: null }),
 
         setPose: (pose) =>
           set((s) => ({
@@ -2545,7 +2661,6 @@ export const useCompanionStore = create<CompanionStoreState>()(
                   category: `yap_seg_${i}`,
                   providerOverride: segProviderOverride,
                   suppressPendingDrain: true,
-                  disableMidSpeechChoreography: true,
                   isSegmentChunk: true,
                 });
               } catch {
@@ -2587,7 +2702,10 @@ export const useCompanionStore = create<CompanionStoreState>()(
             return;
           }
 
-          const fullCleanSpoken = normalizeForSpeech(rawText, 4000);
+          const fullCleanSpoken = normalizeForSpeech(
+            stripControlDirectivesFromReply(rawText),
+            4000
+          );
           if (!fullCleanSpoken) return;
 
           // Auto-chunk long single-call explanations (>340 chars) into smooth multi-segment playback
@@ -3075,6 +3193,12 @@ export const useCompanionStore = create<CompanionStoreState>()(
               c.length <= 165 ? [c] : c.split(/(?<=,|;)\s+/).filter(Boolean)
             );
 
+            const totalSafeChars = Math.max(
+              1,
+              safeChunks.reduce((sum, c) => sum + c.length, 0)
+            );
+            let chunkCharOffset = 0;
+
             for (const chunkText of safeChunks) {
               if (myGen !== speechGeneration) return;
               if (
@@ -3083,6 +3207,8 @@ export const useCompanionStore = create<CompanionStoreState>()(
               ) {
                 break;
               }
+              const thisChunkOffset = chunkCharOffset;
+              chunkCharOffset += chunkText.length;
               await new Promise<void>((resolve) => {
                 const utter = new SpeechSynthesisUtterance(chunkText);
                 utter.lang = "id-ID";
@@ -3166,8 +3292,18 @@ export const useCompanionStore = create<CompanionStoreState>()(
                     makimaLipSyncChannel.lowBand = sample.lowBand;
                     makimaLipSyncChannel.midBand = sample.midBand;
                     makimaLipSyncChannel.highBand = sample.highBand;
-                    makimaLipSyncChannel.progress = sample.progress;
-                    makimaLipSyncChannel.charIndex = sample.charIndex;
+                    makimaLipSyncChannel.progress = Math.max(
+                      0,
+                      Math.min(
+                        1,
+                        (thisChunkOffset + sample.progress * chunkText.length) /
+                          totalSafeChars
+                      )
+                    );
+                    makimaLipSyncChannel.charIndex =
+                      sample.charIndex >= 0
+                        ? thisChunkOffset + sample.charIndex
+                        : -1;
                   }, 45);
                 };
                 utter.onboundary = (ev) => {
@@ -3384,7 +3520,7 @@ export const useCompanionStore = create<CompanionStoreState>()(
               now - state.lastColdShoulderReplyAt >=
               COLD_SHOULDER_BUBBLE_INTERVAL_MS;
             if (canShowColdLine) {
-              const cold =
+              const coldFallback =
                 pickTouchMoodReaction("cold") ?? pickColdShoulderReaction();
               set((s) => ({
                 annoyance: nextAnnoyance,
@@ -3394,8 +3530,6 @@ export const useCompanionStore = create<CompanionStoreState>()(
                 lastTouchedZone: zoneId,
                 lastZoneTouchCount: nextZoneCount,
                 zoneTouchCounts: nextZoneCounts,
-                currentBubble: cold.reply,
-                bubbleVisible: true,
                 emotion: "angry",
                 gesture: "warn",
                 pose: "side",
@@ -3409,9 +3543,37 @@ export const useCompanionStore = create<CompanionStoreState>()(
                   directionSign: dirSign,
                 },
                 gestureSeq: s.gestureSeq + 1,
-                recentReplies: [...s.recentReplies.slice(-5), cold.reply],
               }));
-              scheduleBubbleAutoHide(3800);
+              void requestAiTouchBrain({
+                zoneId,
+                mode: "cold",
+                isHeadpat: false,
+                isRapidSpam: false,
+                angerStage: 3,
+                zoneTouchCount: nextZoneCount,
+                personaTone: state.personaTone,
+                bondLevel: state.bondLevel,
+                moduleTitle: options.context?.moduleTitle,
+                activeMode: options.context?.activeMode,
+                recentReplies: get().recentReplies.slice(-10),
+              }).then(({ seq, data, aborted }) => {
+                if (aborted || seq !== touchAiRequestSeq) return;
+                const finalReply = data?.reply || coldFallback.reply;
+                set((s) => ({
+                  currentBubble: finalReply,
+                  bubbleVisible: true,
+                  emotion: data?.emotion ?? "angry",
+                  gesture: data?.gesture ?? "warn",
+                  pose: data?.pose ?? "side",
+                  visualPoseOverride: s.manualPoseLocked
+                    ? s.visualPoseOverride
+                    : data?.visualPose ?? "side",
+                  gazeHint: data?.gazeHint ?? s.gazeHint,
+                  speechTone: data?.speechTone ?? "stern",
+                  recentReplies: [...s.recentReplies.slice(-9), finalReply],
+                }));
+                scheduleBubbleAutoHide(4200);
+              });
             } else {
               set((s) => ({
                 annoyance: nextAnnoyance,
@@ -3457,7 +3619,7 @@ export const useCompanionStore = create<CompanionStoreState>()(
 
           registerTouchInWindow(now);
 
-          // Stage 3 (95-100): ONLY after sustained heavy spam -> multi-segment `marah_yap` via Chunked TTS!
+          // Stage 3 (95-100): ONLY after sustained heavy spam -> live AI brain stern reaction (offline fallback: marah_yap)
           if (reachedPeakAnger) {
             const script = pickMarahYapScript({ zoneId, isRapidSpam });
             clearReturnToIdleTimer();
@@ -3470,8 +3632,6 @@ export const useCompanionStore = create<CompanionStoreState>()(
               lastTouchedZone: zoneId,
               lastZoneTouchCount: nextZoneCount,
               zoneTouchCounts: nextZoneCounts,
-              currentBubble: script.segments[0]?.text ?? script.reply,
-              bubbleVisible: true,
               emotion: "angry",
               gesture: "warn",
               pose: "pout",
@@ -3485,16 +3645,64 @@ export const useCompanionStore = create<CompanionStoreState>()(
                 directionSign: dirSign,
               },
               gestureSeq: s.gestureSeq + 1,
-              recentReplies: [...s.recentReplies.slice(-5), script.reply],
             }));
 
             const shouldSpeak = options.speak ?? true;
-            if (shouldSpeak && !state.isPodcastPlaying) {
-              void get().speakSegments(script.segments, "explain", 0);
-            } else {
-              scheduleReturnToIdle(2600);
-              scheduleBubbleAutoHide(5500);
-            }
+            void requestAiTouchBrain({
+              zoneId,
+              mode: "peak_anger",
+              isHeadpat: false,
+              isRapidSpam,
+              angerStage: 3,
+              zoneTouchCount: nextZoneCount,
+              personaTone: state.personaTone,
+              bondLevel: state.bondLevel,
+              moduleTitle: options.context?.moduleTitle,
+              activeMode: options.context?.activeMode,
+              recentReplies: get().recentReplies.slice(-10),
+            }).then(({ seq, data, aborted }) => {
+              if (aborted || seq !== touchAiRequestSeq) return;
+              if (data) {
+                set((s) => ({
+                  currentBubble: data.reply,
+                  bubbleVisible: true,
+                  emotion: data.emotion,
+                  gesture: data.gesture,
+                  pose: data.pose,
+                  visualPoseOverride: s.manualPoseLocked
+                    ? s.visualPoseOverride
+                    : data.visualPose,
+                  gazeHint: data.gazeHint,
+                  speechTone: data.speechTone,
+                  recentReplies: [...s.recentReplies.slice(-9), data.reply],
+                }));
+                if (
+                  shouldSpeak &&
+                  normalizeVoiceSource(get().voiceSource) !== "mute" &&
+                  !get().isPodcastPlaying
+                ) {
+                  void get().speakText(data.reply, data.speechTone, {
+                    priority: 3,
+                    category: "touch_peak_anger",
+                  });
+                } else {
+                  scheduleReturnToIdle(3200);
+                  scheduleBubbleAutoHide(5500);
+                }
+              } else {
+                set((s) => ({
+                  currentBubble: script.segments[0]?.text ?? script.reply,
+                  bubbleVisible: true,
+                  recentReplies: [...s.recentReplies.slice(-9), script.reply],
+                }));
+                if (shouldSpeak && !get().isPodcastPlaying) {
+                  void get().speakSegments(script.segments, "explain", 0);
+                } else {
+                  scheduleReturnToIdle(2600);
+                  scheduleBubbleAutoHide(5500);
+                }
+              }
+            });
 
             return {
               angerStage: 3,
@@ -3559,6 +3767,7 @@ export const useCompanionStore = create<CompanionStoreState>()(
           }
 
           clearReturnToIdleTimer();
+          // 0ms immediate physical/facial recoil reaction on touch (zero lag!)
           set((s) => ({
             annoyance: nextAnnoyance,
             angerStage: nextStage,
@@ -3567,13 +3776,6 @@ export const useCompanionStore = create<CompanionStoreState>()(
             lastTouchedZone: zoneId,
             lastZoneTouchCount: nextZoneCount,
             zoneTouchCounts: nextZoneCounts,
-            ...(shouldEmitBubble
-              ? {
-                  currentBubble: picked.reply,
-                  bubbleVisible: true,
-                  recentReplies: [...s.recentReplies.slice(-5), picked.reply],
-                }
-              : {}),
             emotion: picked.emotion,
             gesture: picked.gesture,
             pose: picked.pose,
@@ -3589,20 +3791,61 @@ export const useCompanionStore = create<CompanionStoreState>()(
             gestureSeq: s.gestureSeq + 1,
           }));
 
-          if (
-            shouldEmitBubble &&
-            shouldSpeak &&
-            normalizeVoiceSource(state.voiceSource) !== "mute" &&
-            !state.isPodcastPlaying
-          ) {
-            void get().speakText(picked.reply, tone, {
-              priority: 1,
-              category: `touch_${zoneId}`,
-              disableMidSpeechChoreography: true,
+          if (shouldEmitBubble) {
+            // Live AI Brain Touch Reaction (non-template, spontaneous, aware of zone, mood & recent replies!)
+            void requestAiTouchBrain({
+              zoneId,
+              mode: "normal",
+              isHeadpat: isHeadpatRub,
+              isRapidSpam,
+              angerStage: nextStage,
+              zoneTouchCount: nextZoneCount,
+              personaTone: state.personaTone,
+              bondLevel: state.bondLevel,
+              moduleTitle: options.context?.moduleTitle,
+              activeMode: options.context?.activeMode,
+              recentReplies: get().recentReplies.slice(-10),
+            }).then(({ seq, data, aborted }) => {
+              if (aborted || seq !== touchAiRequestSeq) return;
+              const finalReply = data?.reply || picked.reply;
+              const finalTone = data?.speechTone ?? tone;
+              const finalEmotion = data?.emotion ?? picked.emotion;
+              const finalGesture = data?.gesture ?? picked.gesture;
+              const finalPose = data?.pose ?? picked.pose;
+              const finalVisual = data?.visualPose ?? touchVisualPose;
+              const finalGaze = data?.gazeHint;
+
+              set((s) => ({
+                currentBubble: finalReply,
+                bubbleVisible: true,
+                recentReplies: [...s.recentReplies.slice(-9), finalReply],
+                emotion: finalEmotion,
+                gesture: finalGesture,
+                pose: finalPose,
+                visualPoseOverride: s.manualPoseLocked
+                  ? s.visualPoseOverride
+                  : finalVisual,
+                ...(finalGaze ? { gazeHint: finalGaze } : {}),
+                speechTone: finalTone,
+              }));
+
+              const cur = get();
+              if (
+                shouldSpeak &&
+                normalizeVoiceSource(cur.voiceSource) !== "mute" &&
+                !cur.isPodcastPlaying
+              ) {
+                void cur.speakText(finalReply, finalTone, {
+                  priority: 1,
+                  category: `touch_${zoneId}`,
+                });
+              } else {
+                scheduleReturnToIdle(3200);
+                scheduleBubbleAutoHide(5200);
+              }
             });
           } else {
             scheduleReturnToIdle(3200);
-            scheduleBubbleAutoHide(5200);
           }
 
           return {
@@ -3798,13 +4041,58 @@ export const useCompanionStore = create<CompanionStoreState>()(
           const myTurnSeq = ++turnSequence;
           set({ isTurnActive: true });
 
-          // Natural Apology Detection: instantly melts Makima's anger & clears cold-shoulder cooldown!
+          // Natural Apology Detection: melts Makima's anger with a spontaneous AI Brain forgiveness line!
           const currentState = get();
           if (
             (currentState.annoyance >= 20 || currentState.angerStage >= 1) &&
             APOLOGY_REGEX.test(trimmed)
           ) {
-            const forgive = pickTouchMoodReaction("berdamai") ?? pickForgiveReaction();
+            set({ isThinking: true });
+            const VALID_TOUCH_ZONES = new Set<TouchZoneId>([
+              "head",
+              "forehead",
+              "face",
+              "ear",
+              "neck",
+              "collar_tie",
+              "shoulder",
+              "arm",
+              "hand",
+              "waist",
+              "chest",
+              "hips",
+            ]);
+            const safeZoneId: TouchZoneId = VALID_TOUCH_ZONES.has(
+              currentState.lastTouchedZone as TouchZoneId
+            )
+              ? (currentState.lastTouchedZone as TouchZoneId)
+              : "head";
+            const forgiveFallback =
+              pickTouchMoodReaction("berdamai") ?? pickForgiveReaction();
+            const aiForgive = await requestAiTouchBrain({
+              zoneId: safeZoneId,
+              mode: "forgive",
+              angerStage: 0,
+              zoneTouchCount: 1,
+              personaTone: currentState.personaTone,
+              bondLevel: currentState.bondLevel,
+              moduleTitle: context.moduleTitle?.slice(0, 180),
+              activeMode: context.activeMode?.slice(0, 60),
+              userApologyText: trimmed.slice(0, 280),
+              recentReplies: currentState.recentReplies
+                .slice(-10)
+                .map((r) => r.slice(0, 300)),
+            });
+            const forgive = aiForgive.data
+              ? {
+                  reply: aiForgive.data.reply,
+                  emotion: aiForgive.data.emotion,
+                  gesture: aiForgive.data.gesture,
+                  pose: aiForgive.data.pose,
+                  visualPose: aiForgive.data.visualPose,
+                  speechTone: aiForgive.data.speechTone,
+                }
+              : forgiveFallback;
             const assistantMsg: CompanionChatMessage = {
               id: assistantId,
               role: "assistant",
@@ -3845,7 +4133,7 @@ export const useCompanionStore = create<CompanionStoreState>()(
                   id: "warm_tilt",
                 },
                 gestureSeq: s.gestureSeq + 1,
-                recentReplies: [...s.recentReplies.slice(-5), forgive.reply],
+                recentReplies: [...s.recentReplies.slice(-9), forgive.reply],
               };
             });
             try {
@@ -3903,6 +4191,8 @@ export const useCompanionStore = create<CompanionStoreState>()(
               liveAgentDismissTimer = null;
             }
             const receipts = await executeAgentActionSequence(unique, {
+              activeMode: context.activeMode,
+              userMessage: trimmed,
               onStepStart: (stepId, _act, label) => {
                 set((s) => ({
                   liveAgentActivity: [
@@ -3967,6 +4257,21 @@ export const useCompanionStore = create<CompanionStoreState>()(
                   context.activeMode
                 ));
 
+          const liveScreen =
+            context.screenSnapshot ??
+            captureLiveScreenContext(
+              context.activeMode || context.moduleTitle || "AlbetLearn.ai"
+            );
+
+          const misbehaviorDetected = !attachment
+            ? detectBadBehaviorTease(trimmed)
+            : null;
+          const empathyCue = misbehaviorDetected
+            ? misbehaviorDetected.cue
+            : inferHumanEmotionCue(trimmed, {
+                voiceCall: options.voiceCall,
+              });
+
           set((s) => {
             const synced = syncActiveChatTabMessages(
               s.chatTabs,
@@ -3977,13 +4282,15 @@ export const useCompanionStore = create<CompanionStoreState>()(
               messages: nextMessages,
               ...synced,
               isThinking: true,
-              gesture: "think",
-              pose: "idle",
+              gesture: empathyCue.gesture,
+              emotion: empathyCue.emotion,
+              pose: empathyCue.pose,
+              gazeHint: empathyCue.gazeHint,
               visualPoseOverride: s.manualPoseLocked
                 ? s.visualPoseOverride
                 : replyMode === "deep_yap"
                 ? "think"
-                : "think_alt",
+                : empathyCue.visualPose,
               gestureSeq: s.gestureSeq + 1,
             };
           });
@@ -3992,13 +4299,36 @@ export const useCompanionStore = create<CompanionStoreState>()(
           stopAllPlaybackInternal(true);
           set({ yapPlayback: null });
 
-          const liveScreen =
-            context.screenSnapshot ??
-            captureLiveScreenContext(
-              context.activeMode || context.moduleTitle || "AlbetLearn.ai"
-            );
+          let hydratedNodes = context.moduleNodes;
+          if (
+            (!hydratedNodes || hydratedNodes.length === 0) &&
+            context.moduleTitle
+          ) {
+            try {
+              const matchedMod = await db.modules
+                .where("title")
+                .equals(context.moduleTitle)
+                .first();
+              if (matchedMod) {
+                const modNodes = await db.nodes
+                  .where("moduleId")
+                  .equals(matchedMod.id)
+                  .toArray();
+                hydratedNodes = modNodes.slice(0, 10).map((n) => ({
+                  title: n.title,
+                  summary: (n.microLesson || n.summary || n.title).slice(0, 260),
+                  masteryPct: Math.round((n.masteryScore ?? 0) * 100),
+                  hasMisconception: Boolean(n.hasMisconception),
+                }));
+              }
+            } catch {
+              // Ignore IndexedDB hydration hiccups
+            }
+          }
+
           const chatContextWithState: CompanionTriggerContext = {
             ...context,
+            moduleNodes: hydratedNodes,
             screenSnapshot: liveScreen,
             bondLevel: context.bondLevel ?? get().bondLevel,
             angerStage: context.angerStage ?? get().angerStage,
@@ -4023,18 +4353,27 @@ export const useCompanionStore = create<CompanionStoreState>()(
                     : undefined,
                 body: JSON.stringify({
                   trigger: "chat",
-                  message: trimmed,
+                  message: trimmed.slice(0, 2000),
                   preferredDepth: get().replyDepthPreference,
                   personaTone: get().personaTone,
                   teacherMode: effectiveTeacherMode,
                   attachment,
                   replyModeOverride: replyMode,
-                  context: chatContextWithState,
-                  recentReplies: get().recentReplies.slice(-4),
-                  history: nextMessages.slice(-12).map((m) => ({
-                    role: m.role,
-                    content: m.content.slice(0, 1200),
-                  })),
+                  context: {
+                    ...chatContextWithState,
+                    moduleSummary: chatContextWithState.moduleSummary?.slice(0, 3000),
+                    moduleNodes: chatContextWithState.moduleNodes?.slice(0, 18),
+                  },
+                  recentReplies: get()
+                    .recentReplies.slice(-4)
+                    .map((r) => r.slice(0, 300)),
+                  history: nextMessages
+                    .slice(0, -1)
+                    .slice(-12)
+                    .map((m) => ({
+                      role: m.role,
+                      content: m.content.slice(0, 1200),
+                    })),
                 }),
               });
 
@@ -4267,15 +4606,16 @@ export const useCompanionStore = create<CompanionStoreState>()(
 
           const executedActionSigs = new Set<string>();
           const streamReceipts: AgentActionReceipt[] = [];
-          const hasMultiStepConnector =
-            /(?:\b(?:lalu|terus|kemudian|dan|sama|sekalian|sambil)\b|,)/i.test(
-              trimmed
-            );
+          const directBatchActions = detectDirectUserAgentActions(trimmed);
+          const executedDirectTypes = new Set<AgentAction["type"]>();
 
-          // Instant 0ms real-time execution for unambiguous single direct commands
-          if (directUserAction && !hasMultiStepConnector) {
+          // Instant 0ms autopilot execution for single OR multi-step user commands!
+          if (directBatchActions.length > 0) {
+            for (const act of directBatchActions) {
+              executedDirectTypes.add(act.type);
+            }
             const instantReceipts = await runRealtimeActions(
-              [directUserAction],
+              directBatchActions,
               executedActionSigs
             );
             streamReceipts.push(...instantReceipts);
@@ -4286,12 +4626,20 @@ export const useCompanionStore = create<CompanionStoreState>()(
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({
-                message: trimmed,
+                message: trimmed.slice(0, 3400),
                 voiceCall: Boolean(options.voiceCall),
                 personaTone: get().personaTone,
-                context: chatContextWithState,
-                recentReplies: get().recentReplies.slice(-4),
-                history: nextMessages.slice(-12).map((m) => ({
+                context: {
+                  ...chatContextWithState,
+                  moduleTitle: chatContextWithState.moduleTitle?.slice(0, 240),
+                  currentNodeTitle: chatContextWithState.currentNodeTitle?.slice(0, 240),
+                  moduleSummary: chatContextWithState.moduleSummary?.slice(0, 3000),
+                  moduleNodes: chatContextWithState.moduleNodes?.slice(0, 18),
+                },
+                recentReplies: get()
+                  .recentReplies.slice(-4)
+                  .map((r) => r.slice(0, 300)),
+                history: nextMessages.slice(0, -1).slice(-10).map((m) => ({
                   role: m.role,
                   content: m.content.slice(0, 1200),
                 })),
@@ -4327,6 +4675,26 @@ export const useCompanionStore = create<CompanionStoreState>()(
                 const parsedJson: unknown = JSON.parse(m[1].trim());
                 const cleanAction = sanitizeSingleAgentAction(parsedJson);
                 if (!cleanAction) return;
+                // Prevent LLM stream from duplicating or contradicting an already-executed 0ms direct command
+                if (
+                  (executedDirectTypes.has("launch_quiz") &&
+                    (cleanAction.type === "launch_quiz" ||
+                      cleanAction.type === "navigate")) ||
+                  (executedDirectTypes.has("navigate") &&
+                    (cleanAction.type === "navigate" ||
+                      cleanAction.type === "launch_quiz")) ||
+                  (executedDirectTypes.has("mark_node_mastered") &&
+                    cleanAction.type === "mark_node_mastered") ||
+                  (executedDirectTypes.has("adjust_gamification") &&
+                    cleanAction.type === "adjust_gamification") ||
+                  (executedDirectTypes.has("resize_companion") &&
+                    (cleanAction.type === "resize_companion" ||
+                      cleanAction.type === "navigate" ||
+                      (cleanAction.type === "update_setting" &&
+                        cleanAction.setting === "zenMode")))
+                ) {
+                  return;
+                }
                 const sig = agentActionSignature(cleanAction);
                 if (executedActionSigs.has(sig)) return;
                 const needsSettle =
@@ -4449,7 +4817,7 @@ export const useCompanionStore = create<CompanionStoreState>()(
               }
               if (waitingForActionLine) continue;
 
-              fullReply = rawBuffer.trimStart();
+              fullReply = stripControlDirectivesFromReply(rawBuffer);
               if (fullReply) {
                 set((s) => ({
                   isThinking: false,
@@ -4498,7 +4866,7 @@ export const useCompanionStore = create<CompanionStoreState>()(
               }
             }
 
-            // Flush any trailing [ACTION:...] line without trailing newline and sanitize reply text
+            // Flush any trailing [ACTION:...] line (complete or truncated) and strictly sanitize reply text
             const trailingStrippedLines: string[] = [];
             const rawCleaned = headerParsed
               ? rawBuffer.trim()
@@ -4507,11 +4875,16 @@ export const useCompanionStore = create<CompanionStoreState>()(
               const tLine = line.trim();
               if (/^\[ACTION:[\s\S]+\]$/i.test(tLine)) {
                 enqueueLiveStreamActionLine(tLine);
+              } else if (/^\[(?:ACTION|META)\s*:/i.test(tLine)) {
+                // Drop truncated/unclosed control directive so raw JSON NEVER leaks into bubble!
+                continue;
               } else {
                 trailingStrippedLines.push(line);
               }
             }
-            fullReply = trailingStrippedLines.join("\n").trim();
+            fullReply = stripControlDirectivesFromReply(
+              trailingStrippedLines.join("\n")
+            );
 
             await liveActionQueuePromise;
 
@@ -4529,10 +4902,18 @@ export const useCompanionStore = create<CompanionStoreState>()(
                   .map((r) => r.detail)
                   .join(" ")}`;
               } else {
-                const fb = buildOfflineMakimaReply("chat", {
-                  ...chatContextWithState,
-                  userMessage: trimmed,
-                });
+                const fb = misbehaviorDetected
+                  ? {
+                      reply: misbehaviorDetected.offlineTeaseReply,
+                      pose: misbehaviorDetected.cue.pose,
+                      gesture: misbehaviorDetected.cue.gesture,
+                      emotion: misbehaviorDetected.cue.emotion,
+                      speechTone: misbehaviorDetected.cue.speechTone,
+                    }
+                  : buildOfflineMakimaReply("chat", {
+                      ...chatContextWithState,
+                      userMessage: trimmed,
+                    });
                 fullReply = fb.reply;
                 metaPose = fb.pose;
                 metaGesture = fb.gesture;
@@ -4572,7 +4953,10 @@ export const useCompanionStore = create<CompanionStoreState>()(
                 visualPoseOverride: s.manualPoseLocked
                   ? s.visualPoseOverride
                   : metaVisualPose,
-                recentReplies: [...s.recentReplies.slice(-5), fullReply],
+                recentReplies: [
+                  ...s.recentReplies.slice(-5),
+                  fullReply.slice(0, 240),
+                ],
                 messages: nextMsgs,
                 ...synced,
               };
@@ -4586,6 +4970,7 @@ export const useCompanionStore = create<CompanionStoreState>()(
               const srcNow = normalizeVoiceSource(get().voiceSource);
               if (
                 remainingRaw.length >= 4 &&
+                remainingRaw.length <= 280 &&
                 (srcNow === "gemini" ||
                   srcNow === "neural" ||
                   srcNow === "elevenlabs") &&
@@ -4597,8 +4982,11 @@ export const useCompanionStore = create<CompanionStoreState>()(
                   provider: srcNow,
                   tone: activeTone,
                   preset: stPrefetch.voicePreset,
+                  voiceStyle: stPrefetch.voiceStyle,
                   geminiVoice: stPrefetch.geminiVoice,
                   edgeVoice: stPrefetch.edgeVoice,
+                  seriousColdAnger: stPrefetch.seriousColdAngerVoice,
+                  localTtsUrl: stPrefetch.localTtsUrl,
                   rate: stPrefetch.voiceRate,
                   pitch: stPrefetch.voicePitch,
                 }).catch(() => {});
@@ -4609,7 +4997,7 @@ export const useCompanionStore = create<CompanionStoreState>()(
               if (
                 myTurnSeq === turnSequence &&
                 remainingRaw.length >= 4 &&
-                speechGeneration >= chatStreamStartGen + 1 &&
+                speechGeneration === chatStreamStartGen + 1 &&
                 get().enabled &&
                 !get().isPodcastPlaying &&
                 normalizeVoiceSource(get().voiceSource) !== "mute"
@@ -4877,7 +5265,15 @@ export const useCompanionStore = create<CompanionStoreState>()(
             lastUnmutedSource = cleanSrc;
             return cleanSrc;
           })(),
-          geminiVoice: "Leda",
+          geminiVoice:
+            persisted.geminiVoice === "auto" ||
+            persisted.geminiVoice === "Leda" ||
+            persisted.geminiVoice === "Achernar" ||
+            persisted.geminiVoice === "Despina" ||
+            persisted.geminiVoice === "Aoede" ||
+            persisted.geminiVoice === "Kore"
+              ? persisted.geminiVoice
+              : "Leda",
           edgeVoice:
             persisted.edgeVoice === "ms-MY-YasminNeural"
               ? "ms-MY-YasminNeural"

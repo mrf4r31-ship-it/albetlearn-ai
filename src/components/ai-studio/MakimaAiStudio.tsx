@@ -24,9 +24,11 @@ import {
   Layers,
   Lightbulb,
   Loader2,
+  Maximize2,
   MessageSquare,
   Mic,
   MicOff,
+  Minimize2,
   Minus,
   Paperclip,
   Pause,
@@ -35,12 +37,12 @@ import {
   Play,
   Plus,
   Send,
+  ShieldAlert,
   SkipBack,
   SkipForward,
   Sliders,
   Sparkles,
   Square,
-  Target,
   Trash2,
   Volume2,
   VolumeX,
@@ -56,7 +58,7 @@ import {
   useCompanionStore,
   VOICE_PROFILE_OPTIONS,
 } from "@/store/useCompanionStore";
-import { DAILY_QUEST_TARGETS, useSettingsStore } from "@/store/useSettingsStore";
+import { useSettingsStore } from "@/store/useSettingsStore";
 import {
   MAKIMA_NAME,
   type CompanionDepthPreference,
@@ -97,9 +99,6 @@ import { useMakimaIdleChoreographer } from "@/lib/companion/useMakimaIdleChoreog
 import { useVoiceCallMic } from "@/lib/companion/useVoiceCallMic";
 import type { BodyTouchImpulse } from "@/lib/companion/motionPhysics";
 import { RichContent } from "@/components/common/RichContent";
-import { APP_INFO } from "@/lib/appInfo";
-import { InstagramIcon } from "@/components/common/InstagramIcon";
-import { TikTokIcon } from "@/components/common/TikTokIcon";
 import {
   CHAT_ATTACHMENT_ACCEPT,
   prepareChatAttachment,
@@ -174,6 +173,8 @@ export function MakimaAiStudio({
     isAudioPlaying,
     isThinking,
     voiceCallActive,
+    lastCheatAlert,
+    clearCheatAlert,
     emotion,
     gesture,
     pose,
@@ -225,53 +226,15 @@ export function MakimaAiStudio({
     sendChat,
   } = useCompanionStore();
 
-  const { extraction, gamification, awardXp } = useSettingsStore();
+  const { extraction, awardXp } = useSettingsStore();
 
   const bondProgress = useMemo(() => getBondProgress(bondXp), [bondXp]);
-
-  const topDailyQuest = useMemo(() => {
-    const now = new Date();
-    const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-    const q =
-      gamification.dailyQuests?.dateKey === todayKey
-        ? gamification.dailyQuests
-        : { cardsReviewed: 0, quizAnswered: 0, focusSessions: 0, rewardClaimed: false };
-
-    if (q.cardsReviewed < DAILY_QUEST_TARGETS.cardsReviewed) {
-      return {
-        title: `Review ${DAILY_QUEST_TARGETS.cardsReviewed} Kartu Flashcard`,
-        progress: `${q.cardsReviewed}/${DAILY_QUEST_TARGETS.cardsReviewed}`,
-        hint: "Duel Monster Lupa untuk +Bond & jaga daya ingat",
-        done: false,
-      };
-    }
-    if (q.quizAnswered < DAILY_QUEST_TARGETS.quizAnswered) {
-      return {
-        title: `Jawab ${DAILY_QUEST_TARGETS.quizAnswered} Soal Kuis`,
-        progress: `${q.quizAnswered}/${DAILY_QUEST_TARGETS.quizAnswered}`,
-        hint: "Selesaikan Pemanasan Cepat ~2 mnt",
-        done: false,
-      };
-    }
-    if (q.focusSessions < DAILY_QUEST_TARGETS.focusSessions) {
-      return {
-        title: "Tuntaskan 1 Sesi Fokus / Blurting / Catatan",
-        progress: `${q.focusSessions}/${DAILY_QUEST_TARGETS.focusSessions}`,
-        hint: "Klaim +50 XP & +1 Streak Freeze +25 Bond",
-        done: false,
-      };
-    }
-    return {
-      title: "Semua Quest Harian Tuntas! (3/3)",
-      progress: "3/3",
-      hint: "Pertahankan ritme hebatmu atau tantang Arena Boss Bab",
-      done: true,
-    };
-  }, [gamification.dailyQuests]);
 
   const [manifest, setManifest] = useState<MakimaManifest>(FALLBACK_MANIFEST);
   const [activeTab, setActiveTab] = useState<StudioTab>("chat");
   const [viewportWidth, setViewportWidth] = useState(1440);
+  const [viewportHeight, setViewportHeight] = useState(860);
+  const [studioFullScreen, setStudioFullScreen] = useState(false);
   const [startleTick, setStartleTick] = useState(0);
   const [touchRipple, setTouchRipple] = useState<ActiveTouchFx | null>(null);
   const activeStageFrameRef = useRef<{ url: string; cal: PoseCalibrationEntry }>({
@@ -384,11 +347,19 @@ export function MakimaAiStudio({
         ensureAlphaMaskLoaded(initUrl);
       }
     });
-    const syncW = () => setViewportWidth(window.innerWidth);
+    const syncW = () => {
+      setViewportWidth(window.innerWidth);
+      setViewportHeight(window.innerHeight);
+    };
     syncW();
     window.addEventListener("resize", syncW);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setStudioFullScreen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
     return () => {
       active = false;
+      window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("resize", syncW);
     };
   }, []);
@@ -779,6 +750,8 @@ export function MakimaAiStudio({
     setSolverLoading(true);
     setSolverError(null);
     setRevealedSteps({});
+    setStepAttempts({});
+    setSolverSavedOk(false);
     try {
       const res = await fetch("/api/ai/solve-steps", {
         method: "POST",
@@ -941,32 +914,48 @@ export function MakimaAiStudio({
     await onDataUpdated();
   };
 
-  // Full-stage responsive 9:16 portrait sizing scaled cleanly by user's preferred character size
+  // Full-stage responsive 9:16 portrait sizing scaled freely by user's preferred character size up to full screen
   const aspect =
     manifest.canvasSize.width / Math.max(1, manifest.canvasSize.height);
   const baseStageHeight =
     viewportWidth < 640 ? 340 : viewportWidth < 1024 ? 420 : 510;
-  const stageScaleMul = Math.max(0.6, Math.min(1.25, scalePercent / 100));
-  const stageHeight = Math.round(baseStageHeight * stageScaleMul);
-  const stageWidth = Math.round(stageHeight * aspect);
+  const maxFullHeight = Math.max(300, viewportHeight - (studioFullScreen ? 150 : 120));
+  const maxFullWidth = Math.max(240, viewportWidth - (studioFullScreen ? 24 : 40));
+  const maxHeightFromWidth = Math.floor(maxFullWidth / Math.max(0.3, aspect));
+  const maxUsableHeight = Math.min(maxFullHeight, maxHeightFromWidth);
+  const maxStudioScalePct = Math.max(
+    180,
+    Math.min(500, Math.round((maxUsableHeight / Math.max(180, baseStageHeight)) * 100))
+  );
+  const stageScaleMul = studioFullScreen
+    ? Math.max(0.6, Math.min(maxStudioScalePct / 100, Math.max(scalePercent, 145) / 100))
+    : Math.max(0.55, Math.min(maxStudioScalePct / 100, scalePercent / 100));
+  const rawStageHeight = Math.round(
+    studioFullScreen
+      ? Math.min(maxUsableHeight, Math.max(maxUsableHeight * 0.88, baseStageHeight * stageScaleMul))
+      : Math.min(maxUsableHeight, baseStageHeight * stageScaleMul)
+  );
+  const stageHeight = Math.max(220, rawStageHeight);
+  const stageWidth = Math.min(
+    maxFullWidth,
+    Math.round(stageHeight * aspect)
+  );
   const isMuted = voiceSource === "mute";
 
   const quickStudyChips = useMemo(
     () =>
       activeModule
         ? [
-            `Jelaskan inti "${activeModule.title}" dengan santai`,
-            `Uji aku 1 pertanyaan cepat dari "${activeModule.title}"`,
-            `Kasih analogi sederhana biar aku langsung paham`,
-            `Apa jebakan ujian paling sering di materi ini?`,
-            `Bantu aku fokus belajar 5 menit`,
-            `Semangati aku belajar dong`,
+            `Ringkas inti "${activeModule.title}"`,
+            `Uji 1 soal cepat`,
+            `Beri analogi sederhana`,
+            `Apa jebakan ujian utama?`,
           ]
         : [
-            "Semangati aku belajar dong",
-            "Bantu aku fokus 5 menit tanpa distraksi",
-            "Kasih teknik hafalan cepat untuk ujian H-1",
-            "Ceritakan cara kerja Active Recall & FSRS",
+            "Bantu fokus 5 menit",
+            "Tips hafalan cepat H-1",
+            "Semangati aku belajar",
+            "Cara kerja FSRS singkat",
           ],
     [activeModule]
   );
@@ -974,86 +963,37 @@ export function MakimaAiStudio({
   return (
     <div
       data-testid="makima-ai-studio-page"
-      className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-4 px-3 py-4 sm:px-6 sm:py-5"
+      className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-4 px-4 py-4 sm:px-6 sm:py-5"
     >
-      {/* Top Studio Banner */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-4 py-3">
-        <div className="flex items-center gap-3 min-w-0">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#2563EB] to-[#38BDF8] text-white shadow-md shadow-blue-600/30">
-            <Sparkles className="h-5 w-5" />
+      {/* Clean Compact Studio Header */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-xl font-bold tracking-tight text-[var(--text-primary)] sm:text-2xl">
+              Makima AI Studio
+            </h1>
+            <span
+              data-testid="makima-bond-badge"
+              title={`Bond XP: ${bondProgress.bondXp}`}
+              className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2.5 py-0.5 font-mono text-[10px] font-semibold text-rose-300"
+            >
+              <Heart className="h-3 w-3 fill-rose-400 text-rose-400" aria-hidden="true" />
+              <span>
+                Bond Lv.{bondProgress.level} · {bondProgress.title}
+              </span>
+            </span>
           </div>
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-base font-extrabold tracking-tight text-[var(--text-primary)] sm:text-lg">
-                Makima AI Studio
-              </h1>
-              <span
-                data-testid="makima-bond-badge"
-                title={`Bond XP bertambah dari konsistensi belajar nyata (${bondProgress.bondXp} Bond XP)`}
-                className="inline-flex items-center gap-1 rounded-md border border-rose-400/45 bg-rose-500/15 px-2 py-0.5 font-mono text-[10px] font-bold text-rose-200"
-              >
-                <Heart className="h-3 w-3 fill-rose-400 text-rose-400" />
-                <span>
-                  Bond Lv.{bondProgress.level} · {bondProgress.title}
-                </span>
+          <div className="mt-1 flex flex-wrap items-center gap-3 text-xs text-[var(--text-muted)]">
+            <span>Pendamping live, Telepon AI &amp; Alat Belajar.</span>
+            <span className="hidden sm:inline-flex items-center gap-1.5 font-mono text-[10px] tabular-nums">
+              <span className="h-1.5 w-16 overflow-hidden rounded-full bg-[var(--ring-track)]">
+                <span
+                  className="block h-full rounded-full bg-[var(--accent-bg)]"
+                  style={{ width: `${Math.max(8, bondProgress.progressPct)}%` }}
+                />
               </span>
-              <span className="hidden sm:inline-flex rounded-md border border-[#38BDF8]/40 bg-[#132347] px-2 py-0.5 font-mono text-[10px] font-bold text-[#38BDF8]">
-                {renderQuality === "webgl" ? "HD GAME WEBGL 40×52" : "RINGAN CSS"}
-              </span>
-            </div>
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[var(--text-secondary)]">
-              <span className="truncate">
-                Ruang penuh interaksi karakter VTuber {MAKIMA_NAME}, Telepon AI 2-arah, &amp; Alat AI Belajar · Pencipta &amp; Developer:{" "}
-                <strong className="font-extrabold text-[var(--text-primary)] underline decoration-[#38BDF8] decoration-2 underline-offset-2">
-                  {APP_INFO.developer}
-                </strong>
-              </span>
-              <a
-                href={APP_INFO.instagram.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                aria-label={`Instagram ${APP_INFO.developer} (${APP_INFO.instagram.handle})`}
-                className="inline-flex shrink-0 items-center gap-1 rounded-full border border-pink-400/35 bg-[var(--surface-bg)]/80 px-2 py-0.5 text-[11px] font-semibold text-[var(--text-primary)] transition-colors hover:border-pink-400 hover:text-pink-300"
-              >
-                <InstagramIcon className="h-3 w-3 text-pink-400" />
-                <span>{APP_INFO.instagram.handle}</span>
-              </a>
-              <a
-                href={APP_INFO.tiktok.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                aria-label={`TikTok ${APP_INFO.developer} (${APP_INFO.tiktok.handle})`}
-                className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#38BDF8]/35 bg-[var(--surface-bg)]/80 px-2 py-0.5 text-[11px] font-semibold text-[var(--text-primary)] transition-colors hover:border-[#38BDF8] hover:text-[#38BDF8]"
-              >
-                <TikTokIcon className="h-3 w-3 text-[#38BDF8]" />
-                <span>{APP_INFO.tiktok.handle}</span>
-              </a>
-            </div>
-            <div className="mt-1.5 flex flex-wrap items-center gap-3">
-              <div className="flex items-center gap-2">
-                <div className="h-1.5 w-24 overflow-hidden rounded-full bg-[var(--surface-bg)]">
-                  <div
-                    className="h-full rounded-full bg-gradient-to-r from-rose-400 to-[#38BDF8] transition-all"
-                    style={{ width: `${Math.max(8, bondProgress.progressPct)}%` }}
-                  />
-                </div>
-                <span className="font-mono text-[10px] text-[var(--text-secondary)]">
-                  {bondProgress.currentInLevel}/{bondProgress.neededForNext} Bond XP
-                </span>
-              </div>
-              <div
-                data-testid="studio-recommended-quest"
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#38BDF8]/30 bg-[var(--surface-bg)]/80 px-2.5 py-0.5 text-[11px]"
-              >
-                <Target className="h-3 w-3 shrink-0 text-[#38BDF8]" />
-                <span className="font-semibold text-[var(--text-primary)]">
-                  Quest Utama: {topDailyQuest.title}
-                </span>
-                <span className="font-mono text-[10px] font-bold text-[#38BDF8]">
-                  ({topDailyQuest.progress})
-                </span>
-              </div>
-            </div>
+              {bondProgress.currentInLevel}/{bondProgress.neededForNext} Bond
+            </span>
           </div>
         </div>
 
@@ -1066,11 +1006,11 @@ export function MakimaAiStudio({
               onChange={(e) => {
                 if (e.target.value) onSelectModule(e.target.value);
               }}
-              className="max-w-[200px] sm:max-w-[240px] truncate rounded-xl border border-[var(--border-strong)] bg-[var(--surface-bg)] px-3 py-2 text-xs font-semibold text-[var(--text-primary)] focus:border-[#38BDF8] focus:outline-none"
+              className="max-w-[190px] sm:max-w-[230px] truncate rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-3 py-2 text-xs font-medium text-[var(--text-primary)] focus:border-[var(--border-strong)] focus:outline-none"
             >
               {modules.map((m) => (
                 <option key={m.id} value={m.id}>
-                  Konteks: {m.title}
+                  {m.title}
                 </option>
               ))}
             </select>
@@ -1080,20 +1020,20 @@ export function MakimaAiStudio({
             type="button"
             data-testid="ai-studio-voice-call-btn"
             onClick={handleToggleVoiceCall}
-            className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-extrabold transition-colors ${
+            className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-3.5 text-xs font-semibold transition-colors ${
               voiceCallActive
-                ? "bg-rose-500 text-white hover:bg-rose-600"
-                : "bg-emerald-500/18 border border-emerald-400/50 text-emerald-300 hover:bg-emerald-500/28"
+                ? "bg-[var(--status-danger)] text-white hover:brightness-110"
+                : "border border-[var(--status-ok)]/50 bg-[var(--status-ok-soft)] text-[var(--status-ok)] hover:brightness-105"
             }`}
           >
             {voiceCallActive ? (
               <>
-                <PhoneOff className="h-3.5 w-3.5" />
-                <span>Akhiri Telepon</span>
+                <PhoneOff className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Akhiri</span>
               </>
             ) : (
               <>
-                <Phone className="h-3.5 w-3.5" />
+                <Phone className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Telepon Makima</span>
               </>
             )}
@@ -1110,31 +1050,36 @@ export function MakimaAiStudio({
 
       {/* Main Split Full-Screen Studio Grid */}
       <div className="grid flex-1 grid-cols-1 gap-4 lg:grid-cols-12">
-        {/* LEFT: Full-Scale VTuber Character Stage */}
+        {/* LEFT: Full-Scale VTuber Character Stage (supports True Full-Screen) */}
         <section
           data-testid="ai-studio-character-stage"
-          className="relative flex min-w-0 flex-col justify-between overflow-hidden rounded-3xl border border-[#38BDF8]/35 bg-gradient-to-b from-[#0C1730] via-[#09142B] to-[#060D1F] p-4 shadow-2xl shadow-blue-950/40 lg:col-span-5"
+          data-fullscreen={studioFullScreen ? "true" : "false"}
+          className={
+            studioFullScreen
+              ? "fixed inset-0 z-[75] flex flex-col justify-between overflow-hidden bg-[var(--surface-bg)]/98 p-4 sm:p-6 backdrop-blur-md"
+              : "bento-card rpg-frame relative flex min-w-0 flex-col justify-between overflow-hidden p-4 lg:col-span-5"
+          }
         >
           {/* Studio Top Status Strip */}
           <div className="relative z-10 flex flex-wrap items-center justify-between gap-2">
-            <div className="inline-flex items-center gap-2 rounded-full border border-[#38BDF8]/35 bg-[#060D1F]/80 px-3 py-1 backdrop-blur-md">
+            <div className="inline-flex items-center gap-2 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-3 py-1">
               <span className="relative flex h-2 w-2 shrink-0">
                 {(isAudioPlaying || testTalkActive) && !reducedMotion && (
-                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#38BDF8] opacity-75" />
+                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[var(--highlight)] opacity-75" />
                 )}
                 <span
                   className={`relative inline-flex h-2 w-2 rounded-full ${
                     isAudioPlaying || testTalkActive
-                      ? "bg-[#38BDF8]"
+                      ? "bg-[var(--highlight)]"
                       : isThinking
-                        ? "animate-pulse bg-amber-400"
-                        : "bg-emerald-400"
+                        ? "animate-pulse bg-[var(--status-warn)]"
+                        : "bg-[var(--status-ok)]"
                   }`}
                 />
               </span>
-              <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-slate-100">
+              <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--text-primary)]">
                 {isAudioPlaying || testTalkActive
-                  ? "Berbicara · Lip-Sync"
+                  ? "Berbicara"
                   : isThinking
                   ? "Berpikir…"
                   : VISUAL_POSE_LABELS[activeVisualPose]}
@@ -1144,29 +1089,31 @@ export function MakimaAiStudio({
             <div className="flex items-center gap-1.5">
               <div
                 data-testid="studio-character-resize-controls"
-                className="inline-flex items-center rounded-lg border border-[#1E3460] bg-[#132347]/85 p-0.5 text-[10px] font-bold text-slate-200"
+                className="inline-flex items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-0.5 text-[10px] font-semibold text-[var(--text-primary)]"
               >
                 <button
                   type="button"
                   onClick={() => {
                     playTick();
-                    setScalePercent(scalePercent - 10);
+                    const effectiveBase = Math.min(scalePercent, maxStudioScalePct);
+                    setScalePercent(effectiveBase - 15);
                   }}
-                  disabled={scalePercent <= 55}
+                  disabled={scalePercent <= 45}
                   aria-label="Perkecil karakter Makima"
                   title="Perkecil karakter"
-                  className="rounded p-1 hover:bg-white/10 hover:text-[#38BDF8] disabled:opacity-35"
+                  className="flex h-7 w-7 items-center justify-center rounded hover:bg-[var(--surface-hover)] hover:text-[var(--highlight)] disabled:opacity-35"
                 >
-                  <Minus className="h-3 w-3" />
+                  <Minus className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
                 <button
                   type="button"
                   onClick={() => {
                     playTick();
+                    setStudioFullScreen(false);
                     setScalePercent(100);
                   }}
-                  title="Klik untuk reset ukuran ke 100%"
-                  className="px-1 font-mono text-[10px] text-[#38BDF8] hover:text-white"
+                  title="Reset ukuran ke 100%"
+                  className="min-h-7 px-1.5 font-mono text-[11px] tabular-nums text-[var(--highlight)] hover:text-[var(--text-primary)]"
                 >
                   {scalePercent}%
                 </button>
@@ -1174,16 +1121,58 @@ export function MakimaAiStudio({
                   type="button"
                   onClick={() => {
                     playTick();
-                    setScalePercent(scalePercent + 10);
+                    const next = Math.min(maxStudioScalePct, scalePercent + 20);
+                    setScalePercent(next);
                   }}
-                  disabled={scalePercent >= 165}
+                  disabled={scalePercent >= maxStudioScalePct}
                   aria-label="Perbesar karakter Makima"
-                  title="Perbesar karakter"
-                  className="rounded p-1 hover:bg-white/10 hover:text-[#38BDF8] disabled:opacity-35"
+                  title="Perbesar karakter sampai penuh layar"
+                  className="flex h-7 w-7 items-center justify-center rounded hover:bg-[var(--surface-hover)] hover:text-[var(--highlight)] disabled:opacity-35"
                 >
-                  <Plus className="h-3 w-3" />
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
               </div>
+              <button
+                type="button"
+                data-testid="studio-fullscreen-btn"
+                onClick={() => {
+                  playTick();
+                  setStudioFullScreen((prev) => {
+                    const next = !prev;
+                    if (next && scalePercent < 160) {
+                      setScalePercent(Math.min(maxStudioScalePct, 180));
+                    }
+                    return next;
+                  });
+                }}
+                aria-label={
+                  studioFullScreen
+                    ? "Keluar layar penuh Makima"
+                    : "Perbesar Makima penuh layar"
+                }
+                title={
+                  studioFullScreen
+                    ? "Keluar layar penuh (Esc)"
+                    : "Perbesar penuh layar"
+                }
+                className={`inline-flex h-7 items-center gap-1 rounded-lg border px-2 text-[10px] font-semibold transition-colors ${
+                  studioFullScreen
+                    ? "border-[var(--accent-bg)] bg-[var(--accent-bg)] text-white"
+                    : "border-[var(--border-subtle)] bg-[var(--surface-elevated)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                {studioFullScreen ? (
+                  <>
+                    <Minimize2 className="h-3 w-3" aria-hidden="true" />
+                    <span className="hidden sm:inline">Normal</span>
+                  </>
+                ) : (
+                  <>
+                    <Maximize2 className="h-3 w-3" aria-hidden="true" />
+                    <span className="hidden sm:inline">Penuh</span>
+                  </>
+                )}
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -1191,15 +1180,15 @@ export function MakimaAiStudio({
                   setPoseDeckOpen((v) => !v);
                 }}
                 aria-expanded={poseDeckOpen}
-                title="Buka kontrol pose, gestur & ekspresi lengkap"
-                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-bold transition-colors ${
+                title="Buka kontrol pose & ekspresi"
+                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-semibold transition-colors ${
                   poseDeckOpen
-                    ? "border-[#38BDF8] bg-[#2563EB]/25 text-[#38BDF8]"
-                    : "border-[#1E3460] bg-[#132347]/85 text-slate-200 hover:border-[#38BDF8] hover:text-[#38BDF8]"
+                    ? "border-[var(--accent-bg)] bg-[var(--accent-soft)] text-[var(--highlight)]"
+                    : "border-[var(--border-subtle)] bg-[var(--surface-elevated)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
                 }`}
               >
-                <Sparkles className="h-3 w-3" />
-                <span>Ekspresi</span>
+                <Sparkles className="h-3 w-3" aria-hidden="true" />
+                <span>Pose</span>
               </button>
               <button
                 type="button"
@@ -1208,12 +1197,12 @@ export function MakimaAiStudio({
                   toggleMute();
                 }}
                 aria-label={isMuted ? "Nyalakan suara" : "Bisukan suara"}
-                className="rounded-lg border border-[#1E3460] bg-[#132347]/90 p-1.5 text-[#38BDF8] hover:border-[#38BDF8]"
+                className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-1.5 text-[var(--highlight)] hover:border-[var(--border-strong)]"
               >
                 {isMuted ? (
-                  <VolumeX className="h-3.5 w-3.5 text-slate-400" />
+                  <VolumeX className="h-3.5 w-3.5 text-[var(--text-muted)]" aria-hidden="true" />
                 ) : (
-                  <Volume2 className="h-3.5 w-3.5" />
+                  <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
                 )}
               </button>
             </div>
@@ -1362,10 +1351,8 @@ export function MakimaAiStudio({
               )}
             </div>
 
-            <div className="mt-1 text-center text-[11px] text-slate-300">
-              <span>
-                Sentuh kepala, dahi, bahu, atau tangan untuk berinteraksi pelan dengan Makima.
-              </span>
+            <div className="mt-1 text-center text-[11px] text-[var(--text-muted)]">
+              <span>Sentuh karakter untuk berinteraksi.</span>
             </div>
           </div>
 
@@ -1505,7 +1492,7 @@ export function MakimaAiStudio({
             )}
 
             {/* Clean Quick Mood Strip + Collapsible Full Pose Studio Deck */}
-            <div className="rounded-2xl border border-[#1E3460] bg-[#060D1F]/80 p-2.5 space-y-2">
+            <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-2.5 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-1.5">
                 <button
                   type="button"
@@ -1515,9 +1502,9 @@ export function MakimaAiStudio({
                     playTick();
                     setPoseDeckOpen((v) => !v);
                   }}
-                  className="inline-flex items-center gap-1.5 rounded-lg px-1 py-0.5 font-mono text-[9px] font-bold uppercase tracking-widest text-[#38BDF8] hover:text-white"
+                  className="inline-flex items-center gap-1.5 rounded-lg px-1 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--highlight)] hover:text-[var(--text-primary)]"
                 >
-                  <span>Pose Studio ({VISUAL_POSE_TEST_OPTIONS.length} Ekspresi)</span>
+                  <span>Pose ({VISUAL_POSE_TEST_OPTIONS.length})</span>
                   {poseDeckOpen ? (
                     <ChevronUp className="h-3 w-3" />
                   ) : (
@@ -1530,13 +1517,13 @@ export function MakimaAiStudio({
                     <button
                       type="button"
                       onClick={() => setVisualPoseOverride(null, false)}
-                      className="rounded-md border border-[#1E3460] bg-[#132347]/70 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-slate-300 hover:text-white"
+                      className="rounded-md border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-1.5 py-0.5 font-mono text-[9px] font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                     >
                       Auto
                     </button>
                   )}
-                  <span className="font-mono text-[9px] text-slate-400">
-                    {poseDeckOpen ? "Lipat" : "Buka semua"}
+                  <span className="font-mono text-[9px] text-[var(--text-muted)]">
+                    {poseDeckOpen ? "Lipat" : "Semua"}
                   </span>
                 </div>
               </div>
@@ -1705,19 +1692,19 @@ export function MakimaAiStudio({
         </section>
 
         {/* RIGHT: Full AI Tutor, Voice Call, AI Study Toolbox & Character/Voice Controls */}
-        <section className="game-hud-panel flex min-w-0 flex-col overflow-hidden rounded-3xl lg:col-span-7">
+        <section className="bento-card flex min-w-0 flex-col overflow-hidden lg:col-span-7">
           {/* 3 Studio Tabs */}
-          <div className="border-b border-[var(--border-subtle)] bg-[var(--surface-bg)]/70 p-2">
+          <div className="border-b border-[var(--border-subtle)] p-2.5">
             <div
               role="tablist"
               aria-label="Tab Makima AI Studio"
-              className="game-tab-tray grid grid-cols-3 rounded-2xl p-1 gap-1"
+              className="tab-tray grid w-full grid-cols-3"
             >
               {(
                 [
-                  { id: "chat", label: "Ngobrol & Telepon", icon: MessageSquare },
-                  { id: "tools", label: "Alat AI Belajar", icon: Wand2 },
-                  { id: "studio", label: "Karakter & Suara", icon: Sliders },
+                  { id: "chat", label: "Obrolan", icon: MessageSquare },
+                  { id: "tools", label: "Alat AI", icon: Wand2 },
+                  { id: "studio", label: "Suara", icon: Sliders },
                 ] as const
               ).map((tab) => {
                 const Icon = tab.icon;
@@ -1733,13 +1720,9 @@ export function MakimaAiStudio({
                       playTick();
                       setActiveTab(tab.id);
                     }}
-                    className={`flex items-center justify-center gap-1.5 rounded-xl px-2.5 py-2 text-xs font-bold transition-all ${
-                      active
-                        ? "game-tab-active"
-                        : "text-[var(--text-secondary)] hover:bg-white/[0.06] hover:text-[var(--text-primary)]"
-                    }`}
+                    className="tab-item justify-center text-xs"
                   >
-                    <Icon className="h-3.5 w-3.5 shrink-0" />
+                    <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                     <span className="truncate">{tab.label}</span>
                   </button>
                 );
@@ -1862,38 +1845,86 @@ export function MakimaAiStudio({
               </div>
 
               {voiceCallActive && (
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-emerald-500/30 bg-emerald-500/12 px-4 py-2.5 text-xs">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span
-                      className={`h-2.5 w-2.5 shrink-0 rounded-full ${
-                        isListening
-                          ? "animate-ping bg-emerald-400"
-                          : isSpeaking
-                          ? "animate-pulse bg-[#38BDF8]"
-                          : "bg-amber-400"
-                      }`}
-                    />
-                    <span className="truncate font-bold text-emerald-200">
-                      {isListening
-                        ? liveTranscript || "Mendengarkan suaramu secara hands-free…"
-                        : isThinking
-                        ? "Makima sedang menyiapkan jawaban…"
-                        : isSpeaking || isAudioPlaying
-                        ? "Makima sedang berbicara… (mic otomatis mute)"
-                        : isEchoGuarding
-                        ? "Menyiapkan mikrofon…"
-                        : "Telepon 2-arah aktif"}
-                    </span>
+                <div className="space-y-2 border-b border-emerald-500/30 bg-emerald-500/12 px-4 py-2.5 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className={`h-2.5 w-2.5 shrink-0 rounded-full ${
+                          isListening
+                            ? "animate-ping bg-emerald-400"
+                            : isSpeaking
+                            ? "animate-pulse bg-[#38BDF8]"
+                            : "bg-amber-400"
+                        }`}
+                      />
+                      <span className="truncate font-bold text-emerald-200">
+                        {isListening
+                          ? liveTranscript || "Mendengarkan suaramu secara hands-free…"
+                          : isThinking
+                          ? "Makima sedang menyiapkan jawaban…"
+                          : isSpeaking || isAudioPlaying
+                          ? "Makima sedang berbicara… (mic otomatis mute)"
+                          : isEchoGuarding
+                          ? "Menyiapkan mikrofon…"
+                          : "Telepon 2-arah aktif"}
+                      </span>
+                    </div>
+                    {(isSpeaking || isAudioPlaying) && (
+                      <button
+                        type="button"
+                        onClick={handleBargeIn}
+                        className="rounded-lg border border-[#38BDF8]/50 bg-[var(--surface-panel)] px-2.5 py-1 text-[11px] font-bold text-[#38BDF8]"
+                      >
+                        Potong &amp; Bicara
+                      </button>
+                    )}
                   </div>
-                  {(isSpeaking || isAudioPlaying) && (
-                    <button
-                      type="button"
-                      onClick={handleBargeIn}
-                      className="rounded-lg border border-[#38BDF8]/50 bg-[#0C1730] px-2.5 py-1 text-[11px] font-bold text-[#38BDF8]"
-                    >
-                      Potong &amp; Bicara
-                    </button>
-                  )}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {(
+                      [
+                        { id: "happy", label: "Sapa Hangat" },
+                        { id: "tease", label: "Goda" },
+                        { id: "cute_cheek", label: "Minta Semangat" },
+                        { id: "flustered", label: "Puji Makima" },
+                      ] as const
+                    ).map((btn) => (
+                      <button
+                        key={btn.id}
+                        type="button"
+                        onClick={() => {
+                          playTick();
+                          void expressEmotion(btn.id, { speak: true });
+                        }}
+                        className="rounded-lg border border-emerald-400/25 bg-[var(--surface-bg)]/80 px-2.5 py-1 text-[11px] font-semibold text-[var(--text-secondary)] hover:border-emerald-400/60 hover:text-[var(--text-primary)]"
+                      >
+                        {btn.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {lastCheatAlert && (
+                <div className="flex items-start justify-between gap-2 border-b border-[var(--status-danger)]/40 bg-[var(--status-danger-soft)] px-4 py-2 text-xs">
+                  <div className="flex items-start gap-2 min-w-0">
+                    <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-[var(--status-danger)]" />
+                    <div className="min-w-0">
+                      <div className="font-bold text-[var(--status-danger)]">
+                        {lastCheatAlert.userFacingBadge}
+                      </div>
+                      <p className="text-[11px] text-[var(--text-secondary)]">
+                        {lastCheatAlert.reason}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={clearCheatAlert}
+                    aria-label="Tutup peringatan anti-curang"
+                    className="rounded p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
                 </div>
               )}
 
@@ -1906,18 +1937,14 @@ export function MakimaAiStudio({
               {/* Messages Timeline */}
               <div className="flex-1 space-y-3 overflow-y-auto p-4 max-h-[460px]">
                 {messages.length === 0 ? (
-                  <div className="space-y-4">
-                    <div className="rounded-2xl border border-[#38BDF8]/30 bg-[var(--surface-bg)] p-4">
-                      <div className="flex items-center gap-2 font-mono text-[10px] font-bold uppercase tracking-widest text-[var(--highlight)]">
-                        <BrainCircuit className="h-3.5 w-3.5" />
-                        <span>Sesi Pribadi Bersama {MAKIMA_NAME}</span>
+                  <div className="space-y-3">
+                    <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-4">
+                      <div className="flex items-center gap-2 font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--highlight)]">
+                        <BrainCircuit className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>{MAKIMA_NAME}</span>
                       </div>
-                      <p className="mt-2 text-sm leading-relaxed text-[var(--text-primary)]">
+                      <p className="mt-1.5 text-sm leading-relaxed text-[var(--text-primary)]">
                         &ldquo;{currentBubble}&rdquo;
-                      </p>
-                      <p className="mt-2 text-xs text-[var(--text-secondary)]">
-                        Duduk dekat sini sebentar ya… tanya konsep sulit, minta latihan lisan, atau klik{" "}
-                        <strong>Telepon Makima</strong> kalau mau ngobrol santai berdua.
                       </p>
                     </div>
 
@@ -1927,7 +1954,7 @@ export function MakimaAiStudio({
                           key={chip}
                           type="button"
                           onClick={() => handleSendStudioMessage(chip)}
-                          className="rounded-xl border border-[var(--border-strong)] bg-[var(--surface-bg)] px-3 py-2 text-left text-xs font-semibold text-[var(--highlight)] transition-colors hover:border-[#38BDF8] hover:bg-[var(--surface-elevated)]"
+                          className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-3 py-2 text-left text-xs font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
                         >
                           {chip}
                         </button>
@@ -1983,24 +2010,32 @@ export function MakimaAiStudio({
 
                                 <RichContent content={m.content} />
 
-                                {/* AI Agent Executed Action Receipts */}
+                                {/* AI Agent Executed Action Receipts (with Anti-Cheat Integrity styling) */}
                                 {m.agentReceipts && m.agentReceipts.length > 0 && (
-                                  <div className="space-y-1.5 rounded-xl border border-emerald-400/35 bg-emerald-500/10 p-2.5">
-                                    <div className="font-mono text-[9px] font-extrabold uppercase tracking-widest text-emerald-300">
-                                      Aksi AI Agent Dieksekusi
-                                    </div>
-                                    <div className="space-y-1">
-                                      {m.agentReceipts.map((rc) => (
+                                  <div className="space-y-1.5">
+                                    {m.agentReceipts.map((rc) => {
+                                      const isBlocked = Boolean(rc.blockedByIntegrity || !rc.ok);
+                                      return (
                                         <div
                                           key={rc.id}
-                                          className="flex flex-wrap items-center justify-between gap-2 text-[11px]"
+                                          className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border p-2.5 text-[11px] ${
+                                            isBlocked
+                                              ? "border-[var(--status-danger)]/45 bg-[var(--status-danger-soft)]"
+                                              : "border-emerald-400/35 bg-emerald-500/10"
+                                          }`}
                                         >
-                                          <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
-                                            <CheckCircle2
-                                              className={`h-3.5 w-3.5 shrink-0 ${
-                                                rc.ok ? "text-emerald-400" : "text-amber-400"
-                                              }`}
-                                            />
+                                          <span
+                                            className={`inline-flex items-center gap-1.5 font-semibold ${
+                                              isBlocked
+                                                ? "text-[var(--status-danger)]"
+                                                : "text-[var(--text-primary)]"
+                                            }`}
+                                          >
+                                            {isBlocked ? (
+                                              <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-[var(--status-danger)]" />
+                                            ) : (
+                                              <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                                            )}
                                             <span>{rc.detail}</span>
                                           </span>
                                           {rc.ok && rc.followUpTarget && (
@@ -2018,8 +2053,8 @@ export function MakimaAiStudio({
                                             </button>
                                           )}
                                         </div>
-                                      ))}
-                                    </div>
+                                      );
+                                    })}
                                   </div>
                                 )}
 

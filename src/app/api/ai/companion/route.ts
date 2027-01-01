@@ -7,6 +7,10 @@ import {
   type AgentAction,
 } from "@/lib/companion/agentActions";
 import {
+  detectBadBehaviorTease,
+  stripControlDirectivesFromReply,
+} from "@/lib/companion/integrityGuard";
+import {
   executeWithAutoConnectAI,
   formatEngineDisplayLabel,
 } from "@/lib/ai/provider";
@@ -165,7 +169,10 @@ const LooseAgentActionSchema = z.object({
     "create_quizzes",
     "create_concept_node",
     "append_note",
+    "create_quick_capture",
     "mark_node_mastered",
+    "adjust_gamification",
+    "launch_quiz",
     "update_setting",
     "create_module",
     "resize_companion",
@@ -176,14 +183,26 @@ const LooseAgentActionSchema = z.object({
   ]),
   label: z.string().max(120).optional(),
   target: z.string().max(40).optional(),
-  scalePercent: z.number().min(55).max(165).optional(),
-  delta: z.number().min(-60).max(60).optional(),
+  count: z.number().min(3).max(100).optional(),
+  quizFormat: z
+    .enum(["pilihan_ganda", "benar_salah", "esai", "studi_kasus", "campuran"])
+    .optional(),
+  difficulty: z.enum(["easy", "medium", "hard", "adaptive"]).optional(),
+  focus: z.enum(["all", "weak"]).optional(),
+  mode: z.enum(["standard", "boss", "blitz", "revenge"]).optional(),
+  freshGenerate: z.boolean().optional(),
+  scalePercent: z.number().min(45).max(500).optional(),
+  delta: z.number().min(-150).max(250).optional(),
+  xpDelta: z.number().min(1).max(50_000).optional(),
+  streakDays: z.number().min(0).max(9999).optional(),
+  reason: z.string().max(120).optional(),
   voiceSource: z.enum(["gemini", "neural", "elevenlabs", "browser", "mute"]).optional(),
   geminiVoice: z.enum(["auto", "Leda", "Achernar", "Despina", "Aoede", "Kore"]).optional(),
   edgeVoice: z
     .enum(["id-ID-GadisNeural", "ms-MY-YasminNeural"])
     .optional(),
   voicePreset: z.enum(["sweet", "alluring", "natural"]).optional(),
+  personaTone: z.enum(["flirty_soft", "warm_calm", "pro_casual"]).optional(),
   voiceVolume: z.number().min(0).max(100).optional(),
   pose: z.string().max(40).optional(),
   chatCommand: z.enum(["clear", "new_tab", "test_voice"]).optional(),
@@ -226,6 +245,8 @@ const LooseAgentActionSchema = z.object({
   examWeight: z.number().min(1).max(5).optional(),
   heading: z.string().max(160).optional(),
   markdown: z.string().max(5000).optional(),
+  text: z.string().max(2000).optional(),
+  tags: z.array(z.string().max(30)).max(5).optional(),
   nodeQuery: z.string().max(200).optional(),
   setting: z.string().max(60).optional(),
   value: z.union([z.string(), z.number(), z.boolean()]).optional(),
@@ -476,6 +497,9 @@ export async function POST(req: Request) {
         : hasAttachment
         ? "Pengguna mengunggah file materi ini dan meminta penjelasan runtut seperti guru profesional."
         : "",
+      message && detectBadBehaviorTease(message)
+        ? `CATATAN SIKAP PENGGUNA (WAJIB SINDIR ELEGAN): ${detectBadBehaviorTease(message)!.sarcasticHintForPrompt}`
+        : "",
     ]
       .filter(Boolean)
       .join("\n");
@@ -610,7 +634,7 @@ export async function POST(req: Request) {
           normalizedEmotion
         );
         const resolvedTone = normalizeSpeechTone(object.speechTone);
-        const resolvedReply = object.reply.trim();
+        const resolvedReply = stripControlDirectivesFromReply(object.reply.trim());
 
         // Normalize & re-chunk any overly long segments so every TTS chunk stays anti-timeout (<360 chars)
         let normalizedSegments: CompanionSpeechSegment[] | undefined;
