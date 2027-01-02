@@ -18,8 +18,6 @@ import {
   Search,
   SlidersHorizontal,
   Sparkles,
-  Volume2,
-  VolumeX,
   X,
 } from "lucide-react";
 import {
@@ -1134,8 +1132,8 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
               })}
             </nav>
 
-            {/* Sidebar Footer: Compact Rank Card + Settings */}
-            <div className="space-y-2 border-t border-[var(--border-subtle)] p-3">
+            {/* Sidebar Footer: Sleek 1-Row Rank Pill + Settings */}
+            <div className="space-y-1.5 border-t border-[var(--border-subtle)] p-3">
               <button
                 type="button"
                 data-testid="player-rpg-card"
@@ -1143,42 +1141,25 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
                   playTick();
                   setRankLadderOpen(true);
                 }}
-                className="w-full rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-3 text-left transition-colors hover:border-[var(--border-strong)]"
+                className="flex min-h-[42px] w-full items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2.5 py-1.5 text-left transition-colors hover:border-[var(--border-strong)]"
               >
-                <div className="flex items-center gap-2.5 min-w-0">
+                <span className="flex min-w-0 items-center gap-2">
                   <RankBadge
                     tierId={playerRank.tier.id}
                     division={playerRank.division}
                     mythicStars={playerRank.mythicStars}
                     size="sm"
                   />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-1">
-                      <span
-                        className="truncate text-xs font-semibold leading-tight"
-                        style={{ color: playerRank.tier.accentColor }}
-                      >
-                        {playerRank.fullLabel}
-                      </span>
-                      <span className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
-                        LV.{gamification.level}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-                <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[var(--ring-track)]">
-                  <div
-                    className="h-full rounded-full transition-all duration-300"
-                    style={{
-                      width: `${Math.max(5, playerRank.progressPct)}%`,
-                      backgroundColor: "var(--ring-fill)",
-                    }}
-                  />
-                </div>
-                <div className="mt-1.5 flex items-center justify-between font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
-                  <span>{gamification.xp.toLocaleString("id-ID")} XP</span>
-                  <span>{playerRank.lp} / 100 LP</span>
-                </div>
+                  <span
+                    className="truncate text-xs font-semibold"
+                    style={{ color: playerRank.tier.accentColor }}
+                  >
+                    {playerRank.fullLabel}
+                  </span>
+                </span>
+                <span className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
+                  Lv.{gamification.level}
+                </span>
               </button>
 
               <button
@@ -1188,9 +1169,9 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
                   playTick();
                   handleOpenSettings("general");
                 }}
-                className="flex min-h-[40px] w-full items-center gap-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-3 py-2 text-left text-xs font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                className="flex min-h-[40px] w-full items-center gap-2.5 rounded-xl border border-transparent px-3 py-2 text-left text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-panel)] hover:text-[var(--text-primary)]"
               >
-                <SlidersHorizontal className="h-3.5 w-3.5 shrink-0 text-[var(--highlight)]" aria-hidden="true" />
+                <SlidersHorizontal className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" aria-hidden="true" />
                 <span>Pengaturan</span>
               </button>
             </div>
@@ -1289,41 +1270,12 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
                 </span>
               </button>
 
-              {/* 3. Pomodoro Timer (Tablet/Desktop header; mobile uses uncluttered top bar) */}
-              <div className="hidden sm:block">
+              {/* 3. Pomodoro Timer (Desktop only so mobile/tablet topbar stays calm) */}
+              <div className="hidden lg:block">
                 <PomodoroPill />
               </div>
 
-              {/* 4. Suara / Mute */}
-              <button
-                type="button"
-                onClick={() => {
-                  const next = !appearance.soundEnabled;
-                  updateAppearance({ soundEnabled: next });
-                  if (next) {
-                    window.setTimeout(() => playTick(), 20);
-                  }
-                }}
-                aria-label={
-                  appearance.soundEnabled
-                    ? "Matikan efek suara"
-                    : "Aktifkan efek suara"
-                }
-                title={
-                  appearance.soundEnabled
-                    ? "Suara Aktif"
-                    : "Suara Senyap"
-                }
-                className="hidden sm:inline-flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)]"
-              >
-                {appearance.soundEnabled ? (
-                  <Volume2 className="h-4 w-4" aria-hidden="true" />
-                ) : (
-                  <VolumeX className="h-4 w-4 text-[var(--text-muted)]" aria-hidden="true" />
-                )}
-              </button>
-
-              {/* 5. Menu Akun / Pengaturan */}
+              {/* 4. Menu Akun / Pengaturan */}
               <AccountMenu
                 aiStatus={aiStatus}
                 zenMode={appearance.zenMode}
@@ -1359,7 +1311,11 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
             id="main-content"
             tabIndex={-1}
             className={`flex flex-1 flex-col outline-none ${
-              !appearance.zenMode ? "pb-24 md:pb-12" : ""
+              activeView === "ai-studio"
+                ? ""
+                : !appearance.zenMode
+                  ? "pb-24 md:pb-12"
+                  : ""
             }`}
           >
             {activeView === "home" ? (

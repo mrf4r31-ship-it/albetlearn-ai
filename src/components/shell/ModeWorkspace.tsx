@@ -591,7 +591,7 @@ export function ModeWorkspace({
                       nextStructuredStep.action();
                     }}
                     title={`Lanjut ke ${nextStructuredStep.label}`}
-                    className="hidden md:inline-flex min-h-[42px] shrink-0 items-center gap-1.5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-3.5 text-xs font-semibold text-[var(--highlight)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--surface-elevated)]"
+                    className="hidden md:inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-3 text-xs font-semibold text-[var(--highlight)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--surface-elevated)]"
                   >
                     <span>Lanjut: {nextStructuredStep.label}</span>
                     <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />

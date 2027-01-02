@@ -27,6 +27,8 @@ import {
   MicOff,
   Minimize2,
   Minus,
+  PanelRightClose,
+  PanelRightOpen,
   Paperclip,
   Pause,
   Phone,
@@ -224,6 +226,8 @@ export function MakimaAiStudio({
 
   const [manifest, setManifest] = useState<MakimaManifest>(FALLBACK_MANIFEST);
   const [activeTab, setActiveTab] = useState<StudioTab>("chat");
+  const [panelOpen, setPanelOpen] = useState(false);
+  const [subtitleDismissed, setSubtitleDismissed] = useState(false);
   const [viewportWidth, setViewportWidth] = useState(1440);
   const [viewportHeight, setViewportHeight] = useState(860);
   const [studioFullScreen, setStudioFullScreen] = useState(false);
@@ -369,10 +373,20 @@ export function MakimaAiStudio({
   });
 
   useEffect(() => {
-    if (activeTab === "chat") {
+    if (panelOpen && activeTab === "chat") {
       chatEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
     }
-  }, [messages.length, activeTab]);
+  }, [messages.length, activeTab, panelOpen]);
+
+  // Re-show subtle subtitle automatically whenever Makima speaks a new line
+  const lastBubbleRef = useRef(currentBubble);
+  useEffect(() => {
+    if (currentBubble && currentBubble !== lastBubbleRef.current) {
+      lastBubbleRef.current = currentBubble;
+      const t = window.setTimeout(() => setSubtitleDismissed(false), 0);
+      return () => window.clearTimeout(t);
+    }
+  }, [currentBubble]);
 
   useEffect(() => {
     return () => {
@@ -893,30 +907,36 @@ export function MakimaAiStudio({
     await onDataUpdated();
   };
 
-  // Full-stage responsive 9:16 portrait sizing scaled freely by user's preferred character size up to full screen
+  // Full-stage responsive 9:16 portrait sizing tailored for both Mobile and Desktop full-bleed viewport
   const aspect =
     manifest.canvasSize.width / Math.max(1, manifest.canvasSize.height);
-  const baseStageHeight =
-    viewportWidth < 640 ? 340 : viewportWidth < 1024 ? 420 : 510;
-  const maxFullHeight = Math.max(300, viewportHeight - (studioFullScreen ? 150 : 120));
-  const maxFullWidth = Math.max(240, viewportWidth - (studioFullScreen ? 24 : 40));
-  const maxHeightFromWidth = Math.floor(maxFullWidth / Math.max(0.3, aspect));
+  const isMobileVp = viewportWidth < 768;
+  const isDesktopVp = viewportWidth >= 1024;
+  const chromeHeight = studioFullScreen
+    ? 124
+    : isMobileVp
+      ? 236
+      : 186;
+  const availableStageWidth = studioFullScreen
+    ? Math.max(240, viewportWidth - 24)
+    : isDesktopVp
+      ? Math.max(300, viewportWidth - 236 - (panelOpen ? 444 : 0) - 48)
+      : Math.max(240, viewportWidth - 24);
+  const maxFullHeight = Math.max(280, viewportHeight - chromeHeight);
+  const maxHeightFromWidth = Math.floor(availableStageWidth / Math.max(0.32, aspect));
   const maxUsableHeight = Math.min(maxFullHeight, maxHeightFromWidth);
+  const baseStageHeight = Math.round(maxUsableHeight * 0.92);
   const maxStudioScalePct = Math.max(
-    180,
-    Math.min(500, Math.round((maxUsableHeight / Math.max(180, baseStageHeight)) * 100))
+    140,
+    Math.min(260, Math.round((maxUsableHeight / Math.max(200, baseStageHeight)) * 115))
   );
-  const stageScaleMul = studioFullScreen
-    ? Math.max(0.6, Math.min(maxStudioScalePct / 100, Math.max(scalePercent, 145) / 100))
-    : Math.max(0.55, Math.min(maxStudioScalePct / 100, scalePercent / 100));
-  const rawStageHeight = Math.round(
-    studioFullScreen
-      ? Math.min(maxUsableHeight, Math.max(maxUsableHeight * 0.88, baseStageHeight * stageScaleMul))
-      : Math.min(maxUsableHeight, baseStageHeight * stageScaleMul)
+  const userScaleFactor = Math.max(0.65, Math.min(1.25, scalePercent / 100));
+  const stageHeight = Math.max(
+    240,
+    Math.min(maxUsableHeight, Math.round(baseStageHeight * userScaleFactor))
   );
-  const stageHeight = Math.max(220, rawStageHeight);
   const stageWidth = Math.min(
-    maxFullWidth,
+    availableStageWidth,
     Math.round(stageHeight * aspect)
   );
   const isMuted = voiceSource === "mute";
@@ -939,570 +959,552 @@ export function MakimaAiStudio({
     [activeModule]
   );
 
+  const openPanelToTab = (tab: StudioTab) => {
+    playTick();
+    setActiveTab(tab);
+    setPanelOpen(true);
+  };
+
   return (
     <div
       data-testid="makima-ai-studio-page"
-      className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-4 px-4 py-4 sm:px-6 sm:py-5"
+      className="relative flex w-full flex-1 flex-col overflow-hidden h-[calc(100dvh-56px-62px-env(safe-area-inset-bottom))] md:h-[calc(100dvh-56px)] lg:flex-row"
     >
-      {/* Clean Compact Studio Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-xl font-bold tracking-tight text-[var(--text-primary)] sm:text-2xl">
-              Makima AI Studio
-            </h1>
-            <span
-              data-testid="makima-bond-badge"
-              title={`Bond XP: ${bondProgress.bondXp}`}
-              className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2.5 py-0.5 font-mono text-[10px] font-semibold text-rose-300"
-            >
-              <Heart className="h-3 w-3 fill-rose-400 text-rose-400" aria-hidden="true" />
-              <span>
-                Bond Lv.{bondProgress.level} · {bondProgress.title}
-              </span>
-            </span>
-          </div>
-          <div className="mt-1 flex flex-wrap items-center gap-3 text-xs text-[var(--text-muted)]">
-            <span>Pendamping live, Telepon AI &amp; Alat Belajar.</span>
-            <span className="hidden sm:inline-flex items-center gap-1.5 font-mono text-[10px] tabular-nums">
-              <span className="h-1.5 w-16 overflow-hidden rounded-full bg-[var(--ring-track)]">
-                <span
-                  className="block h-full rounded-full bg-[var(--accent-bg)]"
-                  style={{ width: `${Math.max(8, bondProgress.progressPct)}%` }}
-                />
-              </span>
-              {bondProgress.currentInLevel}/{bondProgress.neededForNext} Bond
-            </span>
-          </div>
-        </div>
+      {/* Compact Non-Blocking Voice Status Pill (only when chat panel closed) */}
+      {!panelOpen && (
+        <VoiceStatusPill
+          rightOffsetPx={isMobileVp ? 12 : 16}
+          bottomOffsetPx={isMobileVp ? 148 : 88}
+          reducedMotion={reducedMotion}
+        />
+      )}
 
-        {/* Active Module Context Picker + Voice Call CTA */}
-        <div className="flex flex-wrap items-center gap-2">
-          {modules.length > 0 && (
-            <select
-              aria-label="Konteks Modul AI Studio"
-              value={activeModule?.id ?? ""}
-              onChange={(e) => {
-                if (e.target.value) onSelectModule(e.target.value);
-              }}
-              className="max-w-[190px] sm:max-w-[230px] truncate rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-3 py-2 text-xs font-medium text-[var(--text-primary)] focus:border-[var(--border-strong)] focus:outline-none"
-            >
-              {modules.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.title}
-                </option>
-              ))}
-            </select>
-          )}
-
-          <button
-            type="button"
-            data-testid="ai-studio-voice-call-btn"
-            onClick={handleToggleVoiceCall}
-            className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-3.5 text-xs font-semibold transition-colors ${
-              voiceCallActive
-                ? "bg-[var(--status-danger)] text-white hover:brightness-110"
-                : "border border-[var(--status-ok)]/50 bg-[var(--status-ok-soft)] text-[var(--status-ok)] hover:brightness-105"
-            }`}
-          >
-            {voiceCallActive ? (
-              <>
-                <PhoneOff className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Akhiri</span>
-              </>
-            ) : (
-              <>
-                <Phone className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Telepon Makima</span>
-              </>
-            )}
-          </button>
-        </div>
-      </div>
-
-      {/* Compact Non-Blocking Voice Status Pill (bottom-right) */}
-      <VoiceStatusPill
-        rightOffsetPx={viewportWidth < 768 ? 12 : 16}
-        bottomOffsetPx={viewportWidth < 768 ? 76 : 14}
-        reducedMotion={reducedMotion}
-      />
-
-      {/* Main Split Full-Screen Studio Grid */}
-      <div className="grid flex-1 grid-cols-1 gap-4 lg:grid-cols-12">
-        {/* LEFT: Full-Scale VTuber Character Stage (supports True Full-Screen) */}
-        <section
-          data-testid="ai-studio-character-stage"
-          data-fullscreen={studioFullScreen ? "true" : "false"}
-          className={
-            studioFullScreen
-              ? "fixed inset-0 z-[75] flex flex-col justify-between overflow-hidden bg-[var(--surface-bg)]/98 px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] sm:p-6 backdrop-blur-md"
-              : "bento-card rpg-frame relative flex min-w-0 flex-col justify-between overflow-hidden p-4 lg:col-span-5"
-          }
-        >
-          {/* Studio Top Status Strip */}
-          <div className="relative z-10 flex flex-wrap items-center justify-between gap-2">
-            <div className="inline-flex items-center gap-2 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-3 py-1">
+      {/* FULL-STAGE MAKIMA HERO VIEWPORT (100% width by default on Desktop & Mobile; shares nicely when Desktop chat opens) */}
+      <section
+        data-testid="ai-studio-character-stage"
+        data-fullscreen={studioFullScreen ? "true" : "false"}
+        data-chat-open={panelOpen ? "true" : "false"}
+        className={
+          studioFullScreen
+            ? "fixed inset-0 z-[75] flex flex-col justify-between overflow-hidden bg-[var(--surface-bg)] px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] sm:p-6"
+            : "relative flex min-h-0 min-w-0 flex-1 flex-col justify-between overflow-hidden bg-[var(--surface-bg)] px-3 py-3 sm:px-6 sm:py-4"
+        }
+      >
+        {/* Minimal Floating Top Strip: Status Left, Chat & Controls Right */}
+        <div className="relative z-20 flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-2">
+            <div className="inline-flex items-center gap-2 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-panel)]/90 px-3 py-1.5 backdrop-blur-sm">
               <span className="relative flex h-2 w-2 shrink-0">
-                {(isAudioPlaying || testTalkActive) && !reducedMotion && (
-                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[var(--highlight)] opacity-75" />
+                {(isAudioPlaying || testTalkActive || isListening) && !reducedMotion && (
+                  <span
+                    className={`absolute inline-flex h-full w-full animate-ping rounded-full opacity-75 ${
+                      isListening ? "bg-[var(--status-ok)]" : "bg-[var(--highlight)]"
+                    }`}
+                  />
                 )}
                 <span
                   className={`relative inline-flex h-2 w-2 rounded-full ${
-                    isAudioPlaying || testTalkActive
-                      ? "bg-[var(--highlight)]"
-                      : isThinking
-                        ? "animate-pulse bg-[var(--status-warn)]"
-                        : "bg-[var(--status-ok)]"
+                    isListening
+                      ? "bg-[var(--status-ok)]"
+                      : isAudioPlaying || testTalkActive
+                        ? "bg-[var(--highlight)]"
+                        : isThinking || isTranscribing
+                          ? "animate-pulse bg-[var(--status-warn)]"
+                          : "bg-[var(--status-ok)]"
                   }`}
                 />
               </span>
-              <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--text-primary)]">
-                {isAudioPlaying || testTalkActive
-                  ? "Berbicara"
-                  : isThinking
-                  ? "Berpikir…"
-                  : VISUAL_POSE_LABELS[activeVisualPose]}
+              <span className="text-xs font-semibold text-[var(--text-primary)]">
+                {MAKIMA_NAME}
+              </span>
+              <span className="text-[11px] text-[var(--text-muted)]">
+                ·{" "}
+                {isListening
+                  ? "Mendengarkan"
+                  : isTranscribing || isThinking
+                    ? "Berpikir…"
+                    : isAudioPlaying || testTalkActive
+                      ? "Berbicara"
+                      : VISUAL_POSE_LABELS[activeVisualPose]}
               </span>
             </div>
 
-            <div className="flex items-center gap-1.5">
-              <div
-                data-testid="studio-character-resize-controls"
-                className="inline-flex items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-0.5 text-[10px] font-semibold text-[var(--text-primary)]"
-              >
-                <button
-                  type="button"
-                  onClick={() => {
-                    playTick();
-                    const effectiveBase = Math.min(scalePercent, maxStudioScalePct);
-                    setScalePercent(effectiveBase - 15);
-                  }}
-                  disabled={scalePercent <= 45}
-                  aria-label="Perkecil karakter Makima"
-                  title="Perkecil karakter"
-                  className="flex h-7 w-7 items-center justify-center rounded hover:bg-[var(--surface-hover)] hover:text-[var(--highlight)] disabled:opacity-35"
-                >
-                  <Minus className="h-3.5 w-3.5" aria-hidden="true" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    playTick();
-                    setStudioFullScreen(false);
-                    setScalePercent(100);
-                  }}
-                  title="Reset ukuran ke 100%"
-                  className="min-h-7 px-1.5 font-mono text-[11px] tabular-nums text-[var(--highlight)] hover:text-[var(--text-primary)]"
-                >
-                  {scalePercent}%
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    playTick();
-                    const next = Math.min(maxStudioScalePct, scalePercent + 20);
-                    setScalePercent(next);
-                  }}
-                  disabled={scalePercent >= maxStudioScalePct}
-                  aria-label="Perbesar karakter Makima"
-                  title="Perbesar karakter sampai penuh layar"
-                  className="flex h-7 w-7 items-center justify-center rounded hover:bg-[var(--surface-hover)] hover:text-[var(--highlight)] disabled:opacity-35"
-                >
-                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                </button>
-              </div>
-              <button
-                type="button"
-                data-testid="studio-fullscreen-btn"
-                onClick={() => {
-                  playTick();
-                  setStudioFullScreen((prev) => {
-                    const next = !prev;
-                    if (next && scalePercent < 160) {
-                      setScalePercent(Math.min(maxStudioScalePct, 180));
-                    }
-                    return next;
-                  });
-                }}
-                aria-label={
-                  studioFullScreen
-                    ? "Keluar layar penuh Makima"
-                    : "Perbesar Makima penuh layar"
-                }
-                title={
-                  studioFullScreen
-                    ? "Keluar layar penuh (Esc)"
-                    : "Perbesar penuh layar"
-                }
-                className={`inline-flex h-7 items-center gap-1 rounded-lg border px-2 text-[10px] font-semibold transition-colors ${
-                  studioFullScreen
-                    ? "border-[var(--accent-bg)] bg-[var(--accent-bg)] text-white"
-                    : "border-[var(--border-subtle)] bg-[var(--surface-elevated)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
-                }`}
-              >
-                {studioFullScreen ? (
-                  <>
-                    <Minimize2 className="h-3 w-3" aria-hidden="true" />
-                    <span className="hidden sm:inline">Normal</span>
-                  </>
-                ) : (
-                  <>
-                    <Maximize2 className="h-3 w-3" aria-hidden="true" />
-                    <span className="hidden sm:inline">Penuh</span>
-                  </>
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  playTick();
-                  toggleMute();
-                }}
-                aria-label={isMuted ? "Nyalakan suara" : "Bisukan suara"}
-                className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-1.5 text-[var(--highlight)] hover:border-[var(--border-strong)]"
-              >
-                {isMuted ? (
-                  <VolumeX className="h-3.5 w-3.5 text-[var(--text-muted)]" aria-hidden="true" />
-                ) : (
-                  <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
-                )}
-              </button>
-            </div>
+            <span
+              data-testid="makima-bond-badge"
+              title={`Bond XP: ${bondProgress.bondXp}`}
+              className="hidden sm:inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-panel)]/85 px-2.5 py-1 font-mono text-[11px] tabular-nums text-[var(--text-secondary)]"
+            >
+              <Heart className="h-3 w-3 fill-rose-400 text-rose-400" aria-hidden="true" />
+              <span>Lv.{bondProgress.level}</span>
+            </span>
           </div>
 
-          {/* Atmospheric Radial Glow & Bokeh Backdrop */}
-          <div
-            ref={stageGlowRef}
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-6 rounded-full blur-3xl transition-colors"
-            style={{
-              background:
-                "radial-gradient(circle at 50% 48%, rgba(56, 189, 248, 0.28) 0%, rgba(6,13,31,0) 70%)",
-            }}
-          />
-          {emotionParticlesEnabled && !reducedMotion && (
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0 overflow-hidden"
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              data-testid="studio-open-voice-settings-btn"
+              onClick={() => openPanelToTab("studio")}
+              aria-label="Pengaturan suara dan gaya Makima"
+              title="Pengaturan suara & gaya"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)]/90 text-[var(--text-secondary)] backdrop-blur-sm transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
             >
-              {[
-                { left: "14%", top: "24%", size: 10, dur: 6.2 },
-                { left: "82%", top: "28%", size: 7, dur: 7.4 },
-                { left: "22%", top: "62%", size: 6, dur: 5.8 },
-                { left: "78%", top: "58%", size: 9, dur: 8.1 },
-              ].map((b, i) => (
-                <motion.span
-                  key={i}
-                  style={{
-                    left: b.left,
-                    top: b.top,
-                    width: b.size,
-                    height: b.size,
-                  }}
-                  animate={{
-                    y: [0, -14, 0],
-                    opacity: [0.15, 0.5, 0.15],
-                  }}
-                  transition={{
-                    duration: b.dur,
-                    repeat: Infinity,
-                    delay: i * 0.9,
-                    ease: "easeInOut",
-                  }}
-                  className="absolute rounded-full bg-[#38BDF8] blur-[1.5px]"
+              <Sliders className="h-4 w-4" aria-hidden="true" />
+            </button>
+
+            <button
+              type="button"
+              data-testid="studio-fullscreen-btn"
+              onClick={() => {
+                playTick();
+                setStudioFullScreen((prev) => !prev);
+              }}
+              aria-label={
+                studioFullScreen ? "Keluar layar penuh" : "Tampilan layar penuh"
+              }
+              title={studioFullScreen ? "Keluar layar penuh (Esc)" : "Layar penuh"}
+              className="hidden sm:inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)]/90 text-[var(--text-secondary)] backdrop-blur-sm transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+            >
+              {studioFullScreen ? (
+                <Minimize2 className="h-4 w-4" aria-hidden="true" />
+              ) : (
+                <Maximize2 className="h-4 w-4" aria-hidden="true" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              data-testid="studio-toggle-chat-btn"
+              aria-expanded={panelOpen}
+              onClick={() => {
+                playTick();
+                setPanelOpen((prev) => {
+                  const next = !prev;
+                  if (next) setStudioFullScreen(false);
+                  return next;
+                });
+              }}
+              className={`inline-flex h-9 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold backdrop-blur-sm transition-colors ${
+                panelOpen
+                  ? "border-[var(--accent-bg)] bg-[var(--accent-soft)] text-[var(--highlight)]"
+                  : "border-[var(--border-subtle)] bg-[var(--surface-panel)]/90 text-[var(--text-primary)] hover:border-[var(--border-strong)]"
+              }`}
+            >
+              {panelOpen ? (
+                <>
+                  <PanelRightClose className="h-4 w-4" aria-hidden="true" />
+                  <span className="hidden sm:inline">Tutup Chat</span>
+                </>
+              ) : (
+                <>
+                  <PanelRightOpen className="h-4 w-4" aria-hidden="true" />
+                  <span>Chat</span>
+                  {messages.length > 0 && (
+                    <span className="rounded-md bg-[var(--accent-soft)] px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-[var(--highlight)]">
+                      {messages.length}
+                    </span>
+                  )}
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+
+        {/* Calm Atmospheric Radial Backdrop */}
+        <div
+          ref={stageGlowRef}
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-6 top-10 bottom-16 mx-auto max-w-xl rounded-full blur-3xl transition-colors"
+          style={{
+            background:
+              "radial-gradient(circle at 50% 48%, rgba(56, 189, 248, 0.18) 0%, rgba(15,20,25,0) 70%)",
+          }}
+        />
+        {emotionParticlesEnabled && !reducedMotion && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 overflow-hidden"
+          >
+            {[
+              { left: "18%", top: "24%", size: 8, dur: 6.4 },
+              { left: "80%", top: "28%", size: 6, dur: 7.6 },
+              { left: "24%", top: "62%", size: 5, dur: 5.9 },
+              { left: "76%", top: "58%", size: 7, dur: 8.2 },
+            ].map((b, i) => (
+              <motion.span
+                key={i}
+                style={{
+                  left: b.left,
+                  top: b.top,
+                  width: b.size,
+                  height: b.size,
+                }}
+                animate={{
+                  y: [0, -12, 0],
+                  opacity: [0.12, 0.36, 0.12],
+                }}
+                transition={{
+                  duration: b.dur,
+                  repeat: Infinity,
+                  delay: i * 0.9,
+                  ease: "easeInOut",
+                }}
+                className="absolute rounded-full bg-[var(--highlight)] blur-[1.5px]"
+              />
+            ))}
+          </div>
+        )}
+
+        {/* Full-Scale Interactive Makima Live Canvas */}
+        <div className="relative z-10 flex min-h-0 flex-1 flex-col items-center justify-end">
+          <div
+            data-testid="ai-studio-body-hitbox"
+            data-anger-stage={angerStage}
+            data-annoyance={Math.round(annoyance)}
+            onClick={handleStageBodyClick}
+            onPointerMove={handleStagePointerMove}
+            onPointerLeave={() => {
+              headRubAccumRef.current.dist = 0;
+              headRubAccumRef.current.lastX = 0;
+            }}
+            style={{ width: stageWidth, height: stageHeight }}
+            className="relative cursor-pointer select-none"
+          >
+            <MakimaLiveCanvas
+              manifest={manifest}
+              width={stageWidth}
+              height={stageHeight}
+              visualPose={activeVisualPose}
+              manualPoseLocked={manualPoseLocked}
+              emotion={emotion}
+              gesture={gesture}
+              speechTone={speechTone}
+              gazeHint={gazeHint}
+              angerStage={angerStage}
+              annoyance={annoyance}
+              isSpeaking={isAudioPlaying || testTalkActive}
+              renderQuality={renderQuality}
+              motionIntensity={motionIntensity}
+              naturalness={naturalness}
+              hairSpringStrength={hairSpringStrength}
+              depthStrength={depthStrength}
+              eyeRimIntensity={eyeRimIntensity}
+              lipMorphMs={lipMorphMs}
+              speechAuraEnabled={speechAuraEnabled}
+              lastTouchedZone={lastTouchedZone}
+              lastZoneCount={lastZoneTouchCount}
+              motionMaskEnabled={motionMaskEnabled}
+              defringeRimEnabled={defringeRimEnabled}
+              softBottomFade={softBottomFadeEnabled ? 0.38 : 0}
+              floatingEnabled={floatingEnabled}
+              autoBlinkLipSync={autoBlinkLipSyncEnabled}
+              reducedMotion={reducedMotion}
+              testBlinkTick={testBlinkTick}
+              testTalkActive={testTalkActive}
+              startleTick={startleTick}
+              activeKineticGesture={activeKineticGesture}
+              dragVelocityRef={dragVelocityRef}
+              touchImpulseRef={touchImpulseRef}
+              onActiveFrameChange={handleStageFrameChange}
+              onGlowColorFrame={handleGlowFrame}
+              onAudioLevelFrame={handleAudioLevelFrame}
+            />
+
+            <MakimaTouchEmotionFx
+              touchFx={touchRipple}
+              visualPose={isThinking ? "think" : activeVisualPose}
+              emotion={emotion}
+              gesture={gesture}
+              speechTone={speechTone}
+              angerStage={angerStage}
+              enabled={emotionParticlesEnabled}
+              reducedMotion={reducedMotion}
+              testIdPrefix="ai-studio"
+            />
+          </div>
+        </div>
+
+        {/* Bottom Floating Subtitle (clean, dismissible) + Ultra-Simple Action Pill */}
+        <div className="relative z-20 mx-auto flex w-full max-w-lg flex-col items-center gap-2 pt-2">
+          {/* Active Voice Call Live Strip (visible directly on stage even when chat is hidden!) */}
+          {voiceCallActive && (
+            <div className="flex w-full items-center justify-between gap-2 rounded-2xl border border-[var(--status-ok)]/35 bg-[var(--surface-panel)]/92 px-3.5 py-2 text-xs backdrop-blur-md">
+              <div className="flex min-w-0 items-center gap-2">
+                <span
+                  className={`h-2 w-2 shrink-0 rounded-full ${
+                    isListening
+                      ? "animate-ping bg-[var(--status-ok)]"
+                      : isTranscribing || isThinking
+                        ? "animate-pulse bg-[var(--status-warn)]"
+                        : "bg-[var(--highlight)]"
+                  }`}
                 />
-              ))}
+                <span className="truncate font-medium text-[var(--text-primary)]">
+                  {isTranscribing
+                    ? "Mengirim suara…"
+                    : isListening
+                      ? liveTranscript || "Silakan bicara…"
+                      : isThinking
+                        ? "Menyiapkan jawaban…"
+                        : isSpeaking || isAudioPlaying
+                          ? "Makima berbicara…"
+                          : isEchoGuarding
+                            ? "Menyiapkan mikrofon…"
+                            : "Telepon aktif"}
+                </span>
+                {isListening && (
+                  <span
+                    aria-hidden="true"
+                    className="inline-flex h-3.5 shrink-0 items-end gap-0.5"
+                  >
+                    {[0.4, 0.8, 1.0, 0.6].map((mul, idx) => (
+                      <span
+                        key={idx}
+                        style={{
+                          height: `${Math.max(
+                            24,
+                            Math.min(100, Math.round((0.2 + micLevel * 0.95) * mul * 100))
+                          )}%`,
+                        }}
+                        className="w-0.5 rounded-full bg-[var(--status-ok)] transition-[height] duration-75"
+                      />
+                    ))}
+                  </span>
+                )}
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                {isListening && (
+                  <button
+                    type="button"
+                    onClick={handleCommitVoiceNow}
+                    className="rounded-lg bg-[var(--status-ok-soft)] px-2.5 py-1 text-[11px] font-semibold text-[var(--status-ok)]"
+                  >
+                    Kirim
+                  </button>
+                )}
+                {(isSpeaking || isAudioPlaying || isThinking) && (
+                  <button
+                    type="button"
+                    onClick={handleBargeIn}
+                    className="rounded-lg border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-2.5 py-1 text-[11px] font-semibold text-[var(--highlight)]"
+                  >
+                    Potong
+                  </button>
+                )}
+              </div>
             </div>
           )}
 
-          {/* Full-Scale Interactive Makima Live Canvas with Organic Touch Physics & Headpat */}
-          <div className="relative z-10 my-2 flex flex-1 flex-col items-center justify-end">
+          {/* Live Yap Mini-Lecture Controls OR Clean 2-line Subtitle */}
+          {yapPlayback?.active ? (
             <div
-              data-testid="ai-studio-body-hitbox"
-              data-anger-stage={angerStage}
-              data-annoyance={Math.round(annoyance)}
-              onClick={handleStageBodyClick}
-              onPointerMove={handleStagePointerMove}
-              onPointerLeave={() => {
-                headRubAccumRef.current.dist = 0;
-                headRubAccumRef.current.lastX = 0;
-              }}
-              style={{ width: stageWidth, height: stageHeight }}
-              className="relative cursor-pointer select-none"
+              data-testid="studio-yap-controls"
+              className="w-full space-y-2 rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-panel)]/92 px-3.5 py-2.5 text-xs backdrop-blur-md"
             >
-              <MakimaLiveCanvas
-                manifest={manifest}
-                width={stageWidth}
-                height={stageHeight}
-                visualPose={activeVisualPose}
-                manualPoseLocked={manualPoseLocked}
-                emotion={emotion}
-                gesture={gesture}
-                speechTone={speechTone}
-                gazeHint={gazeHint}
-                angerStage={angerStage}
-                annoyance={annoyance}
-                isSpeaking={isAudioPlaying || testTalkActive}
-                renderQuality={renderQuality}
-                motionIntensity={motionIntensity}
-                naturalness={naturalness}
-                hairSpringStrength={hairSpringStrength}
-                depthStrength={depthStrength}
-                eyeRimIntensity={eyeRimIntensity}
-                lipMorphMs={lipMorphMs}
-                speechAuraEnabled={speechAuraEnabled}
-                lastTouchedZone={lastTouchedZone}
-                lastZoneCount={lastZoneTouchCount}
-                motionMaskEnabled={motionMaskEnabled}
-                defringeRimEnabled={defringeRimEnabled}
-                softBottomFade={softBottomFadeEnabled ? 0.35 : 0}
-                floatingEnabled={floatingEnabled}
-                autoBlinkLipSync={autoBlinkLipSyncEnabled}
-                reducedMotion={reducedMotion}
-                testBlinkTick={testBlinkTick}
-                testTalkActive={testTalkActive}
-                startleTick={startleTick}
-                activeKineticGesture={activeKineticGesture}
-                dragVelocityRef={dragVelocityRef}
-                touchImpulseRef={touchImpulseRef}
-                onActiveFrameChange={handleStageFrameChange}
-                onGlowColorFrame={handleGlowFrame}
-                onAudioLevelFrame={handleAudioLevelFrame}
-              />
-
-              {/* Textless Touch Ripple & Expressive SVG Emotion Aura FX */}
-              <MakimaTouchEmotionFx
-                touchFx={touchRipple}
-                visualPose={isThinking ? "think" : activeVisualPose}
-                emotion={emotion}
-                gesture={gesture}
-                speechTone={speechTone}
-                angerStage={angerStage}
-                enabled={emotionParticlesEnabled}
-                reducedMotion={reducedMotion}
-                testIdPrefix="ai-studio"
-              />
-            </div>
-
-            <div className="mt-1 text-center text-[11px] text-[var(--text-muted)]">
-              <span>Sentuh karakter untuk berinteraksi.</span>
-            </div>
-          </div>
-
-          {/* Live Voice Level Meter + Live Subtitle & Babak Playback Controls + 13-Pose Studio Deck */}
-          <div className="relative z-10 space-y-2.5">
-            {yapPlayback?.active ? (
-              <div
-                data-testid="studio-yap-controls"
-                className="rounded-2xl border border-[#38BDF8]/50 bg-[#060D1F]/92 px-3.5 py-2.5 text-xs leading-relaxed text-slate-100 backdrop-blur-md space-y-2"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <span className="inline-flex items-center rounded-md bg-[#2563EB]/30 px-1.5 py-0.5 font-mono text-[9px] font-extrabold uppercase text-[#38BDF8]">
-                      Babak {yapPlayback.currentIndex + 1}/{yapPlayback.total}
-                    </span>
-                    <span className="truncate font-mono text-[10px] font-bold text-amber-300">
-                      {yapPlayback.currentLabel}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        playTick();
-                        skipPrevYapSegment();
-                      }}
-                      disabled={yapPlayback.currentIndex <= 0}
-                      aria-label="Bagian sebelumnya"
-                      title="Bagian sebelumnya"
-                      className="flex h-6 w-6 items-center justify-center rounded-lg border border-[#1E3460] bg-[#132347] text-slate-200 hover:border-[#38BDF8] disabled:opacity-35"
-                    >
-                      <SkipBack className="h-3 w-3" />
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="studio-yap-pause-btn"
-                      onClick={() => {
-                        playTick();
-                        if (yapPlayback.paused) resumeYap();
-                        else pauseYap();
-                      }}
-                      aria-label={yapPlayback.paused ? "Lanjutkan" : "Jeda"}
-                      className="inline-flex h-6 items-center gap-1 rounded-lg bg-[#2563EB] px-2 text-[10px] font-bold text-white hover:opacity-90"
-                    >
-                      {yapPlayback.paused ? (
-                        <>
-                          <Play className="h-3 w-3" />
-                          <span>Lanjut</span>
-                        </>
-                      ) : (
-                        <>
-                          <Pause className="h-3 w-3" />
-                          <span>Jeda</span>
-                        </>
-                      )}
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="studio-yap-speed-btn"
-                      onClick={() => {
-                        playTick();
-                        const nextSpeed =
-                          yapSpeed < 1.2 ? 1.25 : yapSpeed < 1.45 ? 1.5 : 1.0;
-                        setYapSpeed(nextSpeed);
-                      }}
-                      title="Kecepatan putar Kuliah Mini (1.0× – 1.5×)"
-                      className="inline-flex h-6 items-center rounded-lg border border-[#1E3460] bg-[#132347] px-1.5 font-mono text-[10px] font-bold text-amber-300 hover:border-[#38BDF8]"
-                    >
-                      {yapSpeed.toFixed(yapSpeed === 1.25 ? 2 : 1)}×
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="studio-yap-skip-btn"
-                      onClick={() => {
-                        playTick();
-                        skipNextYapSegment();
-                      }}
-                      aria-label="Lewati bagian ini"
-                      title="Lewati bagian ini"
-                      className="inline-flex h-6 items-center gap-0.5 rounded-lg border border-[#1E3460] bg-[#132347] px-1.5 text-[10px] font-bold text-[#38BDF8] hover:border-[#38BDF8]"
-                    >
-                      <span>Skip</span>
-                      <SkipForward className="h-3 w-3" />
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="studio-yap-stop-btn"
-                      onClick={() => {
-                        playTick();
-                        stopYap();
-                      }}
-                      aria-label="Hentikan kuliah mini"
-                      title="Hentikan"
-                      className="flex h-6 w-6 items-center justify-center rounded-lg border border-[#1E3460] bg-[#132347] text-slate-300 hover:border-rose-400 hover:text-rose-300"
-                    >
-                      <Square className="h-2.5 w-2.5" />
-                    </button>
-                  </div>
-                </div>
-                <div className="h-1 w-full overflow-hidden rounded-full bg-[#132347]">
-                  <div
-                    className="h-full rounded-full bg-gradient-to-r from-[#2563EB] to-[#38BDF8] transition-all duration-300"
-                    style={{
-                      width: `${Math.round(
-                        ((yapPlayback.currentIndex + 1) /
-                          Math.max(1, yapPlayback.total)) *
-                          100
-                      )}%`,
-                    }}
-                  />
-                </div>
-                <p
-                  data-testid="studio-yap-subtitle"
-                  className="line-clamp-3 text-[11px] leading-relaxed text-slate-100"
-                >
-                  {yapPlayback.currentText}
-                </p>
-              </div>
-            ) : (
-              currentBubble && (
-                <div className="rounded-2xl border border-[#38BDF8]/30 bg-[#060D1F]/85 px-3.5 py-2 text-xs leading-relaxed text-slate-100 backdrop-blur-md">
-                  <div className="mb-1 flex items-center justify-between gap-2">
-                    <span className="font-mono text-[9px] font-black uppercase tracking-widest text-amber-300">
-                      {MAKIMA_NAME}
-                    </span>
-                    <div className="h-1.5 w-20 overflow-hidden rounded-full bg-[#132347]">
-                      <div
-                        ref={audioBarRef}
-                        className="h-full rounded-full bg-gradient-to-r from-[#2563EB] to-[#38BDF8] transition-all duration-75"
-                        style={{ width: "6%", opacity: 0.28 }}
-                      />
-                    </div>
-                  </div>
-                  <p className="line-clamp-3">{currentBubble}</p>
-                </div>
-              )
-            )}
-
-            {/* Compact Quick Mood Strip (Clean, Zero Developer Debug Clutter) */}
-            <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-2.5 space-y-2">
               <div className="flex items-center justify-between gap-2">
-                <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--highlight)]">
-                  Ekspresi Cepat
+                <span className="truncate font-mono text-[11px] font-semibold text-[var(--highlight)]">
+                  Babak {yapPlayback.currentIndex + 1}/{yapPlayback.total} · {yapPlayback.currentLabel}
                 </span>
-                {visualPoseOverride && (
+                <div className="flex shrink-0 items-center gap-1">
                   <button
                     type="button"
-                    onClick={() => setVisualPoseOverride(null, false)}
-                    className="rounded-md border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2 py-0.5 font-mono text-[9px] font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                  >
-                    Auto
-                  </button>
-                )}
-              </div>
-
-              <div className="flex flex-wrap items-center gap-1">
-                {(
-                  [
-                    { id: "idle" as const, label: "Santai" },
-                    { id: "heart_hands" as const, label: "Hati" },
-                    { id: "think" as const, label: "Berpikir" },
-                    { id: "praise_clap" as const, label: "Apresiasi" },
-                  ] as const
-                ).map((opt) => {
-                  const active = activeVisualPose === opt.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      data-testid={`studio-pose-${opt.id}`}
-                      onClick={() => {
-                        playTick();
-                        setVisualPoseOverride(opt.id, true);
-                      }}
-                      className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
-                        active
-                          ? "border-[var(--accent-bg)] bg-[var(--accent-bg)] text-[var(--accent-fg)]"
-                          : "border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  );
-                })}
-                {(
-                  [
-                    { id: "affectionate" as const, label: "Hangat" },
-                    { id: "tease" as const, label: "Goda" },
-                  ] as const
-                ).map((em) => (
-                  <button
-                    key={em.id}
-                    type="button"
-                    data-testid={`studio-emotion-${em.id}`}
                     onClick={() => {
-                      unlockCompanionAudioForMobile();
                       playTick();
-                      void expressEmotion(em.id);
+                      skipPrevYapSegment();
                     }}
-                    className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2.5 py-1 text-[11px] font-semibold text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                    disabled={yapPlayback.currentIndex <= 0}
+                    aria-label="Bagian sebelumnya"
+                    className="flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-elevated)] text-[var(--text-primary)] disabled:opacity-35"
                   >
-                    {em.label}
+                    <SkipBack className="h-3 w-3" />
                   </button>
-                ))}
+                  <button
+                    type="button"
+                    data-testid="studio-yap-pause-btn"
+                    onClick={() => {
+                      playTick();
+                      if (yapPlayback.paused) resumeYap();
+                      else pauseYap();
+                    }}
+                    aria-label={yapPlayback.paused ? "Lanjutkan" : "Jeda"}
+                    className="inline-flex h-7 items-center gap-1 rounded-lg bg-[var(--accent-bg)] px-2.5 text-[11px] font-semibold text-[var(--accent-fg)]"
+                  >
+                    {yapPlayback.paused ? <Play className="h-3 w-3" /> : <Pause className="h-3 w-3" />}
+                    <span>{yapPlayback.paused ? "Lanjut" : "Jeda"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="studio-yap-speed-btn"
+                    onClick={() => {
+                      playTick();
+                      const nextSpeed = yapSpeed < 1.2 ? 1.25 : yapSpeed < 1.45 ? 1.5 : 1.0;
+                      setYapSpeed(nextSpeed);
+                    }}
+                    className="inline-flex h-7 items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-2 font-mono text-[10px] font-semibold tabular-nums text-[var(--text-primary)]"
+                  >
+                    {yapSpeed.toFixed(yapSpeed === 1.25 ? 2 : 1)}×
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="studio-yap-skip-btn"
+                    onClick={() => {
+                      playTick();
+                      skipNextYapSegment();
+                    }}
+                    aria-label="Lewati bagian"
+                    className="flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-elevated)] text-[var(--highlight)]"
+                  >
+                    <SkipForward className="h-3 w-3" />
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="studio-yap-stop-btn"
+                    onClick={() => {
+                      playTick();
+                      stopYap();
+                    }}
+                    aria-label="Hentikan"
+                    className="flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-elevated)] text-[var(--text-muted)] hover:text-[var(--status-danger)]"
+                  >
+                    <Square className="h-2.5 w-2.5" />
+                  </button>
+                </div>
               </div>
+              <p
+                data-testid="studio-yap-subtitle"
+                className="line-clamp-2 text-xs leading-relaxed text-[var(--text-primary)]"
+              >
+                {yapPlayback.currentText}
+              </p>
             </div>
-          </div>
-        </section>
+          ) : (
+            currentBubble &&
+            !subtitleDismissed && (
+              <div className="flex w-full items-start gap-2 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)]/88 px-3.5 py-2 text-xs leading-relaxed text-[var(--text-primary)] backdrop-blur-md">
+                <div className="min-w-0 flex-1">
+                  <p className="line-clamp-2">{currentBubble}</p>
+                  <div className="mt-1.5 h-1 w-16 overflow-hidden rounded-full bg-[var(--ring-track)]">
+                    <div
+                      ref={audioBarRef}
+                      className="h-full rounded-full bg-[var(--highlight)] transition-all duration-75"
+                      style={{ width: "6%", opacity: 0.28 }}
+                    />
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSubtitleDismissed(true)}
+                  aria-label="Sembunyikan teks dialog"
+                  className="rounded-lg p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            )
+          )}
 
-        {/* RIGHT: Full AI Tutor, Voice Call, AI Study Toolbox & Character/Voice Controls */}
-        <section className="bento-card flex min-w-0 flex-col overflow-hidden lg:col-span-7">
-          {/* 3 Studio Tabs */}
-          <div className="border-b border-[var(--border-subtle)] p-2.5">
+          {callError && !panelOpen && (
+            <div className="w-full rounded-xl border border-[var(--status-danger)]/40 bg-[var(--status-danger-soft)] px-3 py-1.5 text-center text-xs text-[var(--status-danger)]">
+              {callError}
+            </div>
+          )}
+
+          {/* Clean Floating 4-Control Dock (1 Primary CTA: Telepon + Mic + Mute + Chat) */}
+          <div className="inline-flex items-center gap-1.5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)]/95 p-1.5 shadow-xl backdrop-blur-md">
+            <button
+              type="button"
+              data-testid="ai-studio-voice-call-btn"
+              onClick={handleToggleVoiceCall}
+              className={`inline-flex min-h-[42px] items-center gap-2 rounded-xl px-4 text-xs font-semibold transition-colors ${
+                voiceCallActive
+                  ? "bg-[var(--status-danger)] text-white hover:brightness-110"
+                  : "bg-[var(--accent-bg)] text-[var(--accent-fg)] hover:brightness-110"
+              }`}
+            >
+              {voiceCallActive ? (
+                <>
+                  <PhoneOff className="h-4 w-4" aria-hidden="true" />
+                  <span>Akhiri</span>
+                </>
+              ) : (
+                <>
+                  <Phone className="h-4 w-4" aria-hidden="true" />
+                  <span>Telepon</span>
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleToggleMic}
+              aria-label={isListening ? "Hentikan mikrofon" : "Bicara sekali"}
+              title={isListening ? "Hentikan mikrofon" : "Bicara singkat"}
+              className={`flex h-[42px] w-[42px] items-center justify-center rounded-xl border transition-colors ${
+                isListening
+                  ? "border-[var(--status-danger)] bg-[var(--status-danger-soft)] text-[var(--status-danger)]"
+                  : "border-transparent bg-[var(--surface-elevated)] text-[var(--text-primary)] hover:border-[var(--border-strong)]"
+              }`}
+            >
+              {isListening ? (
+                <MicOff className="h-4 w-4" aria-hidden="true" />
+              ) : (
+                <Mic className="h-4 w-4" aria-hidden="true" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                playTick();
+                toggleMute();
+              }}
+              aria-label={isMuted ? "Nyalakan suara" : "Bisukan suara"}
+              title={isMuted ? "Nyalakan suara" : "Bisukan suara"}
+              className="flex h-[42px] w-[42px] items-center justify-center rounded-xl border border-transparent bg-[var(--surface-elevated)] text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)]"
+            >
+              {isMuted ? (
+                <VolumeX className="h-4 w-4 text-[var(--text-muted)]" aria-hidden="true" />
+              ) : (
+                <Volume2 className="h-4 w-4 text-[var(--highlight)]" aria-hidden="true" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              data-testid="studio-dock-chat-btn"
+              onClick={() => {
+                playTick();
+                setPanelOpen((prev) => {
+                  const next = !prev;
+                  if (next) setStudioFullScreen(false);
+                  return next;
+                });
+              }}
+              aria-label={panelOpen ? "Sembunyikan kolom chat" : "Buka kolom chat"}
+              className={`inline-flex h-[42px] items-center gap-1.5 rounded-xl border px-3.5 text-xs font-semibold transition-colors ${
+                panelOpen
+                  ? "border-[var(--accent-bg)] bg-[var(--accent-soft)] text-[var(--highlight)]"
+                  : "border-transparent bg-[var(--surface-elevated)] text-[var(--text-primary)] hover:border-[var(--border-strong)]"
+              }`}
+            >
+              <MessageSquare className="h-4 w-4" aria-hidden="true" />
+              <span>{panelOpen ? "Sembunyikan" : "Obrolan"}</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* COLLAPSIBLE CHAT, ALAT AI & SUARA PANEL (Desktop side column | Mobile full overlay drawer) */}
+      {panelOpen && (
+        <section
+          data-testid="ai-studio-side-panel"
+          className="fixed inset-x-0 top-14 bottom-[calc(62px+env(safe-area-inset-bottom))] z-40 flex min-h-0 flex-col border-t border-[var(--border-subtle)] bg-[var(--surface-panel)] lg:static lg:inset-auto lg:z-auto lg:h-full lg:w-[420px] xl:w-[450px] lg:shrink-0 lg:border-t-0 lg:border-l"
+        >
+          {/* Panel Header: 3 Clear Tabs + Prominent Hide Button */}
+          <div className="flex items-center gap-2 border-b border-[var(--border-subtle)] p-2.5">
             <div
               role="tablist"
               aria-label="Tab Makima AI Studio"
-              className="tab-tray grid w-full grid-cols-3"
+              className="tab-tray grid flex-1 grid-cols-3"
             >
               {(
                 [
@@ -1532,6 +1534,19 @@ export function MakimaAiStudio({
                 );
               })}
             </div>
+            <button
+              type="button"
+              data-testid="studio-close-panel-btn"
+              onClick={() => {
+                playTick();
+                setPanelOpen(false);
+              }}
+              aria-label="Sembunyikan kolom chat"
+              title="Sembunyikan kolom chat"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
           </div>
 
           {/* TAB 1: OBROLAN & TELEPON LIVE */}
@@ -1550,8 +1565,8 @@ export function MakimaAiStudio({
                 const dropped = e.dataTransfer.files?.[0];
                 if (dropped) void handleAttachChatFile(dropped);
               }}
-              className={`relative flex min-h-[440px] flex-1 flex-col ${
-                isDraggingFile ? "ring-2 ring-inset ring-[#38BDF8]" : ""
+              className={`relative flex min-h-0 flex-1 flex-col ${
+                isDraggingFile ? "ring-2 ring-inset ring-[var(--accent-bg)]" : ""
               }`}
             >
               {isDraggingFile && (
@@ -1779,7 +1794,7 @@ export function MakimaAiStudio({
               )}
 
               {/* Messages Timeline */}
-              <div className="flex-1 space-y-3 overflow-y-auto p-4 max-h-[460px]">
+              <div className="flex-1 space-y-3 overflow-y-auto p-4">
                 {messages.length === 0 ? (
                   <div className="space-y-3">
                     <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-4">
@@ -2304,7 +2319,28 @@ export function MakimaAiStudio({
 
           {/* TAB 2: ALAT AI BELAJAR (STEP SOLVER + INSTANT EXPLAINER) */}
           {activeTab === "tools" && (
-            <div className="flex-1 space-y-5 overflow-y-auto p-4 sm:p-5 max-h-[600px]">
+            <div className="flex-1 space-y-4 overflow-y-auto p-4">
+              {modules.length > 0 && (
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-3 py-2">
+                  <span className="text-xs font-medium text-[var(--text-muted)]">
+                    Modul
+                  </span>
+                  <select
+                    aria-label="Konteks Modul AI Studio"
+                    value={activeModule?.id ?? ""}
+                    onChange={(e) => {
+                      if (e.target.value) onSelectModule(e.target.value);
+                    }}
+                    className="max-w-[230px] truncate rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2.5 py-1 text-xs font-medium text-[var(--text-primary)] focus:border-[var(--border-strong)] focus:outline-none"
+                  >
+                    {modules.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.title}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
               {/* Tool 1: Step-by-Step AI Solver */}
               <div className="rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-bg)] p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2909,7 +2945,122 @@ export function MakimaAiStudio({
                 );
               })()}
 
-              {/* 5. 1 Toggle: Efek Animasi Penuh */}
+              {/* 5. Ekspresi & Ukuran Karakter (disimpan rapi di tab Suara agar panggung Makima bersih) */}
+              <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] p-4 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-[var(--text-primary)]">
+                    Ekspresi &amp; Ukuran Karakter
+                  </span>
+                  {visualPoseOverride && (
+                    <button
+                      type="button"
+                      onClick={() => setVisualPoseOverride(null, false)}
+                      className="rounded-md border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2 py-0.5 text-[10px] font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    >
+                      Auto
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(
+                    [
+                      { id: "idle" as const, label: "Santai" },
+                      { id: "heart_hands" as const, label: "Hati" },
+                      { id: "think" as const, label: "Berpikir" },
+                      { id: "praise_clap" as const, label: "Apresiasi" },
+                    ] as const
+                  ).map((opt) => {
+                    const active = activeVisualPose === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        data-testid={`studio-pose-${opt.id}`}
+                        onClick={() => {
+                          playTick();
+                          setVisualPoseOverride(opt.id, true);
+                        }}
+                        className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                          active
+                            ? "border-[var(--accent-bg)] bg-[var(--accent-bg)] text-[var(--accent-fg)]"
+                            : "border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                  {(
+                    [
+                      { id: "affectionate" as const, label: "Hangat" },
+                      { id: "tease" as const, label: "Goda" },
+                    ] as const
+                  ).map((em) => (
+                    <button
+                      key={em.id}
+                      type="button"
+                      data-testid={`studio-emotion-${em.id}`}
+                      onClick={() => {
+                        unlockCompanionAudioForMobile();
+                        playTick();
+                        void expressEmotion(em.id);
+                      }}
+                      className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2.5 py-1 text-[11px] font-semibold text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                    >
+                      {em.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-3">
+                  <span className="text-xs text-[var(--text-secondary)]">
+                    Ukuran Karakter
+                  </span>
+                  <div
+                    data-testid="studio-character-resize-controls"
+                    className="inline-flex items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-0.5 text-xs font-semibold text-[var(--text-primary)]"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playTick();
+                        setScalePercent(Math.max(65, scalePercent - 10));
+                      }}
+                      disabled={scalePercent <= 65}
+                      aria-label="Perkecil karakter Makima"
+                      className="flex h-7 w-7 items-center justify-center rounded hover:bg-[var(--surface-hover)] disabled:opacity-35"
+                    >
+                      <Minus className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playTick();
+                        setScalePercent(100);
+                      }}
+                      title="Reset ke 100%"
+                      className="px-2 font-mono text-[11px] tabular-nums text-[var(--highlight)]"
+                    >
+                      {scalePercent}%
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playTick();
+                        setScalePercent(Math.min(maxStudioScalePct, scalePercent + 10));
+                      }}
+                      disabled={scalePercent >= maxStudioScalePct}
+                      aria-label="Perbesar karakter Makima"
+                      className="flex h-7 w-7 items-center justify-center rounded hover:bg-[var(--surface-hover)] disabled:opacity-35"
+                    >
+                      <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* 6. Toggle: Efek Animasi Penuh */}
               {(() => {
                 const fullAnimOn =
                   renderQuality === "webgl" && emotionParticlesEnabled;
@@ -2929,21 +3080,21 @@ export function MakimaAiStudio({
                     }}
                     className={`flex w-full items-center justify-between gap-4 rounded-2xl border p-4 text-left transition-colors ${
                       fullAnimOn
-                        ? "border-[#38BDF8]/50 bg-[var(--surface-bg)] text-[var(--text-primary)]"
+                        ? "border-[var(--accent-bg)]/50 bg-[var(--surface-bg)] text-[var(--text-primary)]"
                         : "border-[var(--border-subtle)] bg-[var(--surface-bg)]/70 text-[var(--text-secondary)]"
                     }`}
                   >
                     <div className="space-y-0.5">
-                      <div className="text-xs font-extrabold text-[var(--text-primary)]">
+                      <div className="text-xs font-semibold text-[var(--text-primary)]">
                         Efek Animasi Penuh
                       </div>
-                      <div className="text-[11px] text-[var(--text-secondary)]">
-                        Gerak WebGL halus, ayunan rambut &amp; partikel emosi real-time
+                      <div className="text-[11px] text-[var(--text-muted)]">
+                        Gerak WebGL halus &amp; partikel emosi
                       </div>
                     </div>
                     <span
                       className={`inline-flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition-colors ${
-                        fullAnimOn ? "bg-[#2563EB]" : "bg-[var(--surface-elevated)]"
+                        fullAnimOn ? "bg-[var(--accent-bg)]" : "bg-[var(--surface-elevated)]"
                       }`}
                     >
                       <span
@@ -2958,7 +3109,7 @@ export function MakimaAiStudio({
             </div>
           )}
         </section>
-      </div>
+      )}
     </div>
   );
 }

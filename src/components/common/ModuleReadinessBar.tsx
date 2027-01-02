@@ -256,10 +256,10 @@ export function ModuleReadinessBar({
 
   return (
     <>
-      {/* Compact Single-Row Module Readiness & Weak-Spot Strip */}
+      {/* Calm Hairline Module Readiness & Weak-Spot Strip (No Card Soup) */}
       <div
         data-testid="module-readiness-bar"
-        className="no-print flex items-center justify-between gap-2 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)]/90 px-3 py-2 text-xs"
+        className="no-print flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-1 py-1.5 text-xs"
       >
         <div className="flex items-center gap-2 sm:gap-3 min-w-0">
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
