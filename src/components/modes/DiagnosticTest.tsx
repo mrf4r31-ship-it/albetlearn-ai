@@ -234,7 +234,7 @@ export function DiagnosticTest({
       <section className="rounded-2xl border-2 border-[var(--border-strong)] bg-[var(--surface-panel)] p-6 space-y-4">
         <div className="flex items-start justify-between gap-3">
           <div>
-            <span className="inline-flex items-center gap-1.5 rounded-md bg-[rgba(34,197,94,0.16)] px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase text-[#22c55e]">
+            <span className="inline-flex items-center gap-1.5 rounded-md bg-[var(--status-ok-soft)] px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase text-[var(--status-ok)]">
               <CheckCircle2 className="h-3 w-3" />
               <span>Tes Diagnostik Selesai</span>
             </span>

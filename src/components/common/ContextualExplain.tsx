@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import type { ContentLanguage, SubjectDomain } from "@/lib/db/dexie";
 import { RichContent } from "@/components/common/RichContent";
+import { markAiAssistanceUsed } from "@/lib/gamification/xpIntegrity";
 
 type ExplainMode = "simpler" | "analogy" | "example" | "custom";
 
@@ -68,6 +69,7 @@ export function ContextualExplain({
 
   const runExplain = async (mode: ExplainMode, question?: string) => {
     if (loading) return;
+    markAiAssistanceUsed("contextual_explain");
     setExpanded(true);
     setActiveMode(mode);
     setLoading(true);
@@ -199,8 +201,8 @@ export function ContextualExplain({
           )}
 
           {error && !loading && (
-            <div className="flex items-start gap-2 rounded-lg border border-[#ef4444] bg-[rgba(239,68,68,0.1)] px-3 py-2 text-xs text-[var(--text-primary)]">
-              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#ef4444]" />
+            <div className="flex items-start gap-2 rounded-lg border border-[var(--status-danger)] bg-[var(--status-danger-soft)] px-3 py-2 text-xs text-[var(--text-primary)]">
+              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--status-danger)]" />
               <span>{error}</span>
             </div>
           )}

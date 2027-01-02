@@ -48,6 +48,7 @@ import {
 } from "@/lib/db/dexie";
 import { syncModuleMasteryGating, updateBktMastery } from "@/lib/cognitive/bkt";
 import { propagateFireCredit } from "@/lib/cognitive/fire";
+import { emitLearningDataChanged } from "@/lib/cognitive/learningEngine";
 import { getSubjectPromptInstruction } from "@/lib/ai/subjectProfiles";
 import {
   generateOfflineQuizBatch,
@@ -501,9 +502,6 @@ export function InterleavedQuiz({
         });
       });
       setSavedMistakeCardIds((prev) => new Set(prev).add(quiz.id));
-      useSettingsStore
-        .getState()
-        .awardXp(5, "Simpan Soal Salah ke Flashcard", 1);
       playCorrect(1);
       await onDataUpdated();
     },
@@ -789,7 +787,10 @@ export function InterleavedQuiz({
         if (isBossSession) {
           if (pct >= 60) {
             store.unlockBadge("first-boss");
-            store.awardXp(pct >= 90 ? 60 : 40, "Boss Fight Menang!");
+            store.awardXp(pct >= 90 ? 60 : 40, "Boss Fight Menang!", 1, {
+              startedAt: questionStartRef.current,
+              dedupeKey: `boss_win_${moduleId}`,
+            });
             useCompanionStore.getState().awardBondXp(20, "boss");
             playLevelUp();
             triggerMinimalConfetti();
@@ -799,11 +800,16 @@ export function InterleavedQuiz({
               { force: true }
             );
           } else {
-            store.awardXp(20, "Selesai Tantangan Boss");
+            // Strict Rank Rule: Boss defeat earns 0 completion XP
             useCompanionStore.getState().awardBondXp(10, "boss");
           }
         } else if (isRevengeSession) {
-          store.awardXp(20, "Klinik Salah Tuntas");
+          if (pct >= 60) {
+            store.awardXp(20, "Klinik Salah Tuntas", 1, {
+              startedAt: questionStartRef.current,
+              dedupeKey: `revenge_${moduleId}`,
+            });
+          }
           useCompanionStore.getState().awardBondXp(10, "quiz");
           void useCompanionStore.getState().triggerReaction(
             "revenge_clear",
@@ -811,7 +817,12 @@ export function InterleavedQuiz({
             { force: true }
           );
         } else {
-          store.awardXp(20, "Selesai Sesi Kuis");
+          if (pct >= 60) {
+            store.awardXp(20, "Selesai Sesi Kuis", 1, {
+              startedAt: questionStartRef.current,
+              dedupeKey: `quiz_done_${moduleId}`,
+            });
+          }
           useCompanionStore.getState().awardBondXp(10, "quiz");
           if (pct >= 80) {
             triggerMinimalConfetti();
@@ -827,7 +838,7 @@ export function InterleavedQuiz({
         questionStartRef.current = new Date().getTime();
       }
     },
-    [activeModule.title, deck.length, isBossSession, isRevengeSession, session.questionTimerSeconds]
+    [activeModule.title, deck.length, isBossSession, isRevengeSession, moduleId, session.questionTimerSeconds]
   );
 
   const persistQuizOutcome = useCallback(
@@ -949,6 +960,7 @@ export function InterleavedQuiz({
 
       const settingsState = useSettingsStore.getState();
       settingsState.recordQuestProgress("quiz");
+      emitLearningDataChanged(moduleId, "quiz");
 
       if (isCorrect) {
         const nextCombo = combo + 1;
@@ -973,17 +985,23 @@ export function InterleavedQuiz({
                 : isRevengeSession
                   ? "Klinik Salah Lunas!"
                   : "Jawaban Kuis Benar",
-            mult
+            mult,
+            {
+              startedAt: questionStartRef.current,
+              dedupeKey: `quiz_q_${quiz.id}`,
+            }
           );
-          setSessionXpEarned((x) => x + xpRes.awardedAmount);
-          spawnXpFloater(
-            xpRes.awardedAmount,
-            isRevengeSession
-              ? "Lunas!"
-              : mult > 1
-                ? `×${mult}`
-                : undefined
-          );
+          if (xpRes.awardedAmount > 0) {
+            setSessionXpEarned((x) => x + xpRes.awardedAmount);
+            spawnXpFloater(
+              xpRes.awardedAmount,
+              isRevengeSession
+                ? "Lunas!"
+                : mult > 1
+                  ? `×${mult}`
+                  : undefined
+            );
+          }
         }
         if (isBossSession) {
           const isBossCrit = nextCombo >= 3;
@@ -2216,14 +2234,9 @@ export function InterleavedQuiz({
           className="flex w-full items-center justify-between gap-3 rounded-xl bg-[var(--surface-bg)]/70 px-4 py-2.5 text-left transition-colors hover:bg-[var(--surface-elevated)]/60"
         >
           <div className="flex items-center gap-2.5">
-            <ListChecks className="h-4 w-4 text-[var(--highlight)]" />
-            <div>
-              <div className="text-xs font-bold text-[var(--text-primary)]">
-                Kelola Bank Soal ({allQuizzes.length} Soal Tersimpan)
-              </div>
-              <div className="text-[11px] text-[var(--text-secondary)]">
-                Tambah soal manual, cari, atau hapus soal sebelum mulai
-              </div>
+            <ListChecks className="h-4 w-4 text-[var(--highlight)]" aria-hidden="true" />
+            <div className="text-xs font-semibold text-[var(--text-primary)]">
+              Bank Soal ({allQuizzes.length})
             </div>
           </div>
           <span className="rounded-lg bg-[var(--surface-panel)] px-2.5 py-1 font-mono text-[10px] font-bold text-[var(--highlight)]">
@@ -2380,7 +2393,7 @@ export function InterleavedQuiz({
                       type="button"
                       onClick={() => void handleDeleteQuiz(q.id)}
                       aria-label={`Hapus soal ${idx + 1}`}
-                      className="shrink-0 rounded-lg border border-[var(--border-subtle)] p-1.5 text-[var(--text-muted)] hover:border-[#ef4444] hover:text-[#ef4444]"
+                      className="shrink-0 rounded-lg border border-[var(--border-subtle)] p-1.5 text-[var(--text-muted)] hover:border-[var(--status-danger)] hover:text-[var(--status-danger)]"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
@@ -2490,9 +2503,9 @@ export function InterleavedQuiz({
                     transition={{ type: "spring", stiffness: 420, damping: 32 }}
                     className={`absolute inset-0 rounded-lg ${
                       tab.id === "boss"
-                        ? "bg-gradient-to-r from-[#2563EB] to-[#0EA5E9]"
+                        ? "bg-[var(--status-danger)]"
                         : tab.id === "blitz"
-                          ? "bg-gradient-to-r from-[#d97706] to-[#f59e0b]"
+                          ? "bg-[var(--status-warn)]"
                           : "bg-[var(--accent-bg)]"
                     }`}
                   />
@@ -2510,31 +2523,21 @@ export function InterleavedQuiz({
 
         {practiceMode === "blitz" ? (
           <div className="space-y-4">
-            <div className="rounded-xl border border-[#f59e0b]/45 bg-[#f59e0b]/10 p-4 space-y-2">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="inline-flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase tracking-wider text-[#f59e0b]">
-                  <Zap className="h-3.5 w-3.5" />
-                  <span>Tantangan Kilat · Speedrun 60 Detik</span>
-                </div>
-                <span className="inline-flex items-center gap-1 rounded-md border border-[#f59e0b]/40 bg-[var(--surface-bg)] px-2 py-0.5 font-mono text-[10px] font-bold text-[#f59e0b]">
-                  <Trophy className="h-3 w-3" />
-                  <span>
-                    Rekor Pribadi:{" "}
-                    {useSettingsStore.getState().gamification.blitzBestScores?.[
-                      moduleId
-                    ] ?? 0}{" "}
-                    pts
-                  </span>
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-4 py-3 text-xs">
+              <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
+                <Zap className="h-3.5 w-3.5 text-[var(--status-warn)]" aria-hidden="true" />
+                <span>Blitz 60 Detik · 1-klik lanjut</span>
+              </span>
+              <span className="inline-flex items-center gap-1 font-mono text-[11px] font-semibold tabular-nums text-[var(--status-warn)]">
+                <Trophy className="h-3 w-3" aria-hidden="true" />
+                <span>
+                  Rekor{" "}
+                  {useSettingsStore.getState().gamification.blitzBestScores?.[
+                    moduleId
+                  ] ?? 0}{" "}
+                  pts
                 </span>
-              </div>
-              <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
-                Jawab sebanyak mungkin soal pilihan ganda dalam{" "}
-                <strong className="text-[var(--text-primary)]">60 detik</strong>{" "}
-                dengan sistem <strong>1-klik langsung lanjut</strong>! Pertahankan
-                combo untuk menggandakan skor hingga{" "}
-                <strong className="text-[#f59e0b]">×4</strong> dan pecahkan rekor
-                pribadi Anda.
-              </p>
+              </span>
             </div>
 
             <button
@@ -2542,34 +2545,22 @@ export function InterleavedQuiz({
               data-testid="start-blitz-btn"
               disabled={nodes.length === 0}
               onClick={handleStartBlitz}
-              className="game-btn-amber inline-flex w-full items-center justify-center gap-2 rounded-xl px-4 py-3 text-xs font-black disabled:opacity-50"
+              className="btn-primary w-full text-xs disabled:opacity-50"
             >
-              <Timer className="h-4 w-4" />
-              <span>Mulai Tantangan Blitz 60 Detik!</span>
+              <Timer className="h-4 w-4" aria-hidden="true" />
+              <span>Mulai Blitz 60 Detik</span>
             </button>
           </div>
         ) : practiceMode === "boss" ? (
           <div className="space-y-4">
-            <div className="rounded-xl border border-[#38BDF8]/40 bg-[var(--accent-soft)] p-4 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <div className="inline-flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase tracking-wider text-[var(--highlight)]">
-                  <Swords className="h-3.5 w-3.5" />
-                  <span>Boss Fight · Node Terlemah Modul</span>
-                </div>
-                <span className="rounded-md border border-[#38BDF8]/30 bg-[var(--surface-bg)] px-2 py-0.5 font-mono text-[10px] font-bold text-[#38BDF8]">
-                  Rank S / A / B
-                </span>
-              </div>
-              <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
-                Uji ketahanan konsep Anda melawan{" "}
-                <strong className="text-[var(--text-primary)]">
-                  {bossQuestionCount} soal prioritas terlemah
-                </strong>
-                . Setiap jawaban tepat mengurangi{" "}
-                <strong className="text-[var(--text-primary)]">100 HP Boss</strong>{" "}
-                dan membangun combo hingga{" "}
-                <strong className="text-[#38BDF8]">×4 XP</strong>.
-              </p>
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-4 py-3 text-xs">
+              <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
+                <Swords className="h-3.5 w-3.5 text-[var(--status-danger)]" aria-hidden="true" />
+                <span>Boss Bab · {bossQuestionCount} soal prioritas</span>
+              </span>
+              <span className="font-mono text-[11px] font-semibold text-[var(--highlight)]">
+                Rank S / A / B
+              </span>
             </div>
 
             <div className="space-y-2">
@@ -2619,8 +2610,8 @@ export function InterleavedQuiz({
             )}
 
             {genError && (
-              <div className="flex items-start gap-2 rounded-xl border border-[#ef4444] bg-[rgba(239,68,68,0.1)] p-3 text-xs text-[var(--text-primary)]">
-                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#ef4444]" />
+              <div className="flex items-start gap-2 rounded-xl border border-[var(--status-danger)] bg-[var(--status-danger-soft)] p-3 text-xs text-[var(--text-primary)]">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--status-danger)]" />
                 <span>{genError}</span>
               </div>
             )}
@@ -2644,25 +2635,13 @@ export function InterleavedQuiz({
           </div>
         ) : practiceMode === "essay_case" ? (
           <div className="space-y-4">
-            <div className="rounded-xl border border-[var(--highlight)]/40 bg-[var(--accent-soft)] p-3.5 text-xs text-[var(--text-primary)] space-y-1">
-              <div className="font-mono text-[10px] font-bold uppercase text-[var(--highlight)]">
-                Penilaian Rubrik AI 3 Aspek (Skor 0–100)
-              </div>
-              <p className="text-[var(--text-secondary)]">
-                Setiap jawaban uraian &amp; studi kasus dinilai pada{" "}
-                <strong className="text-[var(--text-primary)]">
-                  Ketepatan Konsep
-                </strong>
-                ,{" "}
-                <strong className="text-[var(--text-primary)]">
-                  Kelengkapan Poin
-                </strong>
-                , dan{" "}
-                <strong className="text-[var(--text-primary)]">
-                  Contoh/Penerapan
-                </strong>{" "}
-                disertai feedback perbaikan spesifik.
-              </p>
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-4 py-3 text-xs">
+              <span className="font-semibold text-[var(--text-primary)]">
+                Rubrik AI · 0–100
+              </span>
+              <span className="text-[11px] text-[var(--text-muted)]">
+                Ketepatan · Kelengkapan · Contoh
+              </span>
             </div>
 
             <div className="space-y-2">
@@ -2696,8 +2675,8 @@ export function InterleavedQuiz({
             )}
 
             {genError && (
-              <div className="flex items-start gap-2 rounded-xl border border-[#ef4444] bg-[rgba(239,68,68,0.1)] p-3 text-xs text-[var(--text-primary)]">
-                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#ef4444]" />
+              <div className="flex items-start gap-2 rounded-xl border border-[var(--status-danger)] bg-[var(--status-danger-soft)] p-3 text-xs text-[var(--text-primary)]">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--status-danger)]" />
                 <span>{genError}</span>
               </div>
             )}
@@ -2914,14 +2893,14 @@ export function InterleavedQuiz({
         )}
 
         {genError && (
-          <div className="flex items-start gap-2 rounded-xl border border-[#ef4444] bg-[rgba(239,68,68,0.1)] p-3 text-xs text-[var(--text-primary)]">
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#ef4444]" />
+          <div className="flex items-start gap-2 rounded-xl border border-[var(--status-danger)] bg-[var(--status-danger-soft)] p-3 text-xs text-[var(--text-primary)]">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--status-danger)]" />
             <span>{genError}</span>
           </div>
         )}
 
         {genSuccessMsg && !generating && (
-          <div className="rounded-xl border border-[#22c55e] bg-[rgba(34,197,94,0.12)] p-3 text-xs font-semibold text-[var(--text-primary)]">
+          <div className="rounded-xl border border-[var(--status-ok)] bg-[var(--status-ok-soft)] p-3 text-xs font-semibold text-[var(--text-primary)]">
             {genSuccessMsg}
           </div>
         )}
@@ -3296,8 +3275,8 @@ export function InterleavedQuiz({
           )}
 
           {genError && (
-            <div className="flex items-start gap-2 rounded-xl border border-[#ef4444]/60 bg-[#ef4444]/10 p-3 text-xs text-[var(--text-primary)]">
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#ef4444]" />
+            <div className="flex items-start gap-2 rounded-xl border border-[var(--status-danger)]/60 bg-[var(--status-danger-soft)] p-3 text-xs text-[var(--text-primary)]">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--status-danger)]" />
               <span>{genError}</span>
             </div>
           )}
@@ -3473,7 +3452,7 @@ export function InterleavedQuiz({
                 <button
                   type="button"
                   onClick={() => void handleStartBossFight()}
-                  className="inline-flex items-center justify-center gap-2 rounded-xl border border-[#2563EB] bg-[#2563EB] px-4 py-2.5 text-xs font-bold text-white transition-colors hover:bg-[#1D4ED8]"
+                  className="inline-flex items-center justify-center gap-2 rounded-xl border border-[#2563EB] bg-[var(--accent-bg)] px-4 py-2.5 text-xs font-bold text-white transition-colors hover:bg-[var(--accent-hover)]"
                 >
                   <Swords className="h-4 w-4" />
                   <span>Tantang Boss Lagi</span>
@@ -3485,13 +3464,13 @@ export function InterleavedQuiz({
                 data-testid="boss-victory-loot"
                 className="grid grid-cols-1 gap-2.5 sm:grid-cols-3"
               >
-                <div className="flex items-center gap-2.5 rounded-xl border border-[#38BDF8]/30 bg-[var(--surface-bg)] px-3.5 py-2.5">
-                  <Sparkles className="h-4 w-4 shrink-0 text-[#38BDF8]" />
+                <div className="flex items-center gap-2.5 rounded-xl border border-[var(--highlight)]/30 bg-[var(--surface-bg)] px-3.5 py-2.5">
+                  <Sparkles className="h-4 w-4 shrink-0 text-[var(--highlight)]" />
                   <div>
                     <div className="font-mono text-[9px] font-bold uppercase text-[var(--text-muted)]">
                       XP Didapat
                     </div>
-                    <div className="font-mono text-sm font-black text-[#38BDF8]">
+                    <div className="font-mono text-sm font-black text-[var(--highlight)]">
                       +{totalLootXp} XP
                     </div>
                   </div>
@@ -3531,7 +3510,7 @@ export function InterleavedQuiz({
                 <img
                   src="/companion/makima/idle_open_closed.webp"
                   alt="Makima"
-                  className="h-10 w-10 shrink-0 rounded-full border border-[#38BDF8]/45 object-cover object-top bg-[#0C1730]"
+                  className="h-10 w-10 shrink-0 rounded-full border border-[var(--highlight)]/45 object-cover object-top bg-[#0C1730]"
                 />
                 <div className="min-w-0">
                   <div className="font-mono text-[10px] font-bold uppercase tracking-wider text-[var(--highlight)]">
@@ -3551,7 +3530,7 @@ export function InterleavedQuiz({
           <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <div className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase text-[var(--text-secondary)]">
-                <CheckCircle2 className="h-3 w-3 text-[#22c55e]" />
+                <CheckCircle2 className="h-3 w-3 text-[var(--status-ok)]" />
                 <span>
                   Diagnosis Sesi Selesai ·{" "}
                   {session.feedbackTiming === "akhir_sesi"
@@ -3576,7 +3555,7 @@ export function InterleavedQuiz({
                 <button
                   type="button"
                   onClick={handleRetryWrong}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-[#ef4444] bg-[rgba(239,68,68,0.12)] px-3.5 py-2.5 text-xs font-bold text-[#ef4444] hover:bg-[rgba(239,68,68,0.2)]"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--status-danger)] bg-[var(--status-danger-soft)] px-3.5 py-2.5 text-xs font-bold text-[var(--status-danger)] hover:bg-[var(--status-danger-soft)]"
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
                   <span>Ulangi Soal Salah ({wrongRecords.length})</span>
@@ -3839,7 +3818,7 @@ export function InterleavedQuiz({
                           <span>Edit</span>
                         </button>
                         {confirmDeleteQuizId === ans.quiz.id ? (
-                          <span className="inline-flex items-center gap-1 rounded-md border border-[#ef4444] bg-[rgba(239,68,68,0.12)] px-2 py-0.5 text-[10px] font-bold text-[#ef4444]">
+                          <span className="inline-flex items-center gap-1 rounded-md border border-[var(--status-danger)] bg-[var(--status-danger-soft)] px-2 py-0.5 text-[10px] font-bold text-[var(--status-danger)]">
                             <button
                               type="button"
                               onClick={() => void handleDeleteQuiz(ans.quiz.id)}
@@ -3862,7 +3841,7 @@ export function InterleavedQuiz({
                             onClick={() => setConfirmDeleteQuizId(ans.quiz.id)}
                             aria-label={`Hapus soal ${idx + 1}`}
                             title="Hapus Soal"
-                            className="inline-flex items-center rounded-md border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-1 text-[var(--text-muted)] hover:border-[#ef4444] hover:text-[#ef4444]"
+                            className="inline-flex items-center rounded-md border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-1 text-[var(--text-muted)] hover:border-[var(--status-danger)] hover:text-[var(--status-danger)]"
                           >
                             <Trash2 className="h-3 w-3" />
                           </button>
@@ -3916,7 +3895,7 @@ export function InterleavedQuiz({
                                   `Saya salah di soal kuis berikut:\nSoal: ${ans.quiz.question}\nJawaban saya: ${ans.userAnswer}\nKunci benar: ${ans.quiz.correctAnswer}\n\nTolong jelaskan kenapa jawaban saya meleset dan kasih trik cepat agar tidak terkecoh lagi!`
                                 );
                               }}
-                              className="inline-flex items-center gap-1.5 rounded-lg border border-[#38BDF8]/45 bg-[#2563EB]/15 px-2.5 py-1.5 text-[11px] font-bold text-[#38BDF8] transition-colors hover:bg-[#2563EB]/25"
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--highlight)]/45 bg-[var(--accent-soft)] px-2.5 py-1.5 text-[11px] font-bold text-[var(--highlight)] transition-colors hover:bg-[var(--accent-soft)]"
                             >
                               <MessageSquare className="h-3 w-3" />
                               <span>Tanya Tutor Kenapa Salah</span>
@@ -3949,15 +3928,15 @@ export function InterleavedQuiz({
       {isBlitzSession && (
         <div
           data-testid="blitz-hud"
-          className="game-hud-card rounded-2xl border-2 border-[#f59e0b]/55 bg-[var(--surface-panel)] px-4 py-3.5 space-y-2"
+          className="game-hud-card rounded-2xl border-2 border-[var(--status-warn)]/55 bg-[var(--surface-panel)] px-4 py-3.5 space-y-2"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="inline-flex items-center gap-2">
-              <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#f59e0b]/20 text-[#f59e0b]">
+              <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--status-warn-soft)] text-[var(--status-warn)]">
                 <Zap className="h-4 w-4" />
               </span>
               <div>
-                <div className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#f59e0b]">
+                <div className="font-mono text-[10px] font-bold uppercase tracking-wider text-[var(--status-warn)]">
                   Blitz 60s · 1-Klik Langsung Lanjut
                 </div>
                 <div className="font-mono text-sm font-black text-[var(--text-primary)]">
@@ -3970,8 +3949,8 @@ export function InterleavedQuiz({
               <span
                 className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1 font-mono text-sm font-black ${
                   blitzSecondsLeft <= 10
-                    ? "border-[#ef4444] bg-[#ef4444]/15 text-[#ef4444]"
-                    : "border-[#f59e0b]/50 bg-[var(--surface-bg)] text-[#f59e0b]"
+                    ? "border-[var(--status-danger)] bg-[var(--status-danger-soft)] text-[var(--status-danger)]"
+                    : "border-[var(--status-warn)]/50 bg-[var(--surface-bg)] text-[var(--status-warn)]"
                 }`}
               >
                 <Timer className="h-4 w-4" />
@@ -3991,15 +3970,15 @@ export function InterleavedQuiz({
       {isRevengeSession && (
         <div
           data-testid="revenge-hud"
-          className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#ef4444]/45 bg-[rgba(239,68,68,0.08)] px-4 py-3"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--status-danger)]/45 bg-[var(--status-danger-soft)] px-4 py-3"
         >
           <div className="inline-flex items-center gap-2">
-            <Swords className="h-4 w-4 text-[#ef4444]" />
+            <Swords className="h-4 w-4 text-[var(--status-danger)]" />
             <span className="text-xs font-extrabold text-[var(--text-primary)]">
               Klinik Salah · Revenge Mode ({revengeClearedCount}/{deck.length} lunas)
             </span>
           </div>
-          <span className="font-mono text-[10px] font-bold text-[#22c55e]">
+          <span className="font-mono text-[10px] font-bold text-[var(--status-ok)]">
             +15 XP per soal lunas
           </span>
         </div>
@@ -4151,7 +4130,7 @@ export function InterleavedQuiz({
             <span
               className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 font-mono text-xs font-bold tabular-nums ${
                 secondsLeft <= 10
-                  ? "border-[#ef4444] bg-[rgba(239,68,68,0.16)] text-[#ef4444]"
+                  ? "border-[var(--status-danger)] bg-[var(--status-danger-soft)] text-[var(--status-danger)]"
                   : "border-[var(--border-subtle)] bg-[var(--surface-bg)] text-[var(--text-primary)]"
               }`}
             >
@@ -4175,13 +4154,13 @@ export function InterleavedQuiz({
       </div>
 
       {genSuccessMsg && (
-        <div className="rounded-xl border border-[#22c55e] bg-[rgba(34,197,94,0.12)] px-4 py-2 text-xs font-semibold text-[var(--text-primary)]">
+        <div className="rounded-xl border border-[var(--status-ok)] bg-[var(--status-ok-soft)] px-4 py-2 text-xs font-semibold text-[var(--text-primary)]">
           {genSuccessMsg}
         </div>
       )}
 
       {fireNotice && (
-        <div className="flex items-center gap-2 rounded-xl border border-[#f59e0b] bg-[var(--surface-panel)] px-4 py-2 text-xs font-mono text-[#f59e0b]">
+        <div className="flex items-center gap-2 rounded-xl border border-[var(--status-warn)] bg-[var(--surface-panel)] px-4 py-2 text-xs font-mono text-[var(--status-warn)]">
           <Flame className="h-3.5 w-3.5 shrink-0" />
           <span>{fireNotice}</span>
         </div>
@@ -4221,7 +4200,7 @@ export function InterleavedQuiz({
             <DifficultyBadge difficulty={currentQuiz.difficulty} />
           </div>
           {currentQuiz.misconceptionCount > 0 && (
-            <span className="inline-flex items-center gap-1 font-mono text-[10px] font-bold text-[#ef4444]">
+            <span className="inline-flex items-center gap-1 font-mono text-[10px] font-bold text-[var(--status-danger)]">
               <AlertTriangle className="h-3 w-3" />
               Riwayat salah {currentQuiz.misconceptionCount}x
             </span>
@@ -4285,7 +4264,7 @@ export function InterleavedQuiz({
                     <button
                       type="button"
                       onClick={() => setScratchpadText("")}
-                      className="text-[10px] font-semibold text-[var(--text-muted)] hover:text-[#ef4444]"
+                      className="text-[10px] font-semibold text-[var(--text-muted)] hover:text-[var(--status-danger)]"
                     >
                       Bersihkan
                     </button>
@@ -4318,10 +4297,10 @@ export function InterleavedQuiz({
               if (instantFeedback) {
                 if (isCorrectOption) {
                   borderClass =
-                    "border-[#22c55e] bg-[rgba(34,197,94,0.14)] text-[var(--text-primary)]";
+                    "border-[var(--status-ok)] bg-[var(--status-ok-soft)] text-[var(--text-primary)]";
                 } else if (isSelected && !isCorrectOption) {
                   borderClass =
-                    "border-[#ef4444] bg-[rgba(239,68,68,0.14)] text-[var(--text-primary)]";
+                    "border-[var(--status-danger)] bg-[var(--status-danger-soft)] text-[var(--text-primary)]";
                 }
               } else if (isSelected) {
                 borderClass =
@@ -4406,7 +4385,7 @@ export function InterleavedQuiz({
             {!essayRevealed && !instantFeedback && (
               <div className="space-y-2">
                 {essayGradeError && (
-                  <div className="rounded-xl border border-[#ef4444]/60 bg-[#ef4444]/10 px-3 py-2 text-xs text-[var(--text-primary)]">
+                  <div className="rounded-xl border border-[var(--status-danger)]/60 bg-[var(--status-danger-soft)] px-3 py-2 text-xs text-[var(--text-primary)]">
                     {essayGradeError}
                   </div>
                 )}
@@ -4469,7 +4448,7 @@ export function InterleavedQuiz({
                         false
                       )
                     }
-                    className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#ef4444] bg-[rgba(239,68,68,0.12)] px-3 py-2.5 text-xs font-bold text-[#ef4444]"
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--status-danger)] bg-[var(--status-danger-soft)] px-3 py-2.5 text-xs font-bold text-[var(--status-danger)]"
                   >
                     <X className="h-4 w-4" />
                     <span>Masih Kurang Tepat</span>
@@ -4484,7 +4463,7 @@ export function InterleavedQuiz({
                         false
                       )
                     }
-                    className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#22c55e] bg-[rgba(34,197,94,0.14)] px-3 py-2.5 text-xs font-bold text-[#22c55e]"
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--status-ok)] bg-[var(--status-ok-soft)] px-3 py-2.5 text-xs font-bold text-[var(--status-ok)]"
                   >
                     <Check className="h-4 w-4" />
                     <span>Jawaban Saya Tepat</span>
@@ -4645,7 +4624,7 @@ export function InterleavedQuiz({
                           `Saya baru saja salah di soal ini:\nSoal: ${currentQuiz.question}\nJawaban saya: ${instantFeedback.userAnswer}\nJawaban benar: ${currentQuiz.correctAnswer}\n\nKenapa jawaban saya salah, dan bagaimana cara cepat membedakannya?`
                         );
                       }}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-[#38BDF8]/45 bg-[#2563EB]/15 px-3 py-2 text-xs font-bold text-[#38BDF8] transition-colors hover:bg-[#2563EB]/25"
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--highlight)]/45 bg-[var(--accent-soft)] px-3 py-2 text-xs font-bold text-[var(--highlight)] transition-colors hover:bg-[var(--accent-soft)]"
                     >
                       <MessageSquare className="h-3.5 w-3.5" />
                       <span>Tanya Tutor</span>

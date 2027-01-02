@@ -413,7 +413,7 @@ export function LiveWorkspacePreview({
                         }
                         setQuizPickedIdx(idx);
                       }}
-                      className={`flex w-full items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-left text-xs font-medium text-[var(--text-primary)] transition-colors ${cls}`}
+                      className={`flex min-h-[44px] sm:min-h-[40px] w-full items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-left text-xs font-medium text-[var(--text-primary)] transition-colors ${cls}`}
                     >
                       <span>
                         <strong className="mr-2 font-mono text-[var(--highlight)]">
@@ -505,7 +505,7 @@ export function LiveWorkspacePreview({
                 <button
                   type="submit"
                   aria-label="Kirim pertanyaan demo"
-                  className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--accent-bg)] text-[var(--accent-fg)]"
+                  className="inline-flex h-11 w-11 sm:h-9 sm:w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--accent-bg)] text-[var(--accent-fg)]"
                 >
                   <Send className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>

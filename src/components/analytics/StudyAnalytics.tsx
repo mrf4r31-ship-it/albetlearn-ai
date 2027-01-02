@@ -105,7 +105,10 @@ export function StudyAnalytics({
     } catch {
       // Ignore storage restrictions
     }
-    awardXp(xp, `${title} (Hari ${day})`);
+    awardXp(xp, `${title} (Hari ${day})`, 1, {
+      dedupeKey: `streak_chest_${day}`,
+      bypassAiCooldown: true,
+    });
     if (day === 30) {
       useSettingsStore.getState().unlockBadge("expedition-30d");
     }
@@ -397,7 +400,7 @@ export function StudyAnalytics({
   const effectiveStreak = Math.max(streakDays, gamification.streakDays);
 
   return (
-    <div className="mx-auto flex w-full max-w-4xl flex-1 flex-col gap-4 px-3.5 pt-4 pb-8 sm:px-6 sm:pt-5">
+    <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-5 px-4 pt-4 pb-8 sm:px-6 sm:pt-5">
       {/* Minimal Header */}
       <div className="flex items-center justify-between gap-3">
         <div>
@@ -524,18 +527,18 @@ export function StudyAnalytics({
                     day.count === 0
                       ? "var(--surface-bg)"
                       : day.count <= 3
-                      ? "rgba(56, 189, 248, 0.28)"
+                      ? "var(--accent-soft)"
                       : day.count <= 8
-                      ? "rgba(37, 99, 235, 0.65)"
-                      : "#38BDF8";
+                      ? "var(--dot-mid)"
+                      : "var(--accent-bg)";
                   return (
                     <div
                       key={day.dateKey}
                       title={`${day.label}: ${day.count} aktivitas belajar`}
-                      className="flex aspect-square items-center justify-center rounded-lg border border-[var(--border-subtle)] font-mono text-[10px] font-semibold"
+                      className="flex aspect-square items-center justify-center rounded-lg border border-[var(--border-subtle)] font-mono text-[10px] font-semibold tabular-nums"
                       style={{
                         backgroundColor: bg,
-                        color: day.count > 8 ? "#060D1F" : "var(--text-secondary)",
+                        color: day.count > 3 ? "var(--accent-fg)" : "var(--text-secondary)",
                       }}
                     >
                       {day.count > 0 ? day.count : ""}
@@ -645,7 +648,7 @@ export function StudyAnalytics({
             {yakinSampleCount >= 3 && yakinAccuracy < 70 ? (
               <span
                 data-testid="overconfidence-badge"
-                className="inline-flex items-center gap-1 rounded-md border border-[#ef4444]/45 bg-[#ef4444]/15 px-2 py-0.5 font-mono text-[10px] font-bold text-[#f87171]"
+                className="inline-flex items-center gap-1 rounded-md border border-[var(--status-danger)]/45 bg-[var(--status-danger-soft)] px-2 py-0.5 font-mono text-[10px] font-bold text-[#f87171]"
               >
                 <AlertTriangle className="h-3 w-3" />
                 Overconfidence · Yakin {yakinAccuracy}% (&lt;70%)

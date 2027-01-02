@@ -564,7 +564,7 @@ export function MakimaTouchEmotionFx({
                 style={{ right: "23%", top: "17%" }}
                 animate={{ y: [4, -14], opacity: [0, 0.95, 0], rotate: [-8, 12] }}
                 transition={{ duration: 1.8, repeat: Infinity, ease: "easeOut" }}
-                className="absolute font-bold text-[#38BDF8] drop-shadow-[0_0_8px_rgba(56,189,248,0.7)]"
+                className="absolute font-bold text-[var(--highlight)] drop-shadow-[0_0_8px_rgba(56,189,248,0.7)]"
               >
                 ♪
               </motion.span>
@@ -633,7 +633,7 @@ export function MakimaTouchEmotionFx({
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               style={{ right: "20%", top: "14%" }}
-              className="pointer-events-none absolute flex items-center gap-1 rounded-full border border-[#38BDF8]/45 bg-[#060D1F]/80 px-2 py-0.5 font-mono text-xs font-black text-[#38BDF8]"
+              className="pointer-events-none absolute flex items-center gap-1 rounded-full border border-[var(--highlight)]/45 bg-[var(--surface-bg)]/80 px-2 py-0.5 font-mono text-xs font-black text-[var(--highlight)]"
             >
               {[0, 1, 2].map((d) => (
                 <motion.span

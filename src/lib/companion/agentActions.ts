@@ -21,6 +21,8 @@ import {
   type QuizFormatSetting,
 } from "@/store/useSettingsStore";
 import { playCorrect, playNodeUnlock, playTick } from "@/lib/audio/soundEngine";
+import { evaluateAgentActionIntegrity } from "@/lib/companion/integrityGuard";
+import { markAiAssistanceUsed } from "@/lib/gamification/xpIntegrity";
 
 export type AgentNavigationTarget =
   | "home"
@@ -1509,6 +1511,34 @@ export async function executeAgentAction(
   const id = `act_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
   const bridge = readGlobalAgentBridge();
 
+  // Strict Anti-Cheat & Rank Integrity Check before executing ANY AI action
+  const integrity = evaluateAgentActionIntegrity(action, {
+    activeMode: options?.activeMode,
+    userMessage: options?.userMessage,
+  });
+  if (!integrity.allowed) {
+    return {
+      id,
+      type: action.type,
+      ok: false,
+      blockedByIntegrity: true,
+      label: action.label || "Diblokir · Sistem Rank Ketat",
+      detail:
+        integrity.blockedReason ||
+        "Aksi AI ini diblokir untuk menjaga kemurnian XP dan Rank.",
+    };
+  }
+
+  // Flag AI assistance when AI interacts with learning content/screens (ensures 0 XP for AI-assisted attempts)
+  if (
+    action.type === "interact_screen" ||
+    action.type === "create_flashcards" ||
+    action.type === "create_quizzes" ||
+    action.type === "append_note"
+  ) {
+    markAiAssistanceUsed("agent_action");
+  }
+
   try {
     switch (action.type) {
       case "navigate": {
@@ -1618,14 +1648,13 @@ export async function executeAgentAction(
           await db.modules.update(mod.id, { flashcardCount: total, updatedAt: nowMs });
         });
         playCorrect(1);
-        useSettingsStore.getState().awardXp(5, "Agent Guru membuat Flashcard");
         await dispatchBridgeRefreshData(mod.id);
         return {
           id,
           type: action.type,
           ok: true,
           label: action.label || `+${cardsToPut.length} Flashcard Tersimpan`,
-          detail: `${cardsToPut.length} kartu FSRS ditambahkan ke "${mod.title}".`,
+          detail: `${cardsToPut.length} kartu FSRS ditambahkan ke "${mod.title}" (0 XP · dibuat AI).`,
           followUpTarget: "recall",
         };
       }
@@ -1827,101 +1856,26 @@ export async function executeAgentAction(
       }
 
       case "mark_node_mastered": {
-        const mod = await resolveTargetModule(options?.activeModuleId);
-        if (!mod) {
-          return {
-            id,
-            type: action.type,
-            ok: false,
-            label: "Tandai Dikuasai",
-            detail: "Belum ada modul aktif.",
-          };
-        }
-        const nodes = await db.nodes.where("moduleId").equals(mod.id).toArray();
-        const nowMs = Date.now();
-        if (/^(all|semua|seluruh|\*)$/i.test(action.nodeQuery.trim())) {
-          await db.transaction("rw", [db.nodes, db.modules], async () => {
-            for (const n of nodes) {
-              await db.nodes.update(n.id, {
-                masteryScore: 1,
-                unlocked: true,
-                hasMisconception: false,
-                lastReviewedAt: nowMs,
-                updatedAt: nowMs,
-              });
-            }
-            await db.modules.update(mod.id, { updatedAt: nowMs });
-          });
-          playNodeUnlock();
-          useSettingsStore
-            .getState()
-            .awardXp(Math.max(25, nodes.length * 15), `Kuasai semua konsep ${mod.title}`);
-          await dispatchBridgeRefreshData(mod.id);
-          return {
-            id,
-            type: action.type,
-            ok: true,
-            label: action.label || `Semua Konsep Dikuasai (${nodes.length})`,
-            detail: `Seluruh ${nodes.length} konsep di "${mod.title}" ditandai 100% dikuasai.`,
-            followUpTarget: "graph",
-          };
-        }
-        const target = findMatchingNode(nodes, action.nodeQuery);
-        if (!target) {
-          return {
-            id,
-            type: action.type,
-            ok: false,
-            label: "Tandai Dikuasai",
-            detail: `Konsep "${action.nodeQuery}" tidak ditemukan.`,
-          };
-        }
-        await db.nodes.update(target.id, {
-          masteryScore: Math.max(target.masteryScore, 0.95),
-          unlocked: true,
-          hasMisconception: false,
-          lastReviewedAt: nowMs,
-          updatedAt: nowMs,
-        });
-        playNodeUnlock();
-        useSettingsStore.getState().awardXp(20, `Kuasai ${target.title}`);
-        await dispatchBridgeRefreshData(mod.id);
         return {
           id,
           type: action.type,
-          ok: true,
-          label: action.label || `Dikuasai: ${target.title}`,
-          detail: `Konsep "${target.title}" ditandai Mastered (+20 XP).`,
-          followUpTarget: "graph",
+          ok: false,
+          blockedByIntegrity: true,
+          label: "Diblokir · Sistem Rank Ketat",
+          detail:
+            "AI tidak diperbolehkan menandai konsep dikuasai atau menambahkan XP. Selesaikan latihan secara mandiri.",
         };
       }
 
       case "adjust_gamification": {
-        const settings = useSettingsStore.getState();
-        const notes: string[] = [];
-        if (typeof action.xpDelta === "number" && action.xpDelta > 0) {
-          const safeXp = Math.min(50_000, Math.round(action.xpDelta));
-          settings.awardXp(safeXp, action.reason || "Perintah AI Agent");
-          notes.push(`+${safeXp.toLocaleString("id-ID")} XP`);
-        }
-        if (typeof action.streakDays === "number" && action.streakDays >= 0) {
-          const nextStreak = Math.min(9999, Math.round(action.streakDays));
-          useSettingsStore.setState((s) => ({
-            gamification: {
-              ...s.gamification,
-              streakDays: nextStreak,
-            },
-          }));
-          notes.push(`Streak ${nextStreak} hari`);
-        }
-        playCorrect(1);
         return {
           id,
           type: action.type,
-          ok: true,
-          label: action.label || `Progres Diperbarui (${notes.join(" · ")})`,
-          detail: `Progres RPG diperbarui otomatis: ${notes.join(", ")}.`,
-          followUpTarget: "analytics",
+          ok: false,
+          blockedByIntegrity: true,
+          label: "Diblokir · Sistem Rank Ketat",
+          detail:
+            "XP, Level, Streak, dan Rank hanya bisa diperoleh dari usaha mandiri — tidak dapat diubah oleh AI.",
         };
       }
 
@@ -2215,7 +2169,6 @@ export async function executeAgentAction(
           }
         );
         playNodeUnlock();
-        useSettingsStore.getState().awardXp(25, "Modul baru dari Agent Guru");
         await dispatchBridgeRefreshData(saved.id);
         dispatchBridgeSelectModule(saved.id, false);
         return {

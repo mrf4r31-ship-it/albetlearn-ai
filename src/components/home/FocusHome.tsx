@@ -643,7 +643,7 @@ export function FocusHome({
     : 0;
 
   return (
-    <div className="mx-auto flex w-full max-w-4xl flex-1 flex-col gap-4 sm:gap-5 px-3.5 pt-4 pb-8 sm:px-6 sm:pt-5">
+    <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-5 px-4 pt-4 pb-8 sm:px-6 sm:pt-5">
       {/* HEADER: Clean 3-Second Orientation + Single Action */}
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
@@ -688,9 +688,9 @@ export function FocusHome({
             <div className="truncate text-base sm:text-lg font-bold text-[var(--text-primary)]">
               {priorityMod?.title ?? "Belum ada modul belajar"}
             </div>
-            <p className="max-w-[60ch] text-xs leading-relaxed text-[var(--text-secondary)]">
+            <p className="max-w-[60ch] text-xs text-[var(--text-muted)]">
               {modules.length === 0
-                ? "Muat Modul Demo Instan atau unggah PDF, PPTX, catatan, maupun link YouTube untuk mulai."
+                ? "Muat demo atau unggah materi baru."
                 : smartPlan.subtitle}
             </p>
           </div>
@@ -1003,7 +1003,7 @@ export function FocusHome({
                       <button
                         type="button"
                         onClick={() => onSelectModule(mod.id, true)}
-                        className="inline-flex min-h-[34px] items-center gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-3 py-1 text-xs font-semibold text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--surface-hover)]"
+                        className="inline-flex min-h-[40px] sm:min-h-[34px] items-center gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-3 py-1 text-xs font-semibold text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--surface-hover)]"
                       >
                         <span>Buka</span>
                         <ArrowRight className="h-3 w-3" aria-hidden="true" />
@@ -1016,7 +1016,7 @@ export function FocusHome({
                         onClick={() =>
                           setOpenCardMenuId((cur) => (cur === mod.id ? null : mod.id))
                         }
-                        className="flex h-8 w-8 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] text-[var(--text-muted)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                        className="flex h-10 w-10 sm:h-8 sm:w-8 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] text-[var(--text-muted)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
                       >
                         <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
                       </button>

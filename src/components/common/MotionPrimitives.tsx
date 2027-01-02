@@ -96,7 +96,7 @@ export function XpFloater({
               duration: reducedMotion ? 0.15 : 1.05,
               ease: "easeOut",
             }}
-            className="inline-flex items-center gap-1 rounded-full border border-[#38bdf8]/50 bg-[#0c1730]/95 px-2.5 py-1 font-mono text-xs font-extrabold text-[#38bdf8] shadow-lg shadow-sky-950/40"
+            className="inline-flex items-center gap-1 rounded-full border border-[var(--highlight)]/50 bg-[var(--surface-panel)]/95 px-2.5 py-1 font-mono text-xs font-extrabold text-[var(--highlight)] shadow-lg shadow-sky-950/40"
           >
             <Sparkles className="h-3 w-3" />
             <span>+{entry.amount} XP</span>
@@ -179,7 +179,7 @@ export function ComboBadge({
       animate={reducedMotion ? { opacity: 1 } : { scale: [1.14, 1], opacity: 1 }}
       transition={{ duration: 0.22, ease: "easeOut" }}
       data-testid="combo-badge"
-      className={`inline-flex items-center gap-1 rounded-full border border-[#38bdf8]/60 bg-[#38bdf8]/15 px-2.5 py-0.5 font-mono text-[11px] font-extrabold text-[#38bdf8] shadow-[0_0_12px_rgba(56,189,248,0.28)] ${className}`}
+      className={`inline-flex items-center gap-1 rounded-full border border-[var(--highlight)]/60 bg-[var(--highlight-soft)] px-2.5 py-0.5 font-mono text-[11px] font-extrabold text-[var(--highlight)] shadow-[0_0_12px_rgba(56,189,248,0.28)] ${className}`}
     >
       <Flame className="h-3 w-3 shrink-0" />
       <span>

@@ -55,7 +55,7 @@ function CodeBlockPre({ children }: { children?: ReactNode }) {
       >
         {copied ? (
           <>
-            <Check className="h-3 w-3 text-[#22c55e]" />
+            <Check className="h-3 w-3 text-[var(--status-ok)]" />
             <span>Tersalin</span>
           </>
         ) : (

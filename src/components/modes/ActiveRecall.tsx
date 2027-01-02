@@ -47,6 +47,7 @@ import {
   type ConfidenceLevel,
 } from "@/lib/cognitive/bkt";
 import { propagateFireCredit } from "@/lib/cognitive/fire";
+import { emitLearningDataChanged } from "@/lib/cognitive/learningEngine";
 import {
   Rating,
   State,
@@ -748,17 +749,23 @@ export function ActiveRecall({
           const xpRes = settingsState.awardXp(
             isCritical ? 7 : 5,
             isCritical ? "Critical Recall (Yakin)" : "Recall Benar",
-            mult
+            mult,
+            {
+              startedAt: cardShownAtRef.current,
+              dedupeKey: `recall_${currentItem.card.id}`,
+            }
           );
-          setSessionXpEarned((x) => x + xpRes.awardedAmount);
-          spawnXpFloater(
-            xpRes.awardedAmount,
-            isCritical
-              ? "-2 CRITICAL!"
-              : mult > 1
-                ? `×${mult}`
-                : undefined
-          );
+          if (xpRes.awardedAmount > 0) {
+            setSessionXpEarned((x) => x + xpRes.awardedAmount);
+            spawnXpFloater(
+              xpRes.awardedAmount,
+              isCritical
+                ? "-2 CRITICAL!"
+                : mult > 1
+                  ? `×${mult}`
+                  : undefined
+            );
+          }
         } else {
           setCombo(0);
           if (effectiveConf === "yakin") {
@@ -786,8 +793,7 @@ export function ActiveRecall({
             .triggerReaction("quiz_wrong", {
               moduleTitle: activeModule?.title,
             });
-          const xpRes = settingsState.awardXp(5, "Latihan Recall");
-          setSessionXpEarned((x) => x + xpRes.awardedAmount);
+          // Strict Rank Rule: wrong recall earns 0 XP (prevents mashing "Lupa" to farm Rank)
         }
 
         // Award real study Bond XP every 3 reviews or on completing the queue
@@ -804,6 +810,7 @@ export function ActiveRecall({
             ? await db.nodes.where("moduleId").equals(activeModuleId).toArray()
             : [];
         setNodes(refreshedNodes);
+        if (activeModuleId) emitLearningDataChanged(activeModuleId, "recall");
         await onDataUpdated();
 
         setIsFlipped(false);
@@ -1243,7 +1250,7 @@ export function ActiveRecall({
           </span>
           <ComboBadge combo={combo} />
           {misconceptionsCaught > 0 && (
-            <span className="inline-flex items-center gap-1 rounded-md bg-[rgba(239,68,68,0.16)] px-2 py-0.5 font-mono text-[11px] font-bold text-[#ef4444]">
+            <span className="inline-flex items-center gap-1 rounded-md bg-[var(--status-danger-soft)] px-2 py-0.5 font-mono text-[11px] font-bold text-[var(--status-danger)]">
               <AlertTriangle className="h-3 w-3" />
               {misconceptionsCaught} miskonsepsi
             </span>
@@ -1269,7 +1276,7 @@ export function ActiveRecall({
                 playTick();
                 setFreePracticeOverride(false);
               }}
-              className="inline-flex items-center gap-1 rounded-lg border border-[#38BDF8]/40 bg-[#2563EB]/15 px-2 py-0.5 text-[11px] font-semibold text-[#38BDF8] hover:bg-[#2563EB]/25"
+              className="inline-flex items-center gap-1 rounded-lg border border-[var(--highlight)]/40 bg-[var(--accent-soft)] px-2 py-0.5 text-[11px] font-semibold text-[var(--highlight)] hover:bg-[var(--accent-soft)]"
             >
               <span>Mode Bebas Aktif · Kunci Prasyarat</span>
             </button>
@@ -1325,7 +1332,7 @@ export function ActiveRecall({
             title="Ketik jawaban dari ingatan sebelum membuka kartu"
             className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
               honestMode
-                ? "border-[#38BDF8]/50 bg-[#2563EB]/15 text-[#38BDF8]"
+                ? "border-[var(--highlight)]/50 bg-[var(--accent-soft)] text-[var(--highlight)]"
                 : "border-[var(--border-subtle)] bg-[var(--surface-bg)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
             }`}
           >
@@ -1337,9 +1344,9 @@ export function ActiveRecall({
             <button
               type="button"
               onClick={openAddCardModal}
-              className="inline-flex items-center gap-1 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-bg)] px-2.5 py-1.5 text-xs font-semibold text-[var(--text-primary)] hover:border-[#38BDF8]"
+              className="inline-flex items-center gap-1 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-bg)] px-2.5 py-1.5 text-xs font-semibold text-[var(--text-primary)] hover:border-[var(--highlight)]"
             >
-              <Plus className="h-3.5 w-3.5 text-[#38BDF8]" />
+              <Plus className="h-3.5 w-3.5 text-[var(--highlight)]" />
               <span>Tambah</span>
             </button>
           )}
@@ -1387,7 +1394,7 @@ export function ActiveRecall({
                     }}
                     className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-[var(--text-primary)] hover:bg-white/[0.06]"
                   >
-                    <List className="h-3.5 w-3.5 text-[#38BDF8]" />
+                    <List className="h-3.5 w-3.5 text-[var(--highlight)]" />
                     <span>Daftar Kartu ({allEligibleCards.length})</span>
                   </button>
                 )}
@@ -1407,10 +1414,10 @@ export function ActiveRecall({
             initial={appearance.reducedMotion ? { opacity: 1 } : { opacity: 0, y: -6 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0 }}
-            className="flex items-start justify-between gap-3 rounded-xl border-2 border-[#ef4444] bg-[rgba(239,68,68,0.12)] px-4 py-3 text-xs"
+            className="flex items-start justify-between gap-3 rounded-xl border-2 border-[var(--status-danger)] bg-[var(--status-danger-soft)] px-4 py-3 text-xs"
           >
             <div className="flex items-start gap-2.5">
-              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#ef4444]" />
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--status-danger)]" />
               <span className="font-semibold text-[var(--text-primary)]">
                 {misconceptionAlert}
               </span>
@@ -1436,7 +1443,7 @@ export function ActiveRecall({
             </span>
           )}
           {fireNotice && (
-            <span className="inline-flex items-center gap-1 font-mono font-semibold text-[#f59e0b]">
+            <span className="inline-flex items-center gap-1 font-mono font-semibold text-[var(--status-warn)]">
               <Flame className="h-3.5 w-3.5" />
               {fireNotice}
             </span>
@@ -1584,8 +1591,8 @@ export function ActiveRecall({
                 <div
                   className={`flex h-8 w-8 items-center justify-center rounded-xl border ${
                     playerShields <= 1
-                      ? "border-[#ef4444]/60 bg-[#ef4444]/15 text-[#f87171]"
-                      : "border-[#38BDF8]/45 bg-[#2563EB]/15 text-[#38BDF8]"
+                      ? "border-[var(--status-danger)]/60 bg-[var(--status-danger-soft)] text-[#f87171]"
+                      : "border-[var(--highlight)]/45 bg-[var(--accent-soft)] text-[var(--highlight)]"
                   }`}
                 >
                   {playerShields <= 1 ? (
@@ -1609,7 +1616,7 @@ export function ActiveRecall({
                           key={idx}
                           className={`inline-flex h-4 w-5 items-center justify-center rounded border text-[9px] font-black transition-all ${
                             active
-                              ? "border-[#38BDF8]/65 bg-[#38BDF8]/20 text-[#38BDF8]"
+                              ? "border-[var(--highlight)]/65 bg-[var(--highlight-soft)] text-[var(--highlight)]"
                               : "border-[var(--border-subtle)] bg-[var(--surface-bg)] text-[var(--text-muted)] opacity-45"
                           }`}
                         >
@@ -1625,7 +1632,7 @@ export function ActiveRecall({
               </div>
 
               <span className="hidden sm:inline-flex items-center gap-1 font-mono text-[10px] font-extrabold uppercase tracking-widest text-[var(--text-muted)]">
-                <Swords className="h-3.5 w-3.5 text-[#38BDF8]" />
+                <Swords className="h-3.5 w-3.5 text-[var(--highlight)]" />
                 <span>Duel</span>
               </span>
 
@@ -1678,9 +1685,9 @@ export function ActiveRecall({
                     combatCallout.tone === "crit"
                       ? "border-amber-400/55 bg-amber-500/15 text-amber-200"
                       : combatCallout.tone === "recoil"
-                        ? "border-[#ef4444]/60 bg-[#ef4444]/15 text-rose-200"
+                        ? "border-[var(--status-danger)]/60 bg-[var(--status-danger-soft)] text-rose-200"
                         : combatCallout.tone === "hit"
-                          ? "border-[#38BDF8]/45 bg-[#38BDF8]/12 text-[#7dd3fc]"
+                          ? "border-[var(--highlight)]/45 bg-[var(--highlight-soft)] text-[#7dd3fc]"
                           : "border-[var(--border-subtle)] bg-[var(--surface-bg)] text-[var(--text-secondary)]"
                   }`}
                 >
@@ -1689,7 +1696,7 @@ export function ActiveRecall({
                   ) : combatCallout.tone === "recoil" ? (
                     <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-[#f87171]" />
                   ) : (
-                    <Swords className="h-3.5 w-3.5 shrink-0 text-[#38BDF8]" />
+                    <Swords className="h-3.5 w-3.5 shrink-0 text-[var(--highlight)]" />
                   )}
                   <span>{combatCallout.text}</span>
                 </motion.div>
@@ -1735,13 +1742,13 @@ export function ActiveRecall({
                 isFlipped ? "cursor-grab active:cursor-grabbing" : ""
               } ${
                 swipeDir === "left"
-                  ? "border-2 border-[#ef4444] bg-[rgba(239,68,68,0.08)]"
+                  ? "border-2 border-[var(--status-danger)] bg-[var(--status-danger-soft)]"
                   : swipeDir === "up"
-                    ? "border-2 border-[#f59e0b] bg-[rgba(245,158,11,0.08)]"
+                    ? "border-2 border-[var(--status-warn)] bg-[var(--status-warn-soft)]"
                     : swipeDir === "right"
-                      ? "border-2 border-[#22c55e] bg-[rgba(34,197,94,0.08)]"
+                      ? "border-2 border-[var(--status-ok)] bg-[var(--status-ok-soft)]"
                       : currentItem.isMisconceptionRetry
-                        ? "border-2 border-[#ef4444]"
+                        ? "border-2 border-[var(--status-danger)]"
                         : "border-[var(--border-strong)]/80"
               }`}
             >
@@ -1750,10 +1757,10 @@ export function ActiveRecall({
                 aria-hidden="true"
                 className={`pointer-events-none absolute inset-x-0 top-0 h-1 ${
                   currentItem.isMisconceptionRetry
-                    ? "bg-gradient-to-r from-[#ef4444] via-[#f59e0b] to-[#ef4444]"
+                    ? "bg-[var(--status-danger)]"
                     : (currentNode?.masteryScore ?? 0) >= 0.8
-                      ? "bg-gradient-to-r from-[#22c55e] via-[#38bdf8] to-[#22c55e]"
-                      : "bg-gradient-to-r from-[#2563eb] via-[#38bdf8] to-[#2563eb]"
+                      ? "bg-[var(--status-ok)]"
+                      : "bg-[var(--accent-bg)]"
                 }`}
               />
               {/* Directional Swipe Tint Badge */}
@@ -1765,10 +1772,10 @@ export function ActiveRecall({
                     exit={{ opacity: 0, scale: 0.9 }}
                     className={`pointer-events-none absolute right-5 top-5 z-20 rounded-xl border-2 px-3 py-1 font-mono text-xs font-extrabold uppercase tracking-wider shadow-md ${
                       swipeDir === "left"
-                        ? "border-[#ef4444] bg-[#ef4444]/15 text-[#ef4444]"
+                        ? "border-[var(--status-danger)] bg-[var(--status-danger-soft)] text-[var(--status-danger)]"
                         : swipeDir === "up"
-                          ? "border-[#f59e0b] bg-[#f59e0b]/15 text-[#f59e0b]"
-                          : "border-[#22c55e] bg-[#22c55e]/15 text-[#22c55e]"
+                          ? "border-[var(--status-warn)] bg-[var(--status-warn-soft)] text-[var(--status-warn)]"
+                          : "border-[var(--status-ok)] bg-[var(--status-ok-soft)] text-[var(--status-ok)]"
                     }`}
                   >
                     {swipeDir === "left"
@@ -1802,7 +1809,7 @@ export function ActiveRecall({
                     </span>
                   )}
                   {currentItem.isMisconceptionRetry && (
-                    <span className="inline-flex items-center gap-1 rounded-md bg-[rgba(239,68,68,0.18)] px-2 py-0.5 font-mono text-[10px] font-bold uppercase text-[#ef4444]">
+                    <span className="inline-flex items-center gap-1 rounded-md bg-[var(--status-danger-soft)] px-2 py-0.5 font-mono text-[10px] font-bold uppercase text-[var(--status-danger)]">
                       <AlertTriangle className="h-3 w-3" />
                       Loop Miskonsepsi
                     </span>
@@ -1990,7 +1997,7 @@ export function ActiveRecall({
                               {cmp.matched.map((w) => (
                                 <span
                                   key={`m_${w}`}
-                                  className="rounded bg-[#22c55e]/15 px-1.5 py-0.5 font-mono text-[10px] text-[#22c55e]"
+                                  className="rounded bg-[var(--status-ok-soft)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--status-ok)]"
                                 >
                                   ✓ {w}
                                 </span>
@@ -1998,7 +2005,7 @@ export function ActiveRecall({
                               {cmp.missed.map((w) => (
                                 <span
                                   key={`x_${w}`}
-                                  className="rounded bg-[#f59e0b]/15 px-1.5 py-0.5 font-mono text-[10px] text-[#f59e0b]"
+                                  className="rounded bg-[var(--status-warn-soft)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--status-warn)]"
                                 >
                                   · {w}
                                 </span>
@@ -2014,7 +2021,7 @@ export function ActiveRecall({
                           (ans, idx) => (
                             <span
                               key={`${ans}_${idx}`}
-                              className="rounded-lg border border-[#22c55e] bg-[rgba(34,197,94,0.14)] px-2.5 py-1 font-mono text-xs font-bold text-[#22c55e]"
+                              className="rounded-lg border border-[var(--status-ok)] bg-[var(--status-ok-soft)] px-2.5 py-1 font-mono text-xs font-bold text-[var(--status-ok)]"
                             >
                               {ans}
                             </span>
@@ -2051,7 +2058,7 @@ export function ActiveRecall({
                               `Bantu saya benar-benar paham kartu ini (${currentNode?.title ?? "Flashcard"}):\nPertanyaan: ${currentItem.card.front}\nJawaban: ${currentItem.card.back}\n\nJelaskan alasan di balik jawabannya dengan contoh singkat!`
                             );
                           }}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-[#38BDF8]/40 bg-[#2563EB]/12 px-2.5 py-1.5 text-[11px] font-bold text-[#38BDF8] transition-colors hover:bg-[#2563EB]/22"
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--highlight)]/40 bg-[var(--accent-soft)] px-2.5 py-1.5 text-[11px] font-bold text-[var(--highlight)] transition-colors hover:bg-[var(--accent-bg)]/22"
                         >
                           <MessageSquare className="h-3 w-3" />
                           <span>Tanya Tutor</span>
@@ -2148,7 +2155,7 @@ export function ActiveRecall({
                                 : opt.id === "yakin"
                                   ? "bg-amber-500/15 text-amber-300"
                                   : opt.id === "ragu"
-                                    ? "bg-[#38BDF8]/15 text-[#7dd3fc]"
+                                    ? "bg-[var(--highlight-soft)] text-[#7dd3fc]"
                                     : "bg-emerald-500/12 text-emerald-300"
                             }`}
                           >
@@ -2208,13 +2215,13 @@ export function ActiveRecall({
                         onClick={() => void commitReview(false)}
                         className={`game-option-tile flex flex-col items-start rounded-xl border-2 px-4 py-3 text-left disabled:opacity-50 ${
                           isMisconceptionRisk
-                            ? "border-[#ef4444] bg-[rgba(239,68,68,0.12)] hover:bg-[rgba(239,68,68,0.2)]"
+                            ? "border-[var(--status-danger)] bg-[var(--status-danger-soft)] hover:bg-[var(--status-danger-soft)]"
                             : "border-[var(--border-strong)] bg-[var(--surface-bg)] hover:bg-[var(--surface-hover)]"
                         }`}
                       >
                         <div className="flex w-full items-center justify-between">
                           <span className="inline-flex items-center gap-1.5 text-sm font-bold text-[var(--text-primary)]">
-                            <X className="h-4 w-4 text-[#ef4444]" />
+                            <X className="h-4 w-4 text-[var(--status-danger)]" />
                             <span>Salah</span>
                             <kbd
                               aria-hidden="true"
@@ -2245,11 +2252,11 @@ export function ActiveRecall({
                       >
                         <div className="flex w-full items-center justify-between">
                           <span className="inline-flex items-center gap-1.5 text-sm font-bold text-[var(--text-primary)]">
-                            <Check className="h-4 w-4 text-[#22c55e]" />
+                            <Check className="h-4 w-4 text-[var(--status-ok)]" />
                             <span>Benar</span>
                             <kbd
                               aria-hidden="true"
-                              className="hidden sm:inline-flex rounded border border-[#22c55e]/40 px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-muted)]"
+                              className="hidden sm:inline-flex rounded border border-[var(--status-ok)]/40 px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-muted)]"
                             >
                               →
                             </kbd>
@@ -2678,7 +2685,7 @@ export function ActiveRecall({
                       type="button"
                       onClick={() => void handleDeleteCurrentCard(c)}
                       aria-label={`Hapus kartu ${idx + 1}`}
-                      className="shrink-0 rounded-lg border border-[var(--border-subtle)] p-1.5 text-[var(--text-muted)] hover:border-[#ef4444] hover:text-[#ef4444]"
+                      className="shrink-0 rounded-lg border border-[var(--border-subtle)] p-1.5 text-[var(--text-muted)] hover:border-[var(--status-danger)] hover:text-[var(--status-danger)]"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>

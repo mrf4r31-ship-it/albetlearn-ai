@@ -55,6 +55,8 @@ import {
 } from "@/store/useCompanionStore";
 import { useSettingsStore } from "@/store/useSettingsStore";
 import { playCorrect, playTick } from "@/lib/audio/soundEngine";
+import { markAiAssistanceUsed } from "@/lib/gamification/xpIntegrity";
+import { detectCheatAttempt } from "@/lib/companion/integrityGuard";
 import { useVoiceDictation } from "@/lib/audio/useVoiceDictation";
 
 const GLOBAL_CHAT_SCOPE_ID = "__global__";
@@ -239,7 +241,7 @@ export function TutorChatSidebar({
   onVerifyInSource,
   onDataUpdated,
 }: TutorChatSidebarProps) {
-  const { extraction, appearance, awardXp } = useSettingsStore();
+  const { extraction, appearance } = useSettingsStore();
   const isCompanionSpeaking = useCompanionStore((s) => s.isSpeaking);
   const companionEmotion = useCompanionStore((s) => s.emotion);
   const companionPersonaTone = useCompanionStore((s) => s.personaTone);
@@ -530,6 +532,27 @@ export function TutorChatSidebar({
         return updated;
       });
 
+      // Mark AI assistance used so any active quiz/card/exam attempt cannot earn Rank XP
+      markAiAssistanceUsed("tutor_sidebar");
+
+      // Block direct cheat requests (XP/Rank boost, mastery bypass, active exam answering)
+      const cheatHit = detectCheatAttempt(trimmed, {
+        activeMode: contextChipLabel?.toLowerCase(),
+      });
+      if (cheatHit) {
+        const refusalMsg: TutorMessage = {
+          id: `tmsg_${Date.now()}_c_${Math.random().toString(36).slice(2, 6)}`,
+          moduleId: scopeId,
+          role: "assistant",
+          content: cheatHit.makimaRefusal,
+          createdAt: Date.now(),
+        };
+        setMessages((prev) => [...prev, refusalMsg]);
+        await db.tutorMessages.put(refusalMsg);
+        setSending(false);
+        return;
+      }
+
       // Capture live screen snapshot & track direct command fallback
       const screenSnapshot = captureLiveScreenContext(contextChipLabel);
       const directAction = detectDirectUserAgentAction(trimmed);
@@ -750,7 +773,6 @@ export function TutorChatSidebar({
 
     setSavedCardMsgIds((prev) => new Set(prev).add(msg.id));
     playCorrect(1);
-    awardXp(5, "Flashcard dari Tutor AI", 1);
     if (onDataUpdated) await onDataUpdated();
   };
 
@@ -844,7 +866,7 @@ export function TutorChatSidebar({
             <span
               className={`absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-[var(--surface-panel)] ${
                 isCompanionSpeaking || speakingMsgId
-                  ? "animate-pulse bg-[#38BDF8]"
+                  ? "animate-pulse bg-[var(--highlight)]"
                   : "bg-[#22c55e]"
               }`}
             />
@@ -1261,7 +1283,7 @@ export function TutorChatSidebar({
                 );
               }}
               title="Baca konten yang sedang tampil di layar saat ini"
-              className="inline-flex items-center gap-1 rounded-lg border border-[#38BDF8]/40 bg-[#2563EB]/15 px-2 py-0.5 text-[10px] font-bold text-[#38BDF8] transition-colors hover:bg-[#2563EB]/25 disabled:opacity-40"
+              className="inline-flex items-center gap-1 rounded-lg border border-[var(--highlight)]/40 bg-[var(--accent-soft)] px-2 py-0.5 text-[10px] font-bold text-[var(--highlight)] transition-colors hover:bg-[var(--accent-soft)] disabled:opacity-40"
             >
               <Eye className="h-3 w-3" />
               <span>Baca Layar</span>
@@ -1282,9 +1304,9 @@ export function TutorChatSidebar({
         )}
 
         {pendingAttachment && (
-          <div className="flex items-center justify-between gap-2 rounded-xl border border-[#38BDF8]/40 bg-[var(--surface-bg)] px-2.5 py-1.5">
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--highlight)]/40 bg-[var(--surface-bg)] px-2.5 py-1.5">
             <div className="flex min-w-0 items-center gap-1.5">
-              <FileText className="h-3.5 w-3.5 shrink-0 text-[#38BDF8]" />
+              <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--highlight)]" />
               <span className="truncate text-[11px] font-bold text-[var(--text-primary)]">
                 {pendingAttachment.name}
               </span>

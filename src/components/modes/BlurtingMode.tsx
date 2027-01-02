@@ -423,7 +423,11 @@ export function BlurtingMode({
 
       if (activeModuleIdRef.current !== reqModuleId) return;
       playCorrect(2);
-      awardXp(15, "Menyelesaikan Sesi Blurting");
+      if (data.evaluation.score >= 40) {
+        awardXp(15, "Menyelesaikan Sesi Blurting", 1, {
+          dedupeKey: `blurting_${reqModuleId}_${selectedScope}`,
+        });
+      }
       useCompanionStore.getState().awardBondXp(12, "blurting");
       void useCompanionStore.getState().triggerReaction(
         "blurting_done",
@@ -513,21 +517,17 @@ export function BlurtingMode({
     <section className="space-y-4">
       {/* Clean 1-Layer Control Strip: Scope Picker + 3/5 Min Timer */}
       <div className="bento-card rpg-frame p-4 sm:p-5 space-y-4">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex items-start gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--highlight)]/40 bg-[var(--accent-soft)] text-[var(--highlight)]">
-              <Brain className="h-5 w-5" />
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] text-[var(--highlight)]">
+              <Brain className="h-4 w-4" aria-hidden="true" />
             </div>
             <div>
-              <div className="font-mono text-[10px] font-bold uppercase tracking-widest text-[var(--highlight)]">
-                Ruang Ujian Ksatria · Uji Ingatan Aktif
-              </div>
-              <h2 className="mt-0.5 text-base font-bold text-[var(--text-primary)]">
-                Blurting — Uji Ingatan dari Kertas Kosong
+              <h2 className="text-sm font-bold text-[var(--text-primary)] sm:text-base">
+                Blurting
               </h2>
-              <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-                Nyalakan seluruh Kristal Penguasaan dengan mengetik ulang semua konsep
-                dari ingatanmu, kikis Perisai Ujian, lalu evaluasi dengan AI (+15 XP).
+              <p className="text-xs text-[var(--text-muted)]">
+                Tulis ulang dari ingatan · +15 XP
               </p>
             </div>
           </div>
@@ -555,7 +555,7 @@ export function BlurtingMode({
               data-testid="blurting-timer"
               className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 font-mono text-xs font-extrabold ${
                 secondsLeft <= 30 && timerRunning
-                  ? "border-[#ef4444] bg-[#ef4444]/15 text-[#ef4444]"
+                  ? "border-[var(--status-danger)] bg-[var(--status-danger-soft)] text-[var(--status-danger)]"
                   : "border-[var(--border-strong)] bg-[var(--surface-bg)] text-[var(--highlight)]"
               }`}
             >
@@ -622,7 +622,7 @@ export function BlurtingMode({
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <Gem className="h-4 w-4 text-[#38BDF8]" />
+              <Gem className="h-4 w-4 text-[var(--highlight)]" />
               <span className="text-xs font-extrabold text-[var(--text-primary)]">
                 Kristal Penguasaan ({litCrystalCount}/{crystalStates.length} menyala)
               </span>
@@ -665,7 +665,7 @@ export function BlurtingMode({
               >
                 <Gem
                   className={`h-3 w-3 shrink-0 ${
-                    crystal.lit ? "text-[#38BDF8]" : "opacity-40"
+                    crystal.lit ? "text-[var(--highlight)]" : "opacity-40"
                   }`}
                 />
                 <span className="max-w-[160px] truncate">
@@ -719,16 +719,16 @@ export function BlurtingMode({
         )}
 
         {errorMsg && (
-          <div className="flex items-center gap-2 rounded-xl border border-[#ef4444]/60 bg-[#ef4444]/10 px-3 py-2 text-xs text-[var(--text-primary)]">
-            <AlertCircle className="h-4 w-4 shrink-0 text-[#ef4444]" />
+          <div className="flex items-center gap-2 rounded-xl border border-[var(--status-danger)]/60 bg-[var(--status-danger-soft)] px-3 py-2 text-xs text-[var(--text-primary)]">
+            <AlertCircle className="h-4 w-4 shrink-0 text-[var(--status-danger)]" />
             <span>{errorMsg}</span>
           </div>
         )}
 
         {revealedHintText && (
-          <div className="flex items-center justify-between gap-2 rounded-xl border border-[#38BDF8]/40 bg-[#132347]/65 px-3 py-2 text-xs text-[var(--text-primary)]">
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--highlight)]/40 bg-[var(--surface-elevated)]/65 px-3 py-2 text-xs text-[var(--text-primary)]">
             <span>
-              <strong className="text-[#38BDF8]">Petunjuk Konsep:</strong>{" "}
+              <strong className="text-[var(--highlight)]">Petunjuk Konsep:</strong>{" "}
               {revealedHintText}
             </span>
             <button
@@ -758,7 +758,7 @@ export function BlurtingMode({
                 );
                 playTick();
               }}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[#38BDF8]/35 bg-[#132347]/70 px-3 py-2 text-xs font-semibold text-[#38BDF8] hover:border-[#38BDF8]"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--highlight)]/35 bg-[var(--surface-elevated)] px-3 py-2 text-xs font-semibold text-[var(--highlight)] hover:border-[var(--highlight)]"
             >
               <Sparkles className="h-3.5 w-3.5" />
               <span>Intip 1 Petunjuk</span>
@@ -806,7 +806,7 @@ export function BlurtingMode({
                   <Sparkles className="h-3 w-3" />
                   {engineLabel || "Evaluasi AI"}
                 </span>
-                <span className="rounded-md bg-[#22c55e]/15 px-2 py-0.5 font-mono text-[10px] font-extrabold text-[#22c55e]">
+                <span className="rounded-md bg-[var(--status-ok-soft)] px-2 py-0.5 font-mono text-[10px] font-extrabold text-[var(--status-ok)]">
                   +15 XP
                 </span>
               </div>
@@ -881,7 +881,7 @@ export function BlurtingMode({
                         }\nTolong rangkumkan inti singkat + jembatan keledai agar di ronde berikutnya saya ingat semua!`
                       );
                     }}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#38BDF8]/45 bg-[#2563EB]/15 px-3.5 py-2.5 text-xs font-bold text-[#38BDF8] hover:bg-[#2563EB]/25"
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--highlight)]/45 bg-[var(--accent-soft)] px-3.5 py-2.5 text-xs font-bold text-[var(--highlight)] hover:bg-[var(--accent-soft)]"
                   >
                     <MessageSquare className="h-3.5 w-3.5" />
                     <span>Bahas dengan Tutor</span>
@@ -893,8 +893,8 @@ export function BlurtingMode({
           {/* 3 Columns: Sudah Benar | Perlu Diperdalam | Terlewat */}
           <div className="grid gap-3 md:grid-cols-3">
             {/* 1. Sudah Benar */}
-            <div className="rounded-2xl border border-[#22c55e]/45 bg-[#22c55e]/8 p-4 space-y-2.5">
-              <div className="flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-[#22c55e]">
+            <div className="rounded-2xl border border-[var(--status-ok)]/45 bg-[#22c55e]/8 p-4 space-y-2.5">
+              <div className="flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-[var(--status-ok)]">
                 <CheckCircle2 className="h-4 w-4 shrink-0" />
                 <span>Sudah Benar ({result.alreadyCorrect.length})</span>
               </div>
@@ -908,7 +908,7 @@ export function BlurtingMode({
                   {result.alreadyCorrect.map((item, idx) => (
                     <li
                       key={idx}
-                      className="rounded-lg border border-[#22c55e]/25 bg-[var(--surface-bg)] px-2.5 py-2"
+                      className="rounded-lg border border-[var(--status-ok)]/25 bg-[var(--surface-bg)] px-2.5 py-2"
                     >
                       {item}
                     </li>
@@ -942,8 +942,8 @@ export function BlurtingMode({
             </div>
 
             {/* 3. Terlewat */}
-            <div className="rounded-2xl border border-[#ef4444]/45 bg-[#ef4444]/8 p-4 space-y-2.5">
-              <div className="flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-[#ef4444]">
+            <div className="rounded-2xl border border-[var(--status-danger)]/45 bg-[#ef4444]/8 p-4 space-y-2.5">
+              <div className="flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-[var(--status-danger)]">
                 <AlertTriangle className="h-4 w-4 shrink-0" />
                 <span>Terlewat ({result.missedConcepts.length})</span>
               </div>
@@ -956,7 +956,7 @@ export function BlurtingMode({
                   {result.missedConcepts.map((item, idx) => (
                     <li
                       key={idx}
-                      className="rounded-lg border border-[#ef4444]/30 bg-[var(--surface-bg)] p-2.5 space-y-1"
+                      className="rounded-lg border border-[var(--status-danger)]/30 bg-[var(--surface-bg)] p-2.5 space-y-1"
                     >
                       <div className="font-bold text-[var(--text-primary)]">
                         {item.concept}

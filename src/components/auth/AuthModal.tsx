@@ -260,15 +260,15 @@ export function AuthModal() {
                 </label>
 
                 {errorMsg && (
-                  <div className="flex items-start gap-2 rounded-xl border border-[#ef4444] bg-[rgba(239,68,68,0.1)] p-3 text-xs text-[var(--text-primary)]">
-                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#ef4444]" />
+                  <div className="flex items-start gap-2 rounded-xl border border-[var(--status-danger)] bg-[var(--status-danger-soft)] p-3 text-xs text-[var(--text-primary)]">
+                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--status-danger)]" />
                     <span>{errorMsg}</span>
                   </div>
                 )}
 
                 {successMsg && (
-                  <div className="flex items-start gap-2 rounded-xl border border-[#22c55e] bg-[rgba(34,197,94,0.1)] p-3 text-xs text-[var(--text-primary)]">
-                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#22c55e]" />
+                  <div className="flex items-start gap-2 rounded-xl border border-[var(--status-ok)] bg-[var(--status-ok-soft)] p-3 text-xs text-[var(--text-primary)]">
+                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[var(--status-ok)]" />
                     <span>{successMsg}</span>
                   </div>
                 )}
@@ -394,15 +394,15 @@ export function AuthModal() {
                   </div>
 
                   {errorMsg && (
-                    <div className="flex items-start gap-2 rounded-xl border border-[#ef4444] bg-[rgba(239,68,68,0.1)] p-3 text-xs text-[var(--text-primary)]">
-                      <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#ef4444]" />
+                    <div className="flex items-start gap-2 rounded-xl border border-[var(--status-danger)] bg-[var(--status-danger-soft)] p-3 text-xs text-[var(--text-primary)]">
+                      <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--status-danger)]" />
                       <span>{errorMsg}</span>
                     </div>
                   )}
 
                   {successMsg && (
-                    <div className="flex items-start gap-2 rounded-xl border border-[#22c55e] bg-[rgba(34,197,94,0.1)] p-3 text-xs text-[var(--text-primary)]">
-                      <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#22c55e]" />
+                    <div className="flex items-start gap-2 rounded-xl border border-[var(--status-ok)] bg-[var(--status-ok-soft)] p-3 text-xs text-[var(--text-primary)]">
+                      <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[var(--status-ok)]" />
                       <span>{successMsg}</span>
                     </div>
                   )}

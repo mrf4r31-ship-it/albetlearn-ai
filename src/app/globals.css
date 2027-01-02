@@ -7,18 +7,18 @@
    ===================================================================== */
 :root,
 html[data-theme="obsidian"] {
-  --surface-bg: #060608;
-  --surface-panel: #121215;
-  --surface-panel-top: #17171c;
-  --surface-elevated: #1c1c22;
-  --surface-hover: #26262e;
-  --surface-dock: rgba(16, 16, 20, 0.96);
-  --border-subtle: rgba(255, 255, 255, 0.09);
-  --border-strong: rgba(255, 255, 255, 0.2);
-  --divider-subtle: rgba(255, 255, 255, 0.07);
+  --surface-bg: #0b0e14;
+  --surface-panel: #121722;
+  --surface-panel-top: #171d2b;
+  --surface-elevated: #1b2232;
+  --surface-hover: #242d42;
+  --surface-dock: rgba(18, 23, 34, 0.94);
+  --border-subtle: rgba(148, 163, 184, 0.14);
+  --border-strong: rgba(148, 163, 184, 0.28);
+  --divider-subtle: rgba(148, 163, 184, 0.1);
   --text-primary: #f8fafc;
-  --text-secondary: #c2c6d4;
-  --text-muted: #8b90a0;
+  --text-secondary: #cbd5e1;
+  --text-muted: #94a3b8;
   --accent-bg: #2563eb;
   --accent-fg: #ffffff;
   --accent-hover: #1d4ed8;
@@ -32,16 +32,16 @@ html[data-theme="obsidian"] {
   --status-danger: #f87171;
   --status-danger-soft: rgba(239, 68, 68, 0.13);
   --focus-ring: #60a5fa;
-  --ring-track: rgba(255, 255, 255, 0.14);
-  --ring-fill: #f8fafc;
-  --dot-empty: rgba(255, 255, 255, 0.09);
-  --dot-low: rgba(255, 255, 255, 0.28);
-  --dot-mid: rgba(255, 255, 255, 0.56);
-  --dot-high: #ffffff;
-  --bar-fill: rgba(255, 255, 255, 0.065);
-  --bar-divider: rgba(255, 255, 255, 0.16);
-  --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.04) inset;
-  --shadow-dock: 0 14px 36px rgba(0, 0, 0, 0.68);
+  --ring-track: rgba(148, 163, 184, 0.16);
+  --ring-fill: #3b82f6;
+  --dot-empty: rgba(148, 163, 184, 0.11);
+  --dot-low: rgba(96, 165, 250, 0.3);
+  --dot-mid: rgba(96, 165, 250, 0.62);
+  --dot-high: #60a5fa;
+  --bar-fill: rgba(96, 165, 250, 0.08);
+  --bar-divider: rgba(96, 165, 250, 0.22);
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.28);
+  --shadow-dock: 0 14px 36px rgba(0, 0, 0, 0.55);
   color-scheme: dark;
 }
 
@@ -124,41 +124,41 @@ html[data-theme="amoled"] {
 }
 
 html[data-theme="light"] {
-  --surface-bg: #f4f8ff;
+  --surface-bg: #f7f9fc;
   --surface-panel: #ffffff;
   --surface-panel-top: #ffffff;
-  --surface-elevated: #edf3fe;
-  --surface-hover: #e1ebfc;
-  --surface-dock: rgba(255, 255, 255, 0.97);
-  --border-subtle: #d7e2f4;
-  --border-strong: #94b1e0;
-  --divider-subtle: rgba(15, 42, 107, 0.08);
-  --text-primary: #0b1733;
-  --text-secondary: #334a75;
-  --text-muted: #475d87;
+  --surface-elevated: #f1f5f9;
+  --surface-hover: #e2e8f0;
+  --surface-dock: rgba(255, 255, 255, 0.94);
+  --border-subtle: #e2e8f0;
+  --border-strong: #cbd5e1;
+  --divider-subtle: rgba(15, 23, 42, 0.07);
+  --text-primary: #0f172a;
+  --text-secondary: #334155;
+  --text-muted: #64748b;
   --accent-bg: #2563eb;
   --accent-fg: #ffffff;
   --accent-hover: #1d4ed8;
-  --highlight: #0284c7;
-  --highlight-soft: rgba(2, 132, 199, 0.11);
-  --accent-soft: rgba(37, 99, 235, 0.1);
+  --highlight: #2563eb;
+  --highlight-soft: rgba(37, 99, 235, 0.09);
+  --accent-soft: rgba(37, 99, 235, 0.09);
   --status-ok: #15803d;
-  --status-ok-soft: rgba(21, 128, 61, 0.1);
+  --status-ok-soft: rgba(21, 128, 61, 0.09);
   --status-warn: #b45309;
-  --status-warn-soft: rgba(180, 83, 9, 0.1);
+  --status-warn-soft: rgba(180, 83, 9, 0.09);
   --status-danger: #dc2626;
-  --status-danger-soft: rgba(220, 38, 38, 0.1);
+  --status-danger-soft: rgba(220, 38, 38, 0.09);
   --focus-ring: #2563eb;
-  --ring-track: #e2eaf8;
-  --ring-fill: #0b1733;
-  --dot-empty: #e2eaf8;
+  --ring-track: #e2e8f0;
+  --ring-fill: #2563eb;
+  --dot-empty: #e2e8f0;
   --dot-low: #93c5fd;
   --dot-mid: #3b82f6;
-  --dot-high: #0b1733;
-  --bar-fill: rgba(37, 99, 235, 0.08);
-  --bar-divider: rgba(37, 99, 235, 0.22);
-  --shadow-card: 0 1px 2px rgba(11, 23, 51, 0.05);
-  --shadow-dock: 0 10px 28px rgba(11, 23, 51, 0.12);
+  --dot-high: #1d4ed8;
+  --bar-fill: rgba(37, 99, 235, 0.07);
+  --bar-divider: rgba(37, 99, 235, 0.2);
+  --shadow-card: 0 1px 3px rgba(15, 23, 42, 0.05);
+  --shadow-dock: 0 10px 28px rgba(15, 23, 42, 0.1);
   color-scheme: light;
 }
 
@@ -289,11 +289,12 @@ body {
    ===================================================================== */
 
 @layer components {
-/* Signature Clean Bento Card (Calm Flat Layered Surface, 16px Radius) */
+/* Signature Clean Bento Card (Pelajarin.ai-grade Flat Layered Surface, 16px Radius) */
 .bento-card {
   background-color: var(--surface-panel);
   border: 1px solid var(--border-subtle);
   border-radius: 16px;
+  box-shadow: var(--shadow-card);
   transition: border-color 150ms ease-out, background-color 150ms ease-out;
 }
 
@@ -979,11 +980,7 @@ html[data-theme="light"] .navy-hero-glow {
 
 .game-card-foil {
   position: relative;
-  background: linear-gradient(
-    180deg,
-    var(--surface-panel-top) 0%,
-    var(--surface-panel) 100%
-  );
+  background: var(--surface-panel);
   border: 1px solid var(--border-subtle);
   box-shadow: var(--shadow-card);
 }

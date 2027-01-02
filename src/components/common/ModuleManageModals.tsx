@@ -42,10 +42,10 @@ export function DeleteModuleConfirmModal({
         }}
         className="fixed inset-0 bg-black/70 backdrop-blur-[2px]"
       />
-      <div className="relative z-10 w-full max-w-md rounded-2xl border border-[#ef4444]/45 bg-[var(--surface-panel)] p-5 shadow-2xl space-y-4">
+      <div className="relative z-10 w-full max-w-md rounded-2xl border border-[var(--status-danger)]/45 bg-[var(--surface-panel)] p-5 shadow-2xl space-y-4">
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-start gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#ef4444]/40 bg-[#ef4444]/15 text-[#ef4444]">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--status-danger)]/40 bg-[var(--status-danger-soft)] text-[var(--status-danger)]">
               <AlertTriangle className="h-5 w-5" />
             </div>
             <div>
@@ -100,7 +100,7 @@ export function DeleteModuleConfirmModal({
             data-testid="confirm-delete-module-btn"
             disabled={deleting}
             onClick={() => void onConfirm(targetModule.id)}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-[#ef4444] bg-[#ef4444] px-4 py-2 text-xs font-bold text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--status-danger)] bg-[#ef4444] px-4 py-2 text-xs font-bold text-white transition-opacity hover:opacity-90 disabled:opacity-50"
           >
             {deleting ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />

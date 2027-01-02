@@ -15,6 +15,7 @@ import {
 import type { StepSolverResult } from "@/app/api/ai/solve-steps/route";
 import { RichContent } from "@/components/common/RichContent";
 import { playCorrect, playTick } from "@/lib/audio/soundEngine";
+import { markAiAssistanceUsed } from "@/lib/gamification/xpIntegrity";
 import { useSettingsStore } from "@/store/useSettingsStore";
 
 interface StepSolverModalProps {
@@ -81,6 +82,7 @@ export function StepSolverModal({
       }
       setSolution(data.solution);
       setEngineLabel(data.meta?.engineLabel ?? "Tutor AI");
+      markAiAssistanceUsed("step_solver");
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Gagal membedah soal saat ini."
@@ -97,9 +99,6 @@ export function StepSolverModal({
     playCorrect(stepIdx + 1);
     if (stepIdx + 1 >= solution.steps.length) {
       setCompleted(true);
-      const store = useSettingsStore.getState();
-      store.awardXp(20, "Selesai Bedah Soal Step-by-Step");
-      store.recordQuestProgress("session");
     } else {
       setStepIdx((i) => i + 1);
       setShowHint(false);
@@ -181,8 +180,8 @@ export function StepSolverModal({
               </div>
 
               {error && (
-                <div className="flex items-start gap-2 rounded-xl border border-[#ef4444]/50 bg-[#ef4444]/10 p-3 text-xs text-[var(--text-primary)]">
-                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#ef4444]" />
+                <div className="flex items-start gap-2 rounded-xl border border-[var(--status-danger)]/50 bg-[var(--status-danger-soft)] p-3 text-xs text-[var(--text-primary)]">
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--status-danger)]" />
                   <span>{error}</span>
                 </div>
               )}
@@ -208,11 +207,11 @@ export function StepSolverModal({
           ) : completed ? (
             <div
               data-testid="step-solver-complete"
-              className="space-y-4 rounded-2xl border border-[#22c55e]/50 bg-[#22c55e]/10 p-5 text-center"
+              className="space-y-4 rounded-2xl border border-[var(--status-ok)]/50 bg-[var(--status-ok-soft)] p-5 text-center"
             >
-              <CheckCircle2 className="mx-auto h-10 w-10 text-[#22c55e]" />
+              <CheckCircle2 className="mx-auto h-10 w-10 text-[var(--status-ok)]" />
               <div>
-                <div className="font-mono text-[10px] font-bold uppercase tracking-widest text-[#22c55e]">
+                <div className="font-mono text-[10px] font-bold uppercase tracking-widest text-[var(--status-ok)]">
                   Semua {solution.steps.length} Langkah Tuntas · +20 XP
                 </div>
                 <h3 className="mt-1 text-lg font-black text-[var(--text-primary)]">
@@ -265,7 +264,7 @@ export function StepSolverModal({
                         idx < stepIdx
                           ? "bg-[#22c55e]"
                           : idx === stepIdx
-                            ? "bg-[#38bdf8]"
+                            ? "bg-[var(--highlight)]"
                             : "bg-[var(--surface-elevated)]"
                       }`}
                     />
@@ -289,8 +288,8 @@ export function StepSolverModal({
                   {/* Collapsible Hint */}
                   <div>
                     {showHint ? (
-                      <div className="rounded-lg border border-[#f59e0b]/40 bg-[#f59e0b]/10 px-3 py-2 text-xs text-[var(--text-primary)]">
-                        <strong className="text-[#f59e0b]">Petunjuk: </strong>
+                      <div className="rounded-lg border border-[var(--status-warn)]/40 bg-[var(--status-warn-soft)] px-3 py-2 text-xs text-[var(--text-primary)]">
+                        <strong className="text-[var(--status-warn)]">Petunjuk: </strong>
                         {currentStep.hint}
                       </div>
                     ) : (
@@ -300,7 +299,7 @@ export function StepSolverModal({
                           playTick();
                           setShowHint(true);
                         }}
-                        className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#f59e0b] hover:underline"
+                        className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--status-warn)] hover:underline"
                       >
                         <Lightbulb className="h-3.5 w-3.5" />
                         <span>Butuh petunjuk langkah ini?</span>
@@ -336,14 +335,14 @@ export function StepSolverModal({
                       <span>Buka Pembahasan Langkah {currentStep.stepNumber}</span>
                     </button>
                   ) : (
-                    <div className="space-y-3 rounded-xl border border-[#22c55e]/45 bg-[#22c55e]/10 p-3.5">
-                      <div className="font-mono text-[10px] font-bold uppercase text-[#22c55e]">
+                    <div className="space-y-3 rounded-xl border border-[var(--status-ok)]/45 bg-[var(--status-ok-soft)] p-3.5">
+                      <div className="font-mono text-[10px] font-bold uppercase text-[var(--status-ok)]">
                         Penyelesaian Langkah {currentStep.stepNumber}
                       </div>
                       <div className="text-xs font-semibold leading-relaxed text-[var(--text-primary)]">
                         <RichContent content={currentStep.expectedSolution} />
                       </div>
-                      <div className="border-t border-[#22c55e]/25 pt-2 text-xs leading-relaxed text-[var(--text-secondary)]">
+                      <div className="border-t border-[var(--status-ok)]/25 pt-2 text-xs leading-relaxed text-[var(--text-secondary)]">
                         <RichContent content={currentStep.explanation} />
                       </div>
                       <button

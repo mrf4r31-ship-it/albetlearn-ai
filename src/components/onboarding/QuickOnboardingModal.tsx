@@ -187,7 +187,7 @@ export function QuickOnboardingModal() {
             type="button"
             onClick={markDone}
             aria-label="Tutup onboarding"
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] text-[var(--text-muted)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+            className="flex h-11 w-11 sm:h-9 sm:w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] text-[var(--text-muted)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
@@ -242,14 +242,11 @@ export function QuickOnboardingModal() {
           })}
         </div>
 
-        <div className="flex items-center justify-between border-t border-[var(--border-subtle)] pt-3.5">
-          <span className="text-[11px] text-[var(--text-muted)]">
-            Bisa diubah kapan saja di Pengaturan Studio.
-          </span>
+        <div className="flex items-center justify-end border-t border-[var(--border-subtle)] pt-3.5">
           <button
             type="button"
             onClick={markDone}
-            className="btn-secondary min-h-[38px] text-xs"
+            className="btn-secondary min-h-[42px] sm:min-h-[38px] text-xs"
           >
             Lewati
           </button>

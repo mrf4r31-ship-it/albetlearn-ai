@@ -14,6 +14,14 @@ import {
   getPlayerRankProgress,
   type RankTierId,
 } from "@/lib/gamification/ranks";
+import {
+  MAX_DAILY_RANK_XP,
+  MAX_SINGLE_XP_AWARD,
+  MIN_XP_PACE_MS,
+  computeXpIntegritySeal,
+  isUnderAiAssistCooldown,
+  wasAiAssistedSince,
+} from "@/lib/gamification/xpIntegrity";
 
 export type PresetId =
   | "mastery_penuh"
@@ -97,6 +105,12 @@ export interface DailyQuestsState {
   rewardClaimed: boolean;
 }
 
+export interface DailyXpLedger {
+  dateKey: string;
+  earned: number;
+  dedupeKeys: string[];
+}
+
 export interface GamificationState {
   xp: number;
   level: number;
@@ -105,8 +119,27 @@ export interface GamificationState {
   streakFreezes: number;
   earnedBadges: string[];
   dailyQuests: DailyQuestsState;
+  dailyXp?: DailyXpLedger;
+  xpSeal?: string;
   blitzBestScores?: Record<string, number>;
   blitzDailyXpRuns?: { dateKey: string; count: number };
+}
+
+export interface AwardXpOptions {
+  /** Timestamp (ms) when the question/card/session began — if AI was consulted since, XP is blocked (0 XP). */
+  startedAt?: number;
+  /** Explicit AI-assist taint flag — always blocks XP & Rank progression. */
+  aiAssisted?: boolean;
+  /** Per-day deduplication key to prevent farming the same card/question/chest repeatedly. */
+  dedupeKey?: string;
+  /** Allow non-assessment solo rewards (e.g. completed Pomodoro timer / Streak Chest) outside assessment AI-cooldown. */
+  bypassAiCooldown?: boolean;
+}
+
+export interface AwardXpOutcome {
+  awardedAmount: number;
+  leveledUp: boolean;
+  blockedReason?: "ai_assisted" | "daily_cap" | "duplicate" | "rate_limited";
 }
 
 export interface XpRewardEvent {
@@ -115,6 +148,8 @@ export interface XpRewardEvent {
   reason: string;
   leveledUp?: boolean;
   questReward?: boolean;
+  blockedByAi?: boolean;
+  blockedByCap?: boolean;
   rankedUpTo?: {
     fullLabel: string;
     tierId: RankTierId;
@@ -398,10 +433,12 @@ export interface SettingsStoreState extends SettingsConfig {
   updateCognitive: (patch: Partial<CognitiveSettings>) => void;
   updateSession: (patch: Partial<SessionSettings>) => void;
   updateAppearance: (patch: Partial<AppearanceSettings>) => void;
-  awardXp: (amount: number, reason: string, multiplier?: number) => {
-    awardedAmount: number;
-    leveledUp: boolean;
-  };
+  awardXp: (
+    amount: number,
+    reason: string,
+    multiplier?: number,
+    options?: AwardXpOptions
+  ) => AwardXpOutcome;
   recordQuestProgress: (
     kind: "card" | "quiz" | "session",
     delta?: number
@@ -418,6 +455,8 @@ export interface SettingsStoreState extends SettingsConfig {
 }
 
 export const SETTINGS_STORAGE_KEY = "albetlearn-settings-v1";
+
+const recentReasonAwardAt = new Map<string, number>();
 
 export const useSettingsStore = create<SettingsStoreState>()(
   persist(
@@ -483,13 +522,100 @@ export const useSettingsStore = create<SettingsStoreState>()(
           appearance: { ...state.appearance, ...patch },
         })),
 
-      awardXp: (amount, reason, multiplier = 1) => {
-        let outcome = { awardedAmount: 0, leveledUp: false };
+      awardXp: (amount, reason, multiplier = 1, options) => {
+        let outcome: AwardXpOutcome = { awardedAmount: 0, leveledUp: false };
+        const now = new Date();
+        const nowMs = now.getTime();
+
+        // STRICT INTEGRITY RULE 1: Zero XP / Zero Rank progression when AI helped!
+        const taintedByAi =
+          Boolean(options?.aiAssisted) ||
+          (typeof options?.startedAt === "number" &&
+            options.startedAt > 0 &&
+            wasAiAssistedSince(options.startedAt)) ||
+          (!options?.bypassAiCooldown && isUnderAiAssistCooldown(nowMs));
+
+        if (taintedByAi) {
+          outcome = {
+            awardedAmount: 0,
+            leveledUp: false,
+            blockedReason: "ai_assisted",
+          };
+          set({
+            lastXpEvent: {
+              id: nowMs + Math.floor(Math.random() * 1000),
+              amount: 0,
+              reason: "Dibantu AI · 0 XP (Rank hanya dari usaha mandiri)",
+              blockedByAi: true,
+            },
+          });
+          return outcome;
+        }
+
+        // STRICT INTEGRITY RULE 2: Anti-spam pace guard for identical unkeyed calls
+        if (!options?.dedupeKey) {
+          const prevAt = recentReasonAwardAt.get(reason) ?? 0;
+          if (nowMs - prevAt < MIN_XP_PACE_MS) {
+            return {
+              awardedAmount: 0,
+              leveledUp: false,
+              blockedReason: "rate_limited",
+            };
+          }
+          recentReasonAwardAt.set(reason, nowMs);
+        }
+
         set((state) => {
-          const safeMult = Math.max(1, Math.min(4, Math.round(multiplier)));
-          const safeAmount = Math.max(1, Math.round(amount * safeMult));
-          const now = new Date();
           const today = getLocalDateKey(now);
+          const prevLedger: DailyXpLedger =
+            state.gamification.dailyXp?.dateKey === today
+              ? {
+                  dateKey: today,
+                  earned: Math.max(0, state.gamification.dailyXp.earned || 0),
+                  dedupeKeys: Array.isArray(state.gamification.dailyXp.dedupeKeys)
+                    ? state.gamification.dailyXp.dedupeKeys
+                    : [],
+                }
+              : { dateKey: today, earned: 0, dedupeKeys: [] };
+
+          // STRICT INTEGRITY RULE 3: Per-item daily deduplication
+          if (
+            options?.dedupeKey &&
+            prevLedger.dedupeKeys.includes(options.dedupeKey)
+          ) {
+            outcome = {
+              awardedAmount: 0,
+              leveledUp: false,
+              blockedReason: "duplicate",
+            };
+            return state;
+          }
+
+          // STRICT INTEGRITY RULE 4: Hard per-event cap & strict daily XP ceiling
+          const remainingDaily = Math.max(0, MAX_DAILY_RANK_XP - prevLedger.earned);
+          if (remainingDaily <= 0) {
+            outcome = {
+              awardedAmount: 0,
+              leveledUp: false,
+              blockedReason: "daily_cap",
+            };
+            return {
+              lastXpEvent: {
+                id: nowMs + Math.floor(Math.random() * 1000),
+                amount: 0,
+                reason: `Batas XP Harian Tercapai (${MAX_DAILY_RANK_XP}/${MAX_DAILY_RANK_XP} XP)`,
+                blockedByCap: true,
+              },
+            };
+          }
+
+          const safeMult = Math.max(1, Math.min(3, Math.round(multiplier)));
+          const cappedSingle = Math.min(
+            MAX_SINGLE_XP_AWARD,
+            Math.max(1, Math.round(amount * safeMult))
+          );
+          const safeAmount = Math.min(cappedSingle, remainingDaily);
+
           const yesterday = getDateOffsetKey(1, now);
           const twoDaysAgo = getDateOffsetKey(2, now);
           const prevDate = state.gamification.lastStudyDate;
@@ -507,7 +633,6 @@ export const useSettingsStore = create<SettingsStoreState>()(
           } else if (prevDate === yesterday) {
             nextStreak = Math.max(1, state.gamification.streakDays) + 1;
           } else if (prevDate === twoDaysAgo && nextFreezes > 0) {
-            // Auto-consume 1 Streak Freeze to preserve streak across a 1-day gap
             nextFreezes -= 1;
             nextStreak = Math.max(1, state.gamification.streakDays) + 1;
           } else {
@@ -532,6 +657,15 @@ export const useSettingsStore = create<SettingsStoreState>()(
 
           outcome = { awardedAmount: safeAmount, leveledUp };
 
+          const nextDailyEarned = prevLedger.earned + safeAmount;
+          const nextLedger: DailyXpLedger = {
+            dateKey: today,
+            earned: nextDailyEarned,
+            dedupeKeys: options?.dedupeKey
+              ? [...prevLedger.dedupeKeys.slice(-240), options.dedupeKey]
+              : prevLedger.dedupeKeys,
+          };
+
           const activeQuests =
             state.gamification.dailyQuests?.dateKey === today
               ? state.gamification.dailyQuests
@@ -540,7 +674,7 @@ export const useSettingsStore = create<SettingsStoreState>()(
           const nextBadges = Array.from(
             new Set([
               ...(state.gamification.earnedBadges ?? []),
-              ...(safeMult >= 4 ? ["combo-4x"] : []),
+              ...(safeMult >= 3 ? ["combo-4x"] : []),
             ])
           );
 
@@ -554,9 +688,11 @@ export const useSettingsStore = create<SettingsStoreState>()(
               streakFreezes: nextFreezes,
               earnedBadges: nextBadges,
               dailyQuests: activeQuests,
+              dailyXp: nextLedger,
+              xpSeal: computeXpIntegritySeal(nextXp, nextDailyEarned),
             },
             lastXpEvent: {
-              id: now.getTime() + Math.floor(Math.random() * 1000),
+              id: nowMs + Math.floor(Math.random() * 1000),
               amount: safeAmount,
               reason:
                 safeMult > 1 ? `${reason} (${safeMult}× Combo)` : reason,
@@ -569,6 +705,10 @@ export const useSettingsStore = create<SettingsStoreState>()(
       },
 
       recordQuestProgress: (kind, delta = 1) => {
+        // Strict rule: AI-assisted actions do not progress Daily Quests or claim quest Rank XP
+        if (isUnderAiAssistCooldown()) {
+          return { allCompletedJustNow: false };
+        }
         let allCompletedJustNow = false;
         set((state) => {
           const now = new Date();
@@ -602,7 +742,18 @@ export const useSettingsStore = create<SettingsStoreState>()(
           if (allDone && !nextQuests.rewardClaimed) {
             allCompletedJustNow = true;
             nextQuests.rewardClaimed = true;
-            const bonusXp = 50;
+            const prevLedger: DailyXpLedger =
+              state.gamification.dailyXp?.dateKey === today
+                ? {
+                    dateKey: today,
+                    earned: Math.max(0, state.gamification.dailyXp.earned || 0),
+                    dedupeKeys: Array.isArray(state.gamification.dailyXp.dedupeKeys)
+                      ? state.gamification.dailyXp.dedupeKeys
+                      : [],
+                  }
+                : { dateKey: today, earned: 0, dedupeKeys: [] };
+            const remainingDaily = Math.max(0, MAX_DAILY_RANK_XP - prevLedger.earned);
+            const bonusXp = Math.min(50, remainingDaily);
             const prevRank = getPlayerRankProgress(state.gamification.xp);
             const nextXp = Math.max(0, state.gamification.xp) + bonusXp;
             const nextLevel = computeLevelFromXp(nextXp);
@@ -626,6 +777,7 @@ export const useSettingsStore = create<SettingsStoreState>()(
                 "quest-master",
               ])
             );
+            const nextDailyEarned = prevLedger.earned + bonusXp;
 
             return {
               gamification: {
@@ -635,6 +787,11 @@ export const useSettingsStore = create<SettingsStoreState>()(
                 streakFreezes: nextFreezes,
                 earnedBadges: nextBadges,
                 dailyQuests: nextQuests,
+                dailyXp: {
+                  ...prevLedger,
+                  earned: nextDailyEarned,
+                },
+                xpSeal: computeXpIntegritySeal(nextXp, nextDailyEarned),
               },
               lastXpEvent: {
                 id: now.getTime() + Math.floor(Math.random() * 1000) + 7,
@@ -769,13 +926,38 @@ export const useSettingsStore = create<SettingsStoreState>()(
               : legacyQuizCount ?? currentState.session.quizQuestionCount,
         };
 
+        const persistedXpRaw = Math.max(
+          0,
+          Math.floor(Number(persisted.gamification?.xp ?? currentState.gamification.xp) || 0)
+        );
+        const persistedDailyEarned = Math.max(
+          0,
+          Math.min(
+            MAX_DAILY_RANK_XP,
+            Math.floor(Number(persisted.gamification?.dailyXp?.earned ?? 0) || 0)
+          )
+        );
+        const persistedSeal = persisted.gamification?.xpSeal;
+        // Verify tamper-evident seal when present; if modified directly in storage, reject inflated XP
+        const sealValid =
+          !persistedSeal ||
+          persistedSeal === computeXpIntegritySeal(persistedXpRaw, persistedDailyEarned);
+        const verifiedXp = sealValid ? persistedXpRaw : currentState.gamification.xp;
+
         const mergedGamification: GamificationState = {
           ...currentState.gamification,
           ...(persisted.gamification ?? {}),
-          xp: Math.max(
-            0,
-            Number(persisted.gamification?.xp ?? currentState.gamification.xp) || 0
-          ),
+          xp: verifiedXp,
+          xpSeal: computeXpIntegritySeal(verifiedXp, persistedDailyEarned),
+          dailyXp: persisted.gamification?.dailyXp
+            ? {
+                dateKey: String(persisted.gamification.dailyXp.dateKey || ""),
+                earned: persistedDailyEarned,
+                dedupeKeys: Array.isArray(persisted.gamification.dailyXp.dedupeKeys)
+                  ? persisted.gamification.dailyXp.dedupeKeys.slice(-240)
+                  : [],
+              }
+            : undefined,
           streakDays: Math.max(
             0,
             Number(
@@ -807,9 +989,7 @@ export const useSettingsStore = create<SettingsStoreState>()(
             typeof persisted.gamification.blitzBestScores === "object"
               ? persisted.gamification.blitzBestScores
               : {},
-          level: computeLevelFromXp(
-            Number(persisted.gamification?.xp ?? currentState.gamification.xp) || 0
-          ),
+          level: computeLevelFromXp(verifiedXp),
         };
 
         return {

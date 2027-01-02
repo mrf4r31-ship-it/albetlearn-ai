@@ -106,6 +106,7 @@ import {
 } from "@/lib/companion/agentActions";
 import type { StepSolverResult } from "@/app/api/ai/solve-steps/route";
 import { playCorrect, playTick } from "@/lib/audio/soundEngine";
+import { markAiAssistanceUsed } from "@/lib/gamification/xpIntegrity";
 
 type StudioTab = "chat" | "tools" | "studio";
 type ExplainToolMode = "simpler" | "analogy" | "example";
@@ -220,7 +221,7 @@ export function MakimaAiStudio({
     sendChat,
   } = useCompanionStore();
 
-  const { extraction, awardXp } = useSettingsStore();
+  const { extraction } = useSettingsStore();
 
   const bondProgress = useMemo(() => getBondProgress(bondXp), [bondXp]);
 
@@ -766,8 +767,8 @@ export function MakimaAiStudio({
       }
       setSolverResult(data.solution);
       setSolverEngine(data.meta?.engineLabel ?? "AI Solver");
+      markAiAssistanceUsed("step_solver");
       playCorrect(2);
-      awardXp(10, "Bedah Soal Step-by-Step AI");
     } catch (err) {
       setSolverError(
         err instanceof Error ? err.message : "Gagal membedah soal."
@@ -821,7 +822,6 @@ export function MakimaAiStudio({
     });
     setSolverSavedOk(true);
     playCorrect(1);
-    awardXp(5, "Simpan Bedah Soal ke Flashcard");
     await onDataUpdated();
   };
 
@@ -854,6 +854,7 @@ export function MakimaAiStudio({
       }
       setExplainResult(data.explanation);
       setExplainEngine(data.meta?.engineLabel ?? "AI Explainer");
+      markAiAssistanceUsed("ai_explainer");
       playCorrect(1);
     } catch (err) {
       setExplainError(
@@ -902,7 +903,6 @@ export function MakimaAiStudio({
         updatedAt: nowMs,
       });
     });
-    awardXp(5, "Simpan Penjelasan AI ke Flashcard");
     setSavedFlashcardOk(true);
     await onDataUpdated();
   };
@@ -1046,7 +1046,7 @@ export function MakimaAiStudio({
               onClick={() => openPanelToTab("studio")}
               aria-label="Pengaturan suara dan gaya Makima"
               title="Pengaturan suara & gaya"
-              className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)]/90 text-[var(--text-secondary)] backdrop-blur-sm transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+              className="inline-flex h-11 w-11 sm:h-9 sm:w-9 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)]/90 text-[var(--text-secondary)] backdrop-blur-sm transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
             >
               <Sliders className="h-4 w-4" aria-hidden="true" />
             </button>
@@ -1083,7 +1083,7 @@ export function MakimaAiStudio({
                   return next;
                 });
               }}
-              className={`inline-flex h-9 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold backdrop-blur-sm transition-colors ${
+              className={`inline-flex h-11 sm:h-9 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold backdrop-blur-sm transition-colors ${
                 panelOpen
                   ? "border-[var(--accent-bg)] bg-[var(--accent-soft)] text-[var(--highlight)]"
                   : "border-[var(--border-subtle)] bg-[var(--surface-panel)]/90 text-[var(--text-primary)] hover:border-[var(--border-strong)]"
@@ -1414,7 +1414,7 @@ export function MakimaAiStudio({
               type="button"
               data-testid="ai-studio-voice-call-btn"
               onClick={handleToggleVoiceCall}
-              className={`inline-flex min-h-[42px] items-center gap-2 rounded-xl px-4 text-xs font-semibold transition-colors ${
+              className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl px-4 text-xs font-semibold transition-colors ${
                 voiceCallActive
                   ? "bg-[var(--status-danger)] text-white hover:brightness-110"
                   : "bg-[var(--accent-bg)] text-[var(--accent-fg)] hover:brightness-110"
@@ -1438,7 +1438,7 @@ export function MakimaAiStudio({
               onClick={handleToggleMic}
               aria-label={isListening ? "Hentikan mikrofon" : "Bicara sekali"}
               title={isListening ? "Hentikan mikrofon" : "Bicara singkat"}
-              className={`flex h-[42px] w-[42px] items-center justify-center rounded-xl border transition-colors ${
+              className={`flex h-11 w-11 items-center justify-center rounded-xl border transition-colors ${
                 isListening
                   ? "border-[var(--status-danger)] bg-[var(--status-danger-soft)] text-[var(--status-danger)]"
                   : "border-transparent bg-[var(--surface-elevated)] text-[var(--text-primary)] hover:border-[var(--border-strong)]"
@@ -1459,7 +1459,7 @@ export function MakimaAiStudio({
               }}
               aria-label={isMuted ? "Nyalakan suara" : "Bisukan suara"}
               title={isMuted ? "Nyalakan suara" : "Bisukan suara"}
-              className="flex h-[42px] w-[42px] items-center justify-center rounded-xl border border-transparent bg-[var(--surface-elevated)] text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)]"
+              className="flex h-11 w-11 items-center justify-center rounded-xl border border-transparent bg-[var(--surface-elevated)] text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)]"
             >
               {isMuted ? (
                 <VolumeX className="h-4 w-4 text-[var(--text-muted)]" aria-hidden="true" />
@@ -1480,7 +1480,7 @@ export function MakimaAiStudio({
                 });
               }}
               aria-label={panelOpen ? "Sembunyikan kolom chat" : "Buka kolom chat"}
-              className={`inline-flex h-[42px] items-center gap-1.5 rounded-xl border px-3.5 text-xs font-semibold transition-colors ${
+              className={`inline-flex h-11 items-center gap-1.5 rounded-xl border px-3.5 text-xs font-semibold transition-colors ${
                 panelOpen
                   ? "border-[var(--accent-bg)] bg-[var(--accent-soft)] text-[var(--highlight)]"
                   : "border-transparent bg-[var(--surface-elevated)] text-[var(--text-primary)] hover:border-[var(--border-strong)]"
@@ -1543,7 +1543,7 @@ export function MakimaAiStudio({
               }}
               aria-label="Sembunyikan kolom chat"
               title="Sembunyikan kolom chat"
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+              className="flex h-11 w-11 sm:h-9 sm:w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
             >
               <X className="h-4 w-4" aria-hidden="true" />
             </button>
@@ -1570,8 +1570,8 @@ export function MakimaAiStudio({
               }`}
             >
               {isDraggingFile && (
-                <div className="pointer-events-none absolute inset-3 z-20 flex flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-[#38BDF8] bg-[#060D1F]/90 text-center backdrop-blur-sm">
-                  <Paperclip className="h-6 w-6 text-[#38BDF8]" />
+                <div className="pointer-events-none absolute inset-3 z-20 flex flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-[var(--highlight)] bg-[var(--surface-panel)]/95 text-center backdrop-blur-sm">
+                  <Paperclip className="h-6 w-6 text-[var(--highlight)]" />
                   <p className="text-xs font-extrabold text-white">
                     Lepaskan file PDF, PPTX, DOCX, atau Foto di sini
                   </p>
@@ -1593,8 +1593,8 @@ export function MakimaAiStudio({
                         key={tab.id}
                         className={`inline-flex max-w-[175px] shrink-0 items-center gap-1 rounded-xl border px-2.5 py-1 text-[11px] font-bold transition-colors ${
                           isActive
-                            ? "border-[#38BDF8] bg-[#2563EB]/25 text-[var(--text-primary)]"
-                            : "border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--text-secondary)] hover:border-[#38BDF8]/50 hover:text-[var(--text-primary)]"
+                            ? "border-[var(--highlight)] bg-[var(--accent-soft)] text-[var(--text-primary)]"
+                            : "border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--text-secondary)] hover:border-[var(--highlight)]/50 hover:text-[var(--text-primary)]"
                         }`}
                       >
                         <button
@@ -1641,7 +1641,7 @@ export function MakimaAiStudio({
                       createChatTab();
                     }}
                     title="Buka tab obrolan baru tanpa menghapus obrolan lama"
-                    className="inline-flex items-center gap-1 rounded-xl border border-[#38BDF8]/45 bg-[#2563EB]/18 px-2.5 py-1 text-[11px] font-bold text-[#38BDF8] transition-colors hover:bg-[#2563EB]/30"
+                    className="inline-flex items-center gap-1 rounded-xl border border-[var(--highlight)]/45 bg-[var(--accent-soft)] px-2.5 py-1 text-[11px] font-bold text-[var(--highlight)] transition-colors hover:bg-[var(--accent-soft)]"
                   >
                     <Plus className="h-3 w-3" />
                     <span>Tab Baru</span>
@@ -1674,7 +1674,7 @@ export function MakimaAiStudio({
                             : isTranscribing || isThinking
                             ? "animate-pulse bg-amber-400"
                             : isSpeaking || isAudioPlaying
-                            ? "animate-pulse bg-[#38BDF8]"
+                            ? "animate-pulse bg-[var(--highlight)]"
                             : "bg-amber-400"
                         }`}
                       />
@@ -1725,7 +1725,7 @@ export function MakimaAiStudio({
                         <button
                           type="button"
                           onClick={handleBargeIn}
-                          className="rounded-lg border border-[#38BDF8]/50 bg-[var(--surface-panel)] px-2.5 py-1 text-[11px] font-bold text-[#38BDF8]"
+                          className="rounded-lg border border-[var(--highlight)]/50 bg-[var(--surface-panel)] px-2.5 py-1 text-[11px] font-bold text-[var(--highlight)]"
                         >
                           Potong &amp; Bicara
                         </button>
@@ -1836,7 +1836,7 @@ export function MakimaAiStudio({
                             className={`min-w-0 max-w-[92%] rounded-2xl px-4 py-2.5 text-xs sm:text-sm leading-relaxed ${
                               m.role === "user"
                                 ? "bg-[var(--accent-bg)] text-[var(--accent-fg)] font-medium"
-                                : "border border-[#38BDF8]/30 bg-[var(--surface-bg)] text-[var(--text-primary)]"
+                                : "border border-[var(--highlight)]/30 bg-[var(--surface-bg)] text-[var(--text-primary)]"
                             }`}
                           >
                             {m.role === "assistant" ? (
@@ -1848,7 +1848,7 @@ export function MakimaAiStudio({
                                       className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[10px] font-extrabold uppercase tracking-wider ${
                                         m.teacherMode
                                           ? "border-emerald-400/45 bg-emerald-500/15 text-emerald-300"
-                                          : "border-[#38BDF8]/40 bg-[#2563EB]/20 text-[#38BDF8]"
+                                          : "border-[var(--highlight)]/40 bg-[var(--accent-soft)] text-[var(--highlight)]"
                                       }`}
                                     >
                                       {m.teacherMode ? (
@@ -1929,7 +1929,7 @@ export function MakimaAiStudio({
                                           onClick={() =>
                                             handleSendStudioMessage(fp)
                                           }
-                                          className="rounded-lg border border-[var(--border-strong)] bg-[var(--surface-panel)] px-2.5 py-1 text-[10px] font-bold text-[var(--highlight)] hover:border-[#38BDF8]"
+                                          className="rounded-lg border border-[var(--border-strong)] bg-[var(--surface-panel)] px-2.5 py-1 text-[10px] font-bold text-[var(--highlight)] hover:border-[var(--highlight)]"
                                         >
                                           {fp}
                                         </button>
@@ -1956,7 +1956,7 @@ export function MakimaAiStudio({
                                         );
                                       }
                                     }}
-                                    className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2 py-0.5 text-[10px] font-bold text-[var(--highlight)] hover:border-[#38BDF8]"
+                                    className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2 py-0.5 text-[10px] font-bold text-[var(--highlight)] hover:border-[var(--highlight)]"
                                   >
                                     <Volume2 className="h-3 w-3" />
                                     <span>
@@ -1990,8 +1990,8 @@ export function MakimaAiStudio({
                       );
                     })}
                     {isThinking && (
-                      <div className="inline-flex items-center gap-2 rounded-xl border border-[#38BDF8]/30 bg-[var(--surface-bg)] px-3.5 py-2 text-xs italic text-[var(--text-secondary)]">
-                        <Loader2 className="h-3.5 w-3.5 animate-spin text-[#38BDF8]" />
+                      <div className="inline-flex items-center gap-2 rounded-xl border border-[var(--highlight)]/30 bg-[var(--surface-bg)] px-3.5 py-2 text-xs italic text-[var(--text-secondary)]">
+                        <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--highlight)]" />
                         <span>{MAKIMA_NAME} sedang memikirkan jawaban untukmu…</span>
                       </div>
                     )}
@@ -2008,7 +2008,7 @@ export function MakimaAiStudio({
                       key={chip}
                       type="button"
                       onClick={() => handleSendStudioMessage(chip)}
-                      className="shrink-0 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2.5 py-1 text-[11px] font-semibold text-[var(--highlight)] hover:border-[#38BDF8]"
+                      className="shrink-0 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2.5 py-1 text-[11px] font-semibold text-[var(--highlight)] hover:border-[var(--highlight)]"
                     >
                       {chip}
                     </button>
@@ -2056,7 +2056,7 @@ export function MakimaAiStudio({
                     className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-0.5 text-[10px] font-extrabold transition-colors ${
                       teacherMode
                         ? "border-emerald-400/70 bg-emerald-500/20 text-emerald-300"
-                        : "border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--text-secondary)] hover:border-[#38BDF8]"
+                        : "border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--text-secondary)] hover:border-[var(--highlight)]"
                     }`}
                   >
                     <GraduationCap className="h-3 w-3" />
@@ -2085,8 +2085,8 @@ export function MakimaAiStudio({
                         }}
                         className={`rounded-lg border px-2 py-0.5 text-[10px] font-bold transition-colors ${
                           active
-                            ? "border-[#38BDF8] bg-[#2563EB] text-white"
-                            : "border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--text-secondary)] hover:border-[#38BDF8]/60 hover:text-[var(--text-primary)]"
+                            ? "border-[var(--highlight)] bg-[var(--accent-bg)] text-white"
+                            : "border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--text-secondary)] hover:border-[var(--highlight)]/60 hover:text-[var(--text-primary)]"
                         }`}
                       >
                         {opt.label}
@@ -2125,7 +2125,7 @@ export function MakimaAiStudio({
               {(pendingAttachment || attachmentLoadingMsg || attachmentError) && (
                 <div className="border-t border-[var(--border-subtle)] bg-[var(--surface-bg)]/95 px-3 py-2 space-y-1.5">
                   {attachmentLoadingMsg && (
-                    <div className="inline-flex items-center gap-2 text-[11px] font-semibold text-[#38BDF8]">
+                    <div className="inline-flex items-center gap-2 text-[11px] font-semibold text-[var(--highlight)]">
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
                       <span>{attachmentLoadingMsg}</span>
                     </div>
@@ -2146,7 +2146,7 @@ export function MakimaAiStudio({
                     <div className="space-y-1.5">
                       <div
                         data-testid="studio-chat-attachment-chip"
-                        className="flex items-center justify-between gap-2 rounded-xl border border-[#38BDF8]/40 bg-[#132347]/70 px-2.5 py-1.5"
+                        className="flex items-center justify-between gap-2 rounded-xl border border-[var(--highlight)]/40 bg-[var(--surface-elevated)] px-2.5 py-1.5"
                       >
                         <div className="flex min-w-0 items-center gap-2">
                           {pendingAttachment.previewImageUrl ? (
@@ -2154,10 +2154,10 @@ export function MakimaAiStudio({
                             <img
                               src={pendingAttachment.previewImageUrl}
                               alt={pendingAttachment.name}
-                              className="h-8 w-8 shrink-0 rounded-lg object-cover border border-[#38BDF8]/30"
+                              className="h-8 w-8 shrink-0 rounded-lg object-cover border border-[var(--highlight)]/30"
                             />
                           ) : (
-                            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#2563EB]/25 text-[#38BDF8]">
+                            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--accent-soft)] text-[var(--highlight)]">
                               <FileText className="h-4 w-4" />
                             </div>
                           )}
@@ -2220,7 +2220,7 @@ export function MakimaAiStudio({
                               setAgentBannerNotice(receipt.detail);
                               window.setTimeout(() => setAgentBannerNotice(null), 4500);
                             }}
-                            className="rounded-lg border border-[#38BDF8]/45 bg-[#2563EB]/20 px-2 py-1 text-[10px] font-bold text-[#38BDF8] hover:bg-[#2563EB]/30 disabled:opacity-40"
+                            className="rounded-lg border border-[var(--highlight)]/45 bg-[var(--accent-soft)] px-2 py-1 text-[10px] font-bold text-[var(--highlight)] hover:bg-[var(--accent-soft)] disabled:opacity-40"
                           >
                             + Jadikan Modul Belajar
                           </button>
@@ -2257,10 +2257,10 @@ export function MakimaAiStudio({
                   onClick={() => chatFileInputRef.current?.click()}
                   aria-label="Unggah file materi (PDF, DOCX, PPTX, Foto)"
                   title="Unggah PDF, PPTX, DOCX, TXT, atau Foto materi untuk dibahas Makima"
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--border-strong)] bg-[var(--surface-panel)] text-[var(--text-secondary)] transition-colors hover:border-[#38BDF8] hover:text-[#38BDF8] disabled:opacity-40"
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--border-strong)] bg-[var(--surface-panel)] text-[var(--text-secondary)] transition-colors hover:border-[var(--highlight)] hover:text-[var(--highlight)] disabled:opacity-40"
                 >
                   {attachmentLoadingMsg ? (
-                    <Loader2 className="h-4 w-4 animate-spin text-[#38BDF8]" />
+                    <Loader2 className="h-4 w-4 animate-spin text-[var(--highlight)]" />
                   ) : (
                     <Paperclip className="h-4 w-4" />
                   )}
@@ -2272,7 +2272,7 @@ export function MakimaAiStudio({
                   className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border transition-colors ${
                     isListening
                       ? "animate-pulse border-rose-500 bg-rose-500/20 text-rose-400"
-                      : "border-[var(--border-strong)] bg-[var(--surface-panel)] text-[var(--text-secondary)] hover:border-[#38BDF8] hover:text-[#38BDF8]"
+                      : "border-[var(--border-strong)] bg-[var(--surface-panel)] text-[var(--text-secondary)] hover:border-[var(--highlight)] hover:text-[var(--highlight)]"
                   }`}
                 >
                   {isListening ? (
@@ -2302,7 +2302,7 @@ export function MakimaAiStudio({
                       : `Tanyakan materi atau ngobrol langsung dengan ${MAKIMA_NAME}…`
                   }
                   aria-label="Kirim pesan di Makima AI Studio"
-                  className="min-w-0 flex-1 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-panel)] px-3.5 py-2.5 text-xs sm:text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[#38BDF8] focus:outline-none"
+                  className="min-w-0 flex-1 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-panel)] px-3.5 py-2.5 text-xs sm:text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--highlight)] focus:outline-none"
                 />
                 <button
                   type="submit"
@@ -2361,7 +2361,7 @@ export function MakimaAiStudio({
                     value={solverProblem}
                     onChange={(e) => setSolverProblem(e.target.value)}
                     placeholder="Tempel soal hitungan, algoritma, atau kasus konseptual yang ingin dibedah langkah demi langkah…"
-                    className="w-full resize-y rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-3 text-xs leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[#38BDF8] focus:outline-none"
+                    className="w-full resize-y rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-3 text-xs leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--highlight)] focus:outline-none"
                   />
                   {solverError && (
                     <p className="text-xs text-rose-400">{solverError}</p>
@@ -2383,7 +2383,7 @@ export function MakimaAiStudio({
                 {solverResult && (
                   <div className="space-y-2.5 border-t border-[var(--border-subtle)] pt-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="font-mono text-[10px] font-bold text-[#22c55e]">
+                      <span className="font-mono text-[10px] font-bold text-[var(--status-ok)]">
                         {solverEngine ?? "AI Solver"}
                       </span>
                       <button
@@ -2395,7 +2395,7 @@ export function MakimaAiStudio({
                             { priority: "critical" }
                           )
                         }
-                        className="inline-flex items-center gap-1 rounded-lg border border-[#38BDF8]/40 bg-[var(--surface-panel)] px-2.5 py-1 text-[10px] font-bold text-[#38BDF8]"
+                        className="inline-flex items-center gap-1 rounded-lg border border-[var(--highlight)]/40 bg-[var(--surface-panel)] px-2.5 py-1 text-[10px] font-bold text-[var(--highlight)]"
                       >
                         <Volume2 className="h-3 w-3" />
                         <span>Bacakan Intinya oleh {MAKIMA_NAME}</span>
@@ -2450,12 +2450,12 @@ export function MakimaAiStudio({
                                     }))
                                   }
                                   placeholder="Tulis percobaan langkahmu di sini sebelum buka solusi..."
-                                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[#38BDF8] focus:outline-none"
+                                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--highlight)] focus:outline-none"
                                 />
                               </div>
                             )}
                             {open && (
-                              <div className="mt-2 rounded-lg border border-[#38BDF8]/30 bg-[var(--surface-bg)] p-2.5 text-xs space-y-1">
+                              <div className="mt-2 rounded-lg border border-[var(--highlight)]/30 bg-[var(--surface-bg)] p-2.5 text-xs space-y-1">
                                 <RichContent content={st.expectedSolution} />
                                 <p className="text-[11px] text-[var(--text-muted)]">
                                   {st.explanation}
@@ -2535,7 +2535,7 @@ export function MakimaAiStudio({
                     value={explainText}
                     onChange={(e) => setExplainText(e.target.value)}
                     placeholder="Tempel istilah, paragraf sulit, atau rumus yang ingin disederhanakan oleh AI…"
-                    className="w-full resize-y rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-3 text-xs leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[#38BDF8] focus:outline-none"
+                    className="w-full resize-y rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-3 text-xs leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--highlight)] focus:outline-none"
                   />
                   {explainError && (
                     <p className="text-xs text-rose-400">{explainError}</p>
@@ -2570,7 +2570,7 @@ export function MakimaAiStudio({
                               { priority: "critical" }
                             )
                           }
-                          className="inline-flex items-center gap-1 rounded-lg border border-[#38BDF8]/40 bg-[var(--surface-panel)] px-2.5 py-1 text-[10px] font-bold text-[#38BDF8]"
+                          className="inline-flex items-center gap-1 rounded-lg border border-[var(--highlight)]/40 bg-[var(--surface-panel)] px-2.5 py-1 text-[10px] font-bold text-[var(--highlight)]"
                         >
                           <Volume2 className="h-3 w-3" />
                           <span>Bacakan</span>
@@ -2597,7 +2597,7 @@ export function MakimaAiStudio({
                         )}
                       </div>
                     </div>
-                    <div className="rounded-xl border border-[#38BDF8]/35 bg-[var(--surface-panel)] px-3 py-2 text-xs font-semibold text-[var(--text-primary)]">
+                    <div className="rounded-xl border border-[var(--highlight)]/35 bg-[var(--surface-panel)] px-3 py-2 text-xs font-semibold text-[var(--text-primary)]">
                       Inti: {explainResult.keyTakeaway}
                     </div>
                     <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-3 text-xs">
@@ -2636,7 +2636,7 @@ export function MakimaAiStudio({
                             className={`rounded-md border px-2 py-0.5 font-mono text-[10px] font-bold ${
                               isVoiceMuted
                                 ? "border-amber-400/40 bg-amber-500/15 text-amber-300"
-                                : "border-[#38BDF8]/35 bg-[#132347] text-[#38BDF8]"
+                                : "border-[var(--highlight)]/35 bg-[var(--surface-elevated)] text-[var(--highlight)]"
                             }`}
                           >
                             {isVoiceMuted ? "Bisu" : activeOption.label}
@@ -2662,7 +2662,7 @@ export function MakimaAiStudio({
                           isAudioPlaying
                             ? "bg-rose-500 text-white hover:bg-rose-600"
                             : isSpeaking
-                            ? "border border-[#38BDF8]/50 bg-[#132347] text-[#38BDF8] hover:bg-[#1A2F5E]"
+                            ? "border border-[var(--highlight)]/50 bg-[var(--surface-elevated)] text-[var(--highlight)] hover:bg-[var(--surface-hover)]"
                             : "game-btn-primary"
                         }`}
                       >
@@ -2705,7 +2705,7 @@ export function MakimaAiStudio({
                           <span className="text-[var(--text-muted)]">
                             Audio Terakhir Diputar
                           </span>
-                          <span className="font-mono font-semibold text-[#38BDF8]">
+                          <span className="font-mono font-semibold text-[var(--highlight)]">
                             {lastActiveTtsProvider}
                           </span>
                         </div>
@@ -2764,7 +2764,7 @@ export function MakimaAiStudio({
                                 <span
                                   className={`shrink-0 rounded-md px-1.5 py-0.5 font-mono text-[9px] font-bold ${
                                     active && !isVoiceMuted
-                                      ? "bg-[#38BDF8]/20 text-[#38BDF8]"
+                                      ? "bg-[var(--highlight-soft)] text-[var(--highlight)]"
                                       : "bg-white/[0.05] text-[var(--text-muted)]"
                                   }`}
                                 >
@@ -2781,9 +2781,9 @@ export function MakimaAiStudio({
 
                       {/* Info Jelas Saat Memilih Gemini TTS Agar Tidak Bingung / Terasa Aneh */}
                       {!isVoiceMuted && activeProfile === "gemini_leda" && (
-                        <div className="rounded-xl border border-[#38BDF8]/35 bg-[#132347]/60 px-3 py-2.5 text-[11px] leading-relaxed text-slate-200 space-y-1.5">
+                        <div className="rounded-xl border border-[var(--highlight)]/35 bg-[var(--surface-elevated)] px-3 py-2.5 text-[11px] leading-relaxed text-slate-200 space-y-1.5">
                           <div>
-                            <strong className="text-[#38BDF8]">
+                            <strong className="text-[var(--highlight)]">
                               Info Mode Gemini TTS (Leda):
                             </strong>{" "}
                             Suara diproses studio AI Google (lebih ekspresif, jeda awal 1–3 detik, memakai kuota API Gemini). Jika kuota Gemini penuh/sibuk, suara otomatis beralih ke cadangan wanita{" "}
@@ -2827,7 +2827,7 @@ export function MakimaAiStudio({
                             id="studio-browser-voice-select"
                             value={browserVoiceUri}
                             onChange={(e) => setBrowserVoiceUri(e.target.value)}
-                            className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--surface-bg)] px-2.5 py-1.5 text-xs font-semibold text-[var(--text-primary)] focus:border-[#38BDF8] focus:outline-none"
+                            className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--surface-bg)] px-2.5 py-1.5 text-xs font-semibold text-[var(--text-primary)] focus:border-[var(--highlight)] focus:outline-none"
                           >
                             <option value="">Otomatis (Wanita Indonesia)</option>
                             {browserVoices.map((v) => (
@@ -2887,7 +2887,7 @@ export function MakimaAiStudio({
                                   {opt.label}
                                 </span>
                                 {active && (
-                                  <Check className="h-3.5 w-3.5 shrink-0 text-[#38BDF8]" />
+                                  <Check className="h-3.5 w-3.5 shrink-0 text-[var(--highlight)]" />
                                 )}
                               </div>
                               <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">

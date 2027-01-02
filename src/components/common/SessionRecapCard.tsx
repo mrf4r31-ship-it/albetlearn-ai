@@ -65,17 +65,17 @@ export function SessionRecapCard({
       }
       animate={{ opacity: 1, y: 0, scale: 1 }}
       transition={{ duration: appearance.reducedMotion ? 0 : 0.25 }}
-      className="game-hud-card rounded-2xl border-2 border-[#38BDF8]/50 bg-[var(--surface-panel)] p-5 sm:p-6 space-y-5"
+      className="game-hud-card rounded-2xl border-2 border-[var(--highlight)]/50 bg-[var(--surface-panel)] p-5 sm:p-6 space-y-5"
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center gap-1.5 rounded-md border border-[#38BDF8]/40 bg-[var(--accent-soft)] px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wider text-[var(--highlight)]">
+            <span className="inline-flex items-center gap-1.5 rounded-md border border-[var(--highlight)]/40 bg-[var(--accent-soft)] px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wider text-[var(--highlight)]">
               <CheckCircle2 className="h-3 w-3" />
               <span>{badgeLabel}</span>
             </span>
             {isNewPersonalBest && (
-              <span className="inline-flex items-center gap-1 rounded-md border border-[#f59e0b]/50 bg-[#f59e0b]/15 px-2.5 py-0.5 font-mono text-[10px] font-extrabold uppercase text-[#f59e0b]">
+              <span className="inline-flex items-center gap-1 rounded-md border border-[var(--status-warn)]/50 bg-[var(--status-warn-soft)] px-2.5 py-0.5 font-mono text-[10px] font-extrabold uppercase text-[var(--status-warn)]">
                 <Trophy className="h-3 w-3" />
                 <span>Rekor Pribadi Baru!</span>
               </span>
@@ -90,7 +90,7 @@ export function SessionRecapCard({
         </div>
 
         {scoreDisplay && (
-          <div className="rounded-2xl border border-[#38BDF8]/40 bg-[var(--surface-bg)] px-4 py-2.5 text-right">
+          <div className="rounded-2xl border border-[var(--highlight)]/40 bg-[var(--surface-bg)] px-4 py-2.5 text-right">
             <div className="font-mono text-[10px] font-bold uppercase tracking-widest text-[var(--text-muted)]">
               Skor Sesi
             </div>
@@ -110,10 +110,10 @@ export function SessionRecapCard({
       <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
         <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-3.5 py-3">
           <div className="inline-flex items-center gap-1 font-mono text-[10px] uppercase text-[var(--text-muted)]">
-            <Sparkles className="h-3 w-3 text-[#22c55e]" />
+            <Sparkles className="h-3 w-3 text-[var(--status-ok)]" />
             <span>XP Sesi</span>
           </div>
-          <div className="mt-1 font-mono text-lg font-black text-[#22c55e]">
+          <div className="mt-1 font-mono text-lg font-black text-[var(--status-ok)]">
             +{xpEarned}
           </div>
         </div>
@@ -130,7 +130,7 @@ export function SessionRecapCard({
 
         <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-3.5 py-3">
           <div className="inline-flex items-center gap-1 font-mono text-[10px] uppercase text-[var(--text-muted)]">
-            <Flame className="h-3 w-3 text-[#f59e0b]" />
+            <Flame className="h-3 w-3 text-[var(--status-warn)]" />
             <span>Rekor Combo</span>
           </div>
           <div className="mt-1 font-mono text-lg font-black text-[var(--text-primary)]">
@@ -140,7 +140,7 @@ export function SessionRecapCard({
 
         <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-3.5 py-3">
           <div className="inline-flex items-center gap-1 font-mono text-[10px] uppercase text-[var(--text-muted)]">
-            <Zap className="h-3 w-3 text-[#38bdf8]" />
+            <Zap className="h-3 w-3 text-[var(--highlight)]" />
             <span>Misi Harian</span>
           </div>
           <div className="mt-1 font-mono text-lg font-black text-[var(--highlight)]">

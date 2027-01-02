@@ -19,6 +19,7 @@ import {
 import { db, type QuizItem, type StudyModule } from "@/lib/db/dexie";
 import { syncModuleMasteryGating, updateBktMastery } from "@/lib/cognitive/bkt";
 import { propagateFireCredit } from "@/lib/cognitive/fire";
+import { emitLearningDataChanged } from "@/lib/cognitive/learningEngine";
 import { RichContent } from "@/components/common/RichContent";
 import { useSettingsStore } from "@/store/useSettingsStore";
 import { useCompanionStore } from "@/store/useCompanionStore";
@@ -232,14 +233,19 @@ export function CbtTryoutModal({
           masteryGating: cognitive.masteryGating,
           bktThreshold: cognitive.bktThreshold,
         });
+        emitLearningDataChanged(modId, "quiz");
       }
 
       const pct =
         questions.length > 0
           ? Math.round((correctTotal / questions.length) * 100)
           : 0;
-      const xpReward = pct >= 70 ? 60 : 35;
-      awardXp(xpReward, `Tryout CBT (${pct}%)`, 1);
+      if (pct >= 60) {
+        const xpReward = pct >= 70 ? 60 : 35;
+        awardXp(xpReward, `Tryout CBT (${pct}%)`, 1, {
+          dedupeKey: `cbt_${questions[0]?.id ?? "session"}_${pct}`,
+        });
+      }
       recordQuestProgress("quiz", Math.min(5, questions.length));
       recordQuestProgress("session", 1);
 

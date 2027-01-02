@@ -39,10 +39,12 @@ import {
 } from "@/lib/companion/agentActions";
 import {
   detectBadBehaviorTease,
+  detectCheatAttempt,
   inferHumanEmotionCue,
   stripControlDirectivesFromReply,
   type CheatDetectionResult,
 } from "@/lib/companion/integrityGuard";
+import { markAiAssistanceUsed } from "@/lib/gamification/xpIntegrity";
 import { captureLiveScreenContext } from "@/lib/companion/screenContext";
 import {
   ANIME_CUTE_PROSODY,
@@ -4312,6 +4314,7 @@ export const useCompanionStore = create<CompanionStoreState>()(
         },
 
         sendChat: async (userText, context = {}, options = {}) => {
+          markAiAssistanceUsed("makima_chat");
           const attachment = options.attachment;
           const trimmed =
             userText.trim() ||
@@ -4319,6 +4322,45 @@ export const useCompanionStore = create<CompanionStoreState>()(
               ? `Tolong jelaskan isi materi dari file "${attachment.name}" secara runtut seperti guru profesional.`
               : "");
           if (!trimmed) return;
+
+          const cheatHit = detectCheatAttempt(trimmed, {
+            activeMode: context.activeMode,
+            visibleHeading: context.screenSnapshot?.visibleHeading,
+            visibleExcerpt: context.screenSnapshot?.visibleExcerpt,
+          });
+          if (cheatHit) {
+            const nowMs = Date.now();
+            set((state) => ({
+              lastCheatAlert: { ...cheatHit, detectedAt: nowMs },
+              isThinking: false,
+              emotion: "angry",
+              visualPoseOverride: "annoyed",
+              pose: "pout",
+              gesture: "pout_shake",
+              speechTone: "stern",
+              currentBubble: cheatHit.makimaRefusal,
+              messages: [
+                ...state.messages.slice(-40),
+                {
+                  id: `u_${nowMs}`,
+                  role: "user",
+                  content: trimmed,
+                  createdAt: nowMs,
+                },
+                {
+                  id: `a_${nowMs + 1}`,
+                  role: "assistant",
+                  content: cheatHit.makimaRefusal,
+                  createdAt: nowMs + 1,
+                  speechTone: "stern",
+                },
+              ],
+            }));
+            void get().speakText(cheatHit.makimaRefusal, "stern", {
+              priority: "critical",
+            });
+            return;
+          }
           if (get().isThinking) {
             if (!options.voiceCall) return;
             // In live 2-way voice call, a new spoken turn preempts any stalled/in-flight turn cleanly!

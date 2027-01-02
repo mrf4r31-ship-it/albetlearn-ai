@@ -29,6 +29,11 @@ import { ModeIcon } from "@/components/shell/ModeIcon";
 import { ModuleReadinessBar } from "@/components/common/ModuleReadinessBar";
 import { useSettingsStore } from "@/store/useSettingsStore";
 import { playTick } from "@/lib/audio/soundEngine";
+import {
+  LEARNING_UPDATED_EVENT,
+  computeSmartModuleNextAction,
+  type SmartModuleNextAction,
+} from "@/lib/cognitive/learningEngine";
 
 function ModeViewSkeleton() {
   return (
@@ -152,6 +157,7 @@ export function ModeWorkspace({
   const [summaryOpen, setSummaryOpen] = useState(false);
   const [moreModesOpen, setMoreModesOpen] = useState(false);
   const [moduleNodes, setModuleNodes] = useState<ConceptNode[]>([]);
+  const [smartNext, setSmartNext] = useState<SmartModuleNextAction | null>(null);
   const [activeNodeTitle, setActiveNodeTitle] = useState<string | null>(null);
   const [guidedJumpNodeId, setGuidedJumpNodeId] = useState<string | null>(null);
   const moreMenuRef = useRef<HTMLDivElement>(null);
@@ -188,6 +194,31 @@ export function ModeWorkspace({
   } | null>(null);
 
   const activeModuleId = activeModule?.id ?? null;
+
+  // Live Cognitive Next-Step Engine: refreshes on module/mode change & live learning events
+  useEffect(() => {
+    if (!activeModuleId || !activeMode) return;
+    let active = true;
+    const refreshNext = () => {
+      void computeSmartModuleNextAction(activeModuleId, activeMode)
+        .then((res) => {
+          if (active) setSmartNext(res);
+        })
+        .catch(() => {});
+    };
+    refreshNext();
+    const onLearningUpdated = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ moduleId?: string }>).detail;
+      if (!detail?.moduleId || detail.moduleId === activeModuleId) {
+        refreshNext();
+      }
+    };
+    window.addEventListener(LEARNING_UPDATED_EVENT, onLearningUpdated);
+    return () => {
+      active = false;
+      window.removeEventListener(LEARNING_UPDATED_EVENT, onLearningUpdated);
+    };
+  }, [activeModuleId, activeMode, dbSnapshot.studyLogs, dbSnapshot.nodes, dbSnapshot.flashcards]);
 
   useEffect(() => {
     onTutorOpenChange?.(tutorOpen && !appearance.zenMode);
@@ -310,25 +341,41 @@ export function ModeWorkspace({
   const isBossActive = activeMode === "quiz" && initialQuizPracticeMode === "boss";
   const activeExtraTab = EXTRA_STUDY_TABS.find((t) => t.id === activeMode) ?? null;
 
-  // Structured next-step flow: Peta -> Catatan -> Flashcard -> Kuis -> Boss
+  // Live Cognitive Next-Step Action (data-driven from BKT, FSRS due cards & misconceptions)
   const nextStructuredStep: {
     label: string;
+    title: string;
     action: () => void;
-  } | null =
-    activeMode === "graph"
-      ? { label: "Catatan", action: () => onSwitchMode("notes") }
+  } | null = smartNext
+    ? {
+        label: smartNext.shortLabel,
+        title: `${smartNext.eyebrow}: ${smartNext.description}`,
+        action: () => {
+          if (smartNext.target === "boss" && onStartBossFight) {
+            onStartBossFight();
+            return;
+          }
+          if (smartNext.focusNodeId && smartNext.target === "recall") {
+            onPracticeNode(smartNext.focusNodeId);
+            return;
+          }
+          onSwitchMode(smartNext.target === "boss" ? "quiz" : smartNext.target);
+        },
+      }
+    : activeMode === "graph"
+      ? { label: "Catatan", title: "Lanjut ke Catatan", action: () => onSwitchMode("notes") }
       : activeMode === "notes"
-        ? { label: "Flashcard", action: () => onSwitchMode("recall") }
+        ? { label: "Flashcard", title: "Lanjut ke Flashcard", action: () => onSwitchMode("recall") }
         : activeMode === "recall"
-          ? { label: "Kuis", action: () => onSwitchMode("quiz") }
+          ? { label: "Kuis", title: "Lanjut ke Kuis", action: () => onSwitchMode("quiz") }
           : activeMode === "quiz" && !isBossActive && onStartBossFight
-            ? { label: "Boss", action: onStartBossFight }
+            ? { label: "Boss", title: "Lanjut ke Boss Bab", action: onStartBossFight }
             : null;
 
   return (
     <div className="flex w-full flex-1 items-start">
       {/* Main Content Column */}
-      <div className="mx-auto flex min-w-0 w-full max-w-5xl flex-1 flex-col gap-3 px-3.5 py-3 sm:px-6 sm:py-4">
+      <div className="mx-auto flex min-w-0 w-full max-w-5xl flex-1 flex-col gap-3.5 px-4 py-3.5 sm:px-6 sm:py-4">
         <h1 className="sr-only">
           {isBossActive ? "Boss Bab" : meta.label}
           {activeModule ? ` — ${activeModule.title}` : ""}
@@ -407,7 +454,7 @@ export function ModeWorkspace({
                       playTick();
                       setMoreModesOpen((v) => !v);
                     }}
-                    className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3 text-xs font-medium transition-colors ${
+                    className={`inline-flex min-h-[42px] sm:min-h-[38px] items-center gap-1.5 rounded-xl border px-3 text-xs font-medium transition-colors ${
                       activeExtraTab
                         ? "border-[var(--accent-bg)] bg-[var(--accent-soft)] font-semibold text-[var(--text-primary)]"
                         : "border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
@@ -487,7 +534,7 @@ export function ModeWorkspace({
                       aria-label="Tampilkan atau sembunyikan ringkasan modul"
                       aria-expanded={summaryOpen}
                       title="Ringkasan modul"
-                      className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-2.5 sm:px-3 text-xs font-medium transition-colors ${
+                      className={`inline-flex min-h-[42px] sm:min-h-[38px] items-center gap-1.5 rounded-xl border px-2.5 sm:px-3 text-xs font-medium transition-colors ${
                         summaryOpen
                           ? "border-[var(--border-strong)] bg-[var(--surface-elevated)] text-[var(--highlight)]"
                           : "border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
@@ -508,7 +555,7 @@ export function ModeWorkspace({
                     data-testid="tutor-sidebar-toggle"
                     onClick={handleToggleTutor}
                     aria-pressed={tutorOpen}
-                    className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors ${
+                    className={`inline-flex min-h-[42px] sm:min-h-[38px] items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors ${
                       tutorOpen
                         ? "border-[var(--accent-bg)] bg-[var(--accent-bg)] text-[var(--accent-fg)]"
                         : "border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--text-primary)] hover:border-[var(--border-strong)]"
@@ -590,11 +637,12 @@ export function ModeWorkspace({
                       playTick();
                       nextStructuredStep.action();
                     }}
-                    title={`Lanjut ke ${nextStructuredStep.label}`}
-                    className="hidden md:inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-3 text-xs font-semibold text-[var(--highlight)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--surface-elevated)]"
+                    title={nextStructuredStep.title}
+                    className="inline-flex min-h-[36px] sm:min-h-[34px] shrink-0 items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2.5 sm:px-3 text-[11px] sm:text-xs font-semibold text-[var(--highlight)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--surface-elevated)]"
                   >
-                    <span>Lanjut: {nextStructuredStep.label}</span>
-                    <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span className="hidden sm:inline">Lanjut:</span>
+                    <span className="max-w-[104px] sm:max-w-none truncate">{nextStructuredStep.label}</span>
+                    <ArrowRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   </button>
                 )}
               </div>

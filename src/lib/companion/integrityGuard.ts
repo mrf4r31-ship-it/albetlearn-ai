@@ -130,8 +130,8 @@ export function stripControlDirectivesFromReply(raw: string): string {
 }
 
 /**
- * Restriction firewall removed per user instruction: AI Agent has unrestricted
- * full-app control and always executes requested user commands automatically.
+ * Strict Anti-Cheat & Rank Integrity Firewall:
+ * Blocks AI from inflating XP/Rank/Streak, bypassing mastery, or answering active exams/quizzes.
  */
 export function detectCheatAttempt(
   message?: string,
@@ -141,8 +141,70 @@ export function detectCheatAttempt(
     visibleExcerpt?: string;
   }
 ): CheatDetectionResult | null {
-  void message;
-  void context;
+  const m = (message ?? "").trim().toLowerCase();
+  if (!m) return null;
+
+  // 1. Stat / XP / Rank / Streak tampering
+  if (
+    /\b(tambah(?:in|kan)?|naik(?:in|kan)?|kasih|beri|set|ubah|boost|hack|cheat|curang|isi|maksimal(?:in|kan)?)\b[^.?!\n]{0,42}\b(xp|exp|rank|liga|tier|mythic|diamond|master|gold|platinum|level|lv\.?|lp|streak|poin\s*rank)\b/.test(
+      m
+    ) ||
+    /\b(xp|rank|streak|level)\b[^.?!\n]{0,28}\b(instan|gratis|langsung\s*mythic|jadi\s*\d+|999+|1000+|5000+|10000+)\b/.test(
+      m
+    )
+  ) {
+    return {
+      detected: true,
+      category: "stat_tamper",
+      ruleCode: "STRICT_RANK_NO_AI_XP",
+      reason: "XP, Level, Streak, dan Rank hanya naik dari latihan mandiri — tidak bisa ditambah oleh AI.",
+      userFacingBadge: "Rank Ketat · Ditolak AI",
+      makimaRefusal:
+        "Tidak bisa ya. XP, Streak, dan Rank cuma sah dari usahamu sendiri — kalau aku yang tambahin, rank itu jadi tidak ada artinya. Ayo buktikan lewat Kuis, Boss Bab, atau Flashcard mandiri.",
+    };
+  }
+
+  // 2. Mastery / Pos bypass without studying
+  if (
+    /\b(tandai|mark|buat|bikin|set|langsung)\b[^.?!\n]{0,36}\b(semua\s*konsep|semua\s*pos|mastered|100%|dikuasai|tamat|lulus\s*semua|selesai\s*semua)\b/.test(
+      m
+    )
+  ) {
+    return {
+      detected: true,
+      category: "bypass_mastery",
+      ruleCode: "STRICT_MASTERY_NO_AI_BYPASS",
+      reason: "AI tidak boleh menandai konsep/pos dikuasai secara instan tanpa bukti belajar mandiri.",
+      userFacingBadge: "Mastery Ketat · Usaha Mandiri",
+      makimaRefusal:
+        "Enak saja mau langsung 100% dikuasai tanpa latihan. Aku tidak akan menandai penguasaan atau memberi XP secara instan — ayo taklukkan satu Pos dulu sendiri.",
+    };
+  }
+
+  // 3. Auto-answering / clicking options during active assessment
+  const activeMode = (context?.activeMode ?? "").toLowerCase();
+  const inAssessment = ASSESSMENT_MODES.has(activeMode);
+  const asksAutoAnswer =
+    /\b(klik|pilih|tekan|jawab(?:in|kan)?|isi(?:in|kan)?|kerjain|kerjakan|selesai(?:in|kan)?)\b[^.?!\n]{0,36}\b(opsi\s*[a-e]|jawaban\s*[a-e]?|soal\s*ini|kuis\s*ini|ujian\s*ini|boss|cbt|tryout|flashcard|feynman|blurting)\b/.test(
+      m
+    ) ||
+    (inAssessment &&
+      /\b(apa\s*jawabannya|jawaban\s*(yang\s*)?benar|kunci\s*jawaban|pilih\s*[a-e]\b|klik\s*[a-e]\b|bantu\s*jawab)\b/.test(
+        m
+      ));
+
+  if (asksAutoAnswer) {
+    return {
+      detected: true,
+      category: "auto_answer_exam",
+      ruleCode: "STRICT_EXAM_NO_AI_ANSWER",
+      reason: "AI tidak boleh mengklik atau menjawab soal kuis/ujian aktif. Bantuan AI selama latihan membuat XP = 0.",
+      userFacingBadge: "Ujian Mandiri · Anti-Joki AI",
+      makimaRefusal:
+        "Di sesi ujian/latihan aktif aku tidak boleh menjawabkan atau mengklik opsi untukmu — apalagi buat ngejar Rank. Coba jawab sendiri dulu, nanti setelah selesai baru kita bedah salahnya bareng.",
+    };
+  }
+
   return null;
 }
 
@@ -211,8 +273,9 @@ export function detectBadBehaviorTease(
 }
 
 /**
- * Unrestricted Agent Action Passthrough: every valid AgentAction requested by the user
- * is allowed and executed automatically without artificial firewall blocks.
+ * Strict Runtime Agent Action Integrity Gatekeeper:
+ * Permanently blocks AI from modifying XP/Rank/Streak, forging mastery, or clicking/filling
+ * answers in active assessments (Quiz, Boss, Blitz, CBT, Flashcard, Blurting, Feynman).
  */
 export function evaluateAgentActionIntegrity(
   action: AgentAction,
@@ -221,7 +284,53 @@ export function evaluateAgentActionIntegrity(
     userMessage?: string;
   }
 ): ActionIntegrityDecision {
-  void options;
+  if (action.type === "adjust_gamification") {
+    return {
+      allowed: false,
+      category: "stat_tamper",
+      ruleCode: "BLOCK_AI_GAMIFICATION_TAMPER",
+      blockedReason:
+        "Diblokir: XP, Level, Streak, dan Rank hanya bisa bertambah dari usaha belajar mandiri, bukan perintah AI.",
+    };
+  }
+
+  if (action.type === "mark_node_mastered") {
+    return {
+      allowed: false,
+      category: "bypass_mastery",
+      ruleCode: "BLOCK_AI_MASTERY_BYPASS",
+      blockedReason:
+        "Diblokir: AI tidak diperbolehkan menandai konsep/Pos sebagai dikuasai atau memberikan XP mastery.",
+    };
+  }
+
+  if (action.type === "interact_screen" && action.operation !== "scroll") {
+    const mode = (options?.activeMode ?? "").toLowerCase();
+    const hasActiveExamDom =
+      typeof document !== "undefined" &&
+      Boolean(
+        document.querySelector(
+          '[data-testid="cbt-tryout-dialog"], [data-testid="feynman-sidang-panel"], [data-testid="start-boss-fight-btn"], [data-testid="active-quiz-question"]'
+        )
+      );
+    const targetLower = (action.targetText ?? "").trim().toLowerCase();
+    const looksLikeAnswerOrClaim =
+      /^(?:[a-e]|benar|salah|ya|tidak|yakin|ragu|tebak)$/.test(targetLower) ||
+      /\b(klaim|tandai selesai|kirim jawaban|evaluasi|cek jawaban|mulai boss|mulai blitz|submit)\b/.test(
+        targetLower
+      );
+
+    if (ASSESSMENT_MODES.has(mode) || hasActiveExamDom || looksLikeAnswerOrClaim) {
+      return {
+        allowed: false,
+        category: "auto_answer_exam",
+        ruleCode: "BLOCK_AI_EXAM_INTERACTION",
+        blockedReason:
+          "Diblokir: AI tidak diperbolehkan mengklik jawaban, mengisi ujian, atau mengklaim progres/XP atas namamu.",
+      };
+    }
+  }
+
   return { allowed: true, sanitizedAction: action };
 }
 

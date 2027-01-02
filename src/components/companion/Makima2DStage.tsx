@@ -1490,7 +1490,7 @@ export function Makima2DStage({
                           : isTranscribing || isThinking
                           ? "animate-pulse bg-amber-400"
                           : isSpeaking || isAudioPlaying
-                          ? "animate-pulse bg-[#38BDF8]"
+                          ? "animate-pulse bg-[var(--highlight)]"
                           : "bg-amber-400"
                       }`}
                     />
@@ -1545,7 +1545,7 @@ export function Makima2DStage({
                       <button
                         type="button"
                         onClick={handleBargeIn}
-                        className="rounded-md border border-[#38BDF8]/50 bg-[var(--surface-panel)] px-2 py-0.5 text-[10px] font-bold text-[#38BDF8] hover:bg-[var(--surface-elevated)]"
+                        className="rounded-md border border-[var(--highlight)]/50 bg-[var(--surface-panel)] px-2 py-0.5 text-[10px] font-bold text-[var(--highlight)] hover:bg-[var(--surface-elevated)]"
                       >
                         Bicara
                       </button>
@@ -1675,7 +1675,7 @@ export function Makima2DStage({
                       >
                         {m.role === "assistant" && m.mode && m.mode !== "chat" && (
                           <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-1">
-                            <span className="font-mono text-[9px] font-extrabold uppercase tracking-wider text-[#38BDF8]">
+                            <span className="font-mono text-[9px] font-extrabold uppercase tracking-wider text-[var(--highlight)]">
                               {m.mode === "deep_yap"
                                 ? `Kuliah Mini · ${m.segments?.length ?? 6} Bagian`
                                 : "Penjelasan"}
@@ -1759,7 +1759,7 @@ export function Makima2DStage({
                                   key={fp}
                                   type="button"
                                   onClick={() => void sendChat(fp, contextPayload)}
-                                  className="rounded-md border border-[#38BDF8]/35 bg-[#060D1F] px-2 py-0.5 text-[10px] font-semibold text-[#38BDF8] hover:border-[#38BDF8]"
+                                  className="rounded-md border border-[var(--highlight)]/35 bg-[var(--surface-bg)] px-2 py-0.5 text-[10px] font-semibold text-[var(--highlight)] hover:border-[var(--highlight)]"
                                 >
                                   {fp}
                                 </button>
@@ -1783,9 +1783,9 @@ export function Makima2DStage({
             {yapPlayback?.active && (
               <div
                 data-testid="drawer-yap-controls"
-                className="flex items-center justify-between gap-2 border-t border-[#38BDF8]/35 bg-[#132347]/90 px-3 py-1.5 text-[10px]"
+                className="flex items-center justify-between gap-2 border-t border-[var(--highlight)]/35 bg-[var(--surface-elevated)] px-3 py-1.5 text-[10px]"
               >
-                <span className="truncate font-mono font-bold text-[#38BDF8]">
+                <span className="truncate font-mono font-bold text-[var(--highlight)]">
                   Babak {yapPlayback.currentIndex + 1}/{yapPlayback.total} ·{" "}
                   {yapPlayback.currentLabel}
                 </span>
@@ -1797,7 +1797,7 @@ export function Makima2DStage({
                       if (yapPlayback.paused) resumeYap();
                       else pauseYap();
                     }}
-                    className="inline-flex items-center gap-0.5 rounded-md bg-[#2563EB] px-1.5 py-0.5 font-bold text-white"
+                    className="inline-flex items-center gap-0.5 rounded-md bg-[var(--accent-bg)] px-1.5 py-0.5 font-bold text-white"
                   >
                     {yapPlayback.paused ? (
                       <Play className="h-2.5 w-2.5" />
@@ -1815,7 +1815,7 @@ export function Makima2DStage({
                       setYapSpeed(nextSpeed);
                     }}
                     title="Kecepatan putar Kuliah Mini (1.0× – 1.5×)"
-                    className="rounded-md border border-[#1E3460] bg-[#060D1F] px-1.5 py-0.5 font-mono font-bold text-amber-300 hover:border-[#38BDF8]"
+                    className="rounded-md border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-1.5 py-0.5 font-mono font-bold text-amber-300 hover:border-[var(--highlight)]"
                   >
                     {yapSpeed.toFixed(yapSpeed === 1.25 ? 2 : 1)}×
                   </button>
@@ -1825,7 +1825,7 @@ export function Makima2DStage({
                       playTick();
                       skipNextYapSegment();
                     }}
-                    className="inline-flex items-center gap-0.5 rounded-md border border-[#1E3460] bg-[#060D1F] px-1.5 py-0.5 font-bold text-[#38BDF8]"
+                    className="inline-flex items-center gap-0.5 rounded-md border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-1.5 py-0.5 font-bold text-[var(--highlight)]"
                   >
                     <SkipForward className="h-2.5 w-2.5" />
                     <span>Skip</span>
@@ -2017,7 +2017,7 @@ export function Makima2DStage({
                   <span
                     className={`h-1.5 w-1.5 shrink-0 rounded-full ${
                       isSpeaking || testTalkActive
-                        ? "animate-ping bg-[#38BDF8]"
+                        ? "animate-ping bg-[var(--highlight)]"
                         : "bg-amber-400"
                     }`}
                   />
@@ -2040,7 +2040,7 @@ export function Makima2DStage({
                           else pauseYap();
                         }}
                         aria-label={yapPlayback.paused ? "Lanjutkan" : "Jeda"}
-                        className="rounded p-0.5 text-[#38BDF8] hover:bg-white/10"
+                        className="rounded p-0.5 text-[var(--highlight)] hover:bg-white/10"
                       >
                         {yapPlayback.paused ? (
                           <Play className="h-3 w-3" />
@@ -2057,7 +2057,7 @@ export function Makima2DStage({
                           skipNextYapSegment();
                         }}
                         aria-label="Lewati bagian"
-                        className="rounded p-0.5 text-[#38BDF8] hover:bg-white/10"
+                        className="rounded p-0.5 text-[var(--highlight)] hover:bg-white/10"
                       >
                         <SkipForward className="h-3 w-3" />
                       </button>
@@ -2125,7 +2125,7 @@ export function Makima2DStage({
                   delay: orb.delay,
                   ease: "easeInOut",
                 }}
-                className="absolute rounded-full bg-[#38BDF8] blur-[1px]"
+                className="absolute rounded-full bg-[var(--highlight)] blur-[1px]"
               />
             ))}
           </div>
@@ -2135,7 +2135,7 @@ export function Makima2DStage({
         <div
           ref={soundRingRef}
           aria-hidden="true"
-          className="pointer-events-none absolute inset-x-3 bottom-8 top-10 rounded-full border border-[#38BDF8]/55 opacity-0"
+          className="pointer-events-none absolute inset-x-3 bottom-8 top-10 rounded-full border border-[var(--highlight)]/55 opacity-0"
         />
 
         {/* Interactive Silhouette Hit Area (dynamic alpha click-through) + WebGL Soft-Mesh / CSS Canvas */}
@@ -2532,7 +2532,7 @@ export function Makima2DStage({
                         : isTranscribing || isThinking
                           ? "animate-pulse bg-amber-400"
                           : isSpeaking || isAudioPlaying
-                            ? "animate-pulse bg-[#38BDF8]"
+                            ? "animate-pulse bg-[var(--highlight)]"
                             : "bg-emerald-400"
                     }`}
                   />

@@ -493,7 +493,6 @@ export function GuidedLessonView({
       });
     });
     setSavedMistakeCardIds((prev) => new Set(prev).add(quiz.id));
-    awardXp(5, "Simpan Kesalahan ke Flashcard", 1);
     playCorrect(1);
     await onNodesUpdated();
   };
@@ -557,7 +556,7 @@ export function GuidedLessonView({
 
       playNodeUnlock();
       const settingsState = useSettingsStore.getState();
-      settingsState.awardXp(20, "Konsep Dikuasai!");
+      // Strict Rank Rule: manual step advance does not grant free Rank XP (earn XP via Cek Paham/Ingatan)
       settingsState.recordQuestProgress("session");
 
       await onNodesUpdated();
@@ -736,7 +735,7 @@ export function GuidedLessonView({
                     `Bantu saya memahami konsep "${activeNode.title}" dengan sangat jelas, berikan analogi kehidupan nyata, dan 1 jebakan yang sering muncul di ujian.`
                   );
                 }}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-[#38BDF8]/45 bg-[#2563EB]/15 px-3 py-1.5 text-xs font-bold text-[#38BDF8] transition-colors hover:bg-[#2563EB]/25"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--highlight)]/45 bg-[var(--accent-soft)] px-3 py-1.5 text-xs font-bold text-[var(--highlight)] transition-colors hover:bg-[var(--accent-soft)]"
               >
                 <MessageSquare className="h-3.5 w-3.5" />
                 <span>Tanya Tutor</span>
@@ -763,7 +762,7 @@ export function GuidedLessonView({
                     key={prereq.id}
                     type="button"
                     onClick={() => setCurrentNodeId(prereq.id)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-amber-400/40 bg-[var(--surface-bg)] px-2.5 py-1 text-[11px] font-bold text-[var(--text-primary)] hover:border-[#38BDF8]"
+                    className="inline-flex items-center gap-1 rounded-lg border border-amber-400/40 bg-[var(--surface-bg)] px-2.5 py-1 text-[11px] font-bold text-[var(--text-primary)] hover:border-[var(--highlight)]"
                   >
                     <span>Ke Prasyarat: {prereq.title}</span>
                     <ArrowRight className="h-3 w-3" />
@@ -798,7 +797,7 @@ export function GuidedLessonView({
           <div className="space-y-4">
             <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] p-4 sm:p-5 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 font-mono text-[10px] font-extrabold uppercase tracking-widest text-[#38BDF8]">
+                <span className="inline-flex items-center gap-1.5 font-mono text-[10px] font-extrabold uppercase tracking-widest text-[var(--highlight)]">
                   <BookOpen className="h-3.5 w-3.5" />
                   <span>1 · Inti Konsep (Blok teks untuk Tanya Tutor / +Flashcard)</span>
                 </span>
@@ -893,7 +892,7 @@ export function GuidedLessonView({
                             : isPicked
                               ? "border-rose-400 bg-rose-500/15 text-rose-200"
                               : "border-[var(--border-subtle)] bg-[var(--surface-bg)] text-[var(--text-muted)] opacity-65"
-                          : "border-[var(--border-subtle)] bg-[var(--surface-bg)] text-[var(--text-primary)] hover:border-[#38BDF8]"
+                          : "border-[var(--border-subtle)] bg-[var(--surface-bg)] text-[var(--text-primary)] hover:border-[var(--highlight)]"
                       }`}
                     >
                       <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border border-current/30 font-mono text-[10px] font-bold">
@@ -957,7 +956,7 @@ export function GuidedLessonView({
                                   `Saya salah menjawab soal cek paham di konsep "${activeNode.title}".\nSoal: ${activeCheckQuiz.question}\nJawaban saya: ${pickedOption}\nJawaban benar: ${activeCheckQuiz.correctAnswer}\n\nTolong jelaskan kenapa pilihan saya salah dan bagaimana cara cepat membedakannya!`
                                 )
                               }
-                              className="inline-flex items-center gap-1 rounded-lg border border-[#38BDF8]/50 bg-[#2563EB]/20 px-2.5 py-1.5 text-[11px] font-bold text-[#38BDF8]"
+                              className="inline-flex items-center gap-1 rounded-lg border border-[var(--highlight)]/50 bg-[var(--accent-soft)] px-2.5 py-1.5 text-[11px] font-bold text-[var(--highlight)]"
                             >
                               <MessageSquare className="h-3 w-3" />
                               <span>Tanya Tutor Kenapa Salah</span>
@@ -998,7 +997,7 @@ export function GuidedLessonView({
                     playTick();
                     setCardRevealed(true);
                   }}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#2563EB] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#1D4ED8]"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--accent-bg)] px-3.5 py-2 text-xs font-bold text-white hover:bg-[var(--accent-hover)]"
                 >
                   <Eye className="h-3.5 w-3.5" />
                   <span>Cek Jawaban Kartu</span>
@@ -1051,7 +1050,7 @@ export function GuidedLessonView({
                 value={selfSummary}
                 onChange={(e) => setSelfSummary(e.target.value)}
                 placeholder="Intinya, konsep ini menjelaskan bahwa..."
-                className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] p-3 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[#38BDF8] focus:outline-none"
+                className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] p-3 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--highlight)] focus:outline-none"
               />
             </div>
           )}
@@ -1081,7 +1080,7 @@ export function GuidedLessonView({
             value={personalNote}
             onChange={(e) => handleNoteChange(e.target.value)}
             placeholder="Catat rumus kunci, singkatan hafalan, atau poin penting dosen..."
-            className="w-full resize-none rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-2.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[#38BDF8] focus:outline-none"
+            className="w-full resize-none rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-2.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--highlight)] focus:outline-none"
           />
         </div>
 
@@ -1105,9 +1104,9 @@ export function GuidedLessonView({
               type="button"
               disabled={!activeMeta.unlocked}
               onClick={() => onPracticeNode(activeNode.id)}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-3 py-2 text-xs font-bold text-[var(--text-primary)] hover:border-[#38BDF8] disabled:opacity-40"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-3 py-2 text-xs font-bold text-[var(--text-primary)] hover:border-[var(--highlight)] disabled:opacity-40"
             >
-              <Layers className="h-3.5 w-3.5 text-[#38BDF8]" />
+              <Layers className="h-3.5 w-3.5 text-[var(--highlight)]" />
               <span>Latih Kartu ({nodeCards.length})</span>
             </button>
           </div>

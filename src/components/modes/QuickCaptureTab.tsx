@@ -25,7 +25,6 @@ import {
 } from "@/lib/db/dexie";
 import { RichContent, hasClozeSyntax } from "@/components/common/RichContent";
 import { useVoiceDictation } from "@/lib/audio/useVoiceDictation";
-import { useSettingsStore } from "@/store/useSettingsStore";
 
 interface QuickCaptureTabProps {
   activeModule: StudyModule;
@@ -71,8 +70,6 @@ export function QuickCaptureTab({
   onAskTutor,
   onDataUpdated,
 }: QuickCaptureTabProps) {
-  const awardXp = useSettingsStore((s) => s.awardXp);
-
   const [captures, setCaptures] = useState<QuickCapture[]>([]);
   const [nodes, setNodes] = useState<ConceptNode[]>([]);
   const [draft, setDraft] = useState("");
@@ -204,7 +201,6 @@ export function QuickCaptureTab({
       });
     });
 
-    awardXp(5, "Ubah Tempel jadi Flashcard");
     showNotice("Berhasil diubah menjadi 1 kartu Flashcard di Active Recall!");
     await onDataUpdated();
   };
@@ -253,7 +249,6 @@ export function QuickCaptureTab({
       });
     });
 
-    awardXp(5, "Ubah Tempel jadi Soal");
     showNotice("Berhasil diubah menjadi 1 soal latihan di Interleaved Quiz!");
     await onDataUpdated();
   };
@@ -389,7 +384,7 @@ export function QuickCaptureTab({
         </div>
 
         {feedback && (
-          <div className="flex items-center gap-2 rounded-xl border border-[#22c55e]/40 bg-[#22c55e]/12 px-3 py-2 text-xs font-semibold text-[#22c55e]">
+          <div className="flex items-center gap-2 rounded-xl border border-[var(--status-ok)]/40 bg-[var(--status-ok-soft)] px-3 py-2 text-xs font-semibold text-[var(--status-ok)]">
             <CheckCircle2 className="h-4 w-4 shrink-0" />
             <span>{feedback}</span>
           </div>
@@ -431,7 +426,7 @@ export function QuickCaptureTab({
                       type="button"
                       onClick={() => void handleDeleteCapture(cap.id)}
                       aria-label="Hapus tempelan"
-                      className="rounded-md p-1 text-[var(--text-muted)] hover:bg-[var(--surface-elevated)] hover:text-[#ef4444]"
+                      className="rounded-md p-1 text-[var(--text-muted)] hover:bg-[var(--surface-elevated)] hover:text-[var(--status-danger)]"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>

@@ -4,14 +4,18 @@ import { useState } from "react";
 import {
   ArrowRight,
   BrainCircuit,
-  CheckCircle2,
   ChevronDown,
-  HardDrive,
+  FileText,
+  Image as ImageIcon,
+  Layers,
   LogIn,
+  Mic,
   Moon,
+  PlayCircle,
   Sparkles,
   Sun,
-  User,
+  Swords,
+  Volume2,
 } from "lucide-react";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { useSettingsStore } from "@/store/useSettingsStore";
@@ -20,60 +24,28 @@ import { InstagramIcon } from "@/components/common/InstagramIcon";
 import { TikTokIcon } from "@/components/common/TikTokIcon";
 import { LiveWorkspacePreview } from "@/components/landing/LiveWorkspacePreview";
 
-const CORE_PILLARS = [
-  {
-    code: "01 · PETA KEPULAUAN",
-    tone: "var(--highlight)",
-    title: "Skill Archipelago & FIRe",
-    desc: "Peta prasyarat visual dengan Kabut Wilayah dan aliran kredit mastery otomatis.",
-  },
-  {
-    code: "02 · DUEL MONSTER LUPA",
-    tone: "var(--status-warn)",
-    title: "Flashcard FSRS + Kalibrasi",
-    desc: "Uji keyakinan sebelum balik kartu — CRIT 2× saat tepat, deteksi salah + yakin.",
-  },
-  {
-    code: "03 · ARENA BOSS BAB",
-    tone: "var(--status-danger)",
-    title: "Kuis Adaptif & Liga Rank",
-    desc: "Tantang Boss berfase untuk meraih Rank S/A/B dan naik liga Iron hingga Mythic.",
-  },
-] as const;
-
-const EXTRA_MODES = [
-  { label: "Catatan Cornell", sub: "Inti, LaTeX & Mermaid" },
-  { label: "Makima Studio", sub: "Live karakter & Telepon AI" },
-  { label: "Podcast & Blurting", sub: "Audio 2 peran & uji ingat" },
-  { label: "Feynman & Mode H-1", sub: "Sidang konsep & contekan kilat" },
-] as const;
-
-const FORMAT_CHIPS = [
-  ".PDF + OCR",
-  ".PPTX / .DOCX",
-  "YouTube URL",
-  "Foto Catatan",
-  "Teks & Topik AI",
+const FORMAT_ITEMS = [
+  { label: "PDF + OCR", icon: FileText },
+  { label: "PPTX / DOCX", icon: FileText },
+  { label: "YouTube", icon: PlayCircle },
+  { label: "Foto Catatan", icon: ImageIcon },
+  { label: "Topik AI", icon: Sparkles },
 ] as const;
 
 const FAQ_ITEMS = [
   {
-    q: "Apakah AlbetLearn.ai gratis dan tanpa API key?",
-    a: "Gratis langsung pakai tanpa API key. Gunakan Mode Tamu offline-first atau masuk Google untuk sinkronisasi cloud.",
+    q: "Gratis dan langsung pakai?",
+    a: "Ya, tanpa API key. Data tersimpan lokal di browser atau sinkron lewat akun Google.",
   },
   {
-    q: "Apakah bisa dipakai saat offline atau sinyal tidak stabil?",
-    a: "Ya. Modul, peta konsep, kartu FSRS, soal kuis, dan catatan tersimpan lokal di browser lewat IndexedDB (AlbetLearnDB).",
+    q: "Bisa dipakai saat offline?",
+    a: "Bisa. Semua modul, catatan, flashcard, dan kuis tersimpan di perangkatmu.",
   },
   {
-    q: "Apa beda FSRS, BKT, dan FIRe?",
-    a: "FSRS menjadwalkan review tepat sebelum lupa, BKT mengukur penguasaan tiap konsep, dan FIRe mengalirkan kredit review ke konsep prasyarat.",
+    q: "Hasil AI bisa diedit manual?",
+    a: "Bisa. Catatan, peta konsep, kartu, dan soal kuis bisa diubah langsung kapan saja.",
   },
-  {
-    q: "Bisakah hasil ekstraksi AI diedit manual?",
-    a: "Bisa. Kamu bebas mengubah catatan, kartu Cloze, node peta konsep, maupun soal kuis langsung di workspace.",
-  },
-];
+] as const;
 
 interface LandingShowcaseProps {
   moduleCount: number;
@@ -92,7 +64,7 @@ export function LandingShowcase({
   const [openFaqIndex, setOpenFaqIndex] = useState<number | null>(null);
   const [loadingDemo, setLoadingDemo] = useState(false);
 
-  const handleToggleLightNavy = () => {
+  const handleToggleTheme = () => {
     updateAppearance({
       theme: appearance.theme === "light" ? "obsidian" : "light",
     });
@@ -114,24 +86,19 @@ export function LandingShowcase({
         Lewati ke konten utama
       </a>
 
-      {/* Floating Pill Navbar */}
+      {/* Floating Pill Navbar (Pelajarin.ai Clean-Room Pattern) */}
       <header className="sticky top-0 z-40 px-4 pt-3 pb-2 sm:px-6">
         <div
-          className="mx-auto flex max-w-5xl items-center justify-between gap-2 sm:gap-3 rounded-full border border-[var(--border-subtle)] px-3.5 py-2 sm:px-4 backdrop-blur-md"
+          className="mx-auto flex max-w-5xl items-center justify-between gap-2 rounded-full border border-[var(--border-subtle)] px-3.5 py-2 sm:px-4 backdrop-blur-md"
           style={{ background: "var(--surface-dock)" }}
         >
-          <a href="#top" className="flex items-center gap-2.5 min-w-0 text-left">
+          <a href="#top" className="flex min-w-0 items-center gap-2 text-left">
             <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--border-strong)] bg-[var(--surface-elevated)] text-[var(--highlight)]">
               <BrainCircuit className="h-4 w-4" aria-hidden="true" />
             </div>
-            <div className="min-w-0">
-              <div className="truncate text-sm font-bold tracking-tight text-[var(--text-primary)] leading-none">
-                AlbetLearn.ai
-              </div>
-              <div className="hidden sm:block font-mono text-[10px] text-[var(--text-muted)] mt-0.5">
-                ADAPTIVE STUDY RPG
-              </div>
-            </div>
+            <span className="truncate text-sm font-bold tracking-tight text-[var(--text-primary)]">
+              AlbetLearn.ai
+            </span>
           </a>
 
           <nav
@@ -139,8 +106,8 @@ export function LandingShowcase({
             className="hidden md:flex items-center gap-1 text-xs font-medium text-[var(--text-secondary)]"
           >
             {[
-              { href: "#simulator", label: "Simulator" },
-              { href: "#fitur", label: "Fitur Inti" },
+              { href: "#simulator", label: "Demo" },
+              { href: "#fitur", label: "Fitur" },
               { href: "#format", label: "Format" },
               { href: "#faq", label: "FAQ" },
             ].map((link) => (
@@ -154,16 +121,11 @@ export function LandingShowcase({
             ))}
           </nav>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2">
             <button
               type="button"
-              onClick={handleToggleLightNavy}
-              aria-label="Ganti tema Deep Navy atau Light Navy"
-              title={
-                appearance.theme === "light"
-                  ? "Beralih ke Obsidian Bento"
-                  : "Beralih ke Light Navy"
-              }
+              onClick={handleToggleTheme}
+              aria-label="Ganti tema gelap atau terang"
               className="flex h-9 w-9 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--surface-elevated)] text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)]"
             >
               {appearance.theme === "light" ? (
@@ -189,12 +151,7 @@ export function LandingShowcase({
               onClick={onStartLearning}
               className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-[var(--accent-bg)] px-4 text-xs font-semibold text-[var(--accent-fg)] transition-colors hover:bg-[var(--accent-hover)]"
             >
-              <span className="sm:hidden">
-                {moduleCount > 0 ? "Lanjut" : "Mulai"}
-              </span>
-              <span className="hidden sm:inline">
-                {moduleCount > 0 ? "Lanjut Belajar" : "Mulai Gratis"}
-              </span>
+              <span>{moduleCount > 0 ? "Lanjut" : "Mulai"}</span>
               <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
           </div>
@@ -205,25 +162,16 @@ export function LandingShowcase({
         {/* HERO + LIVE SIMULATOR */}
         <section
           id="top"
-          className="navy-hero-glow relative overflow-hidden px-4 pt-8 pb-12 sm:px-6 sm:pt-12 sm:pb-16"
+          className="navy-hero-glow relative overflow-hidden px-4 pt-8 pb-10 sm:px-6 sm:pt-12 sm:pb-14"
         >
           <div className="mx-auto max-w-5xl text-center">
-            <div className="inline-flex items-center gap-2 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-3 py-1 font-mono text-[11px] font-medium text-[var(--text-secondary)]">
-              <span
-                className="h-1.5 w-1.5 rounded-full bg-[var(--status-ok)]"
-                aria-hidden="true"
-              />
-              <span>Offline-First · Zero-Config AI · Study RPG</span>
-            </div>
-
-            <h1 className="mx-auto mt-4 max-w-2xl text-3xl font-extrabold tracking-tight text-[var(--text-primary)] sm:text-5xl leading-[1.12]">
-              Ubah Materi Panjang Jadi{" "}
-              <span className="text-[var(--highlight)]">Penguasaan Nyata</span>
+            <h1 className="mx-auto max-w-2xl text-3xl font-extrabold tracking-tight text-[var(--text-primary)] sm:text-5xl leading-[1.12]">
+              Belajar Lebih Cepat,{" "}
+              <span className="text-[var(--highlight)]">Paham Lebih Dalam</span>
             </h1>
 
-            <p className="mx-auto mt-3.5 max-w-xl text-sm leading-relaxed text-[var(--text-secondary)] sm:text-base">
-              Unggah PDF, slide, link YouTube, atau foto catatan — langsung jadi
-              Peta Konsep, Flashcard FSRS, Boss Bab, dan Tutor Makima.
+            <p className="mx-auto mt-3 max-w-md text-sm text-[var(--text-secondary)] sm:text-base">
+              Unggah materi apa pun — langsung siap latihan.
             </p>
 
             <div className="mt-6 flex flex-col items-center justify-center gap-2.5 sm:flex-row">
@@ -246,129 +194,203 @@ export function LandingShowcase({
                   className="h-4 w-4 text-[var(--highlight)]"
                   aria-hidden="true"
                 />
-                <span>
-                  {loadingDemo
-                    ? "Menyiapkan Demo..."
-                    : "Coba Modul Demo Instan"}
-                </span>
+                <span>{loadingDemo ? "Menyiapkan..." : "Coba Modul Demo"}</span>
               </button>
             </div>
 
-            <div className="mt-4 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 text-[11px] text-[var(--text-muted)]">
-              <span className="inline-flex items-center gap-1">
-                <CheckCircle2
-                  className="h-3.5 w-3.5 text-[var(--status-ok)]"
-                  aria-hidden="true"
-                />
-                Tanpa API Key
-              </span>
-              <span className="inline-flex items-center gap-1">
-                <HardDrive
-                  className="h-3.5 w-3.5 text-[var(--highlight)]"
-                  aria-hidden="true"
-                />
-                IndexedDB Offline-First
-              </span>
-              <span className="inline-flex items-center gap-1">
-                <User className="h-3.5 w-3.5" aria-hidden="true" />
-                {APP_INFO.developer}
-              </span>
-            </div>
-
-            {/* Live Interactive Bento Workspace Simulator */}
+            {/* Live Interactive Workspace Simulator */}
             <div id="simulator" className="scroll-mt-20">
               <LiveWorkspacePreview onStartLearning={onStartLearning} />
             </div>
           </div>
         </section>
 
-        {/* CORE BENTO PILLARS (#fitur) */}
+        {/* NUMBERED VISUAL BENTO GRID (#fitur — Pelajarin.ai Pattern: Visual Micro-UI, Zero Text Walls) */}
         <section
           id="fitur"
           className="scroll-mt-20 px-4 py-8 sm:px-6 sm:py-10"
         >
-          <div className="mx-auto max-w-5xl space-y-4">
-            <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
-              {CORE_PILLARS.map((item) => (
-                <article
-                  key={item.code}
-                  className="bento-card p-5 space-y-2 text-left"
-                >
-                  <div
-                    className="font-mono text-[11px] font-semibold"
-                    style={{ color: item.tone }}
-                  >
-                    {item.code}
-                  </div>
-                  <h2 className="text-base font-semibold tracking-tight text-[var(--text-primary)]">
-                    {item.title}
-                  </h2>
-                  <p className="text-xs leading-relaxed text-[var(--text-muted)]">
-                    {item.desc}
-                  </p>
-                </article>
-              ))}
-            </div>
+          <div className="mx-auto max-w-5xl grid grid-cols-1 gap-4 md:grid-cols-12">
+            {/* 01: Peta Pos & Catatan */}
+            <article className="bento-card flex flex-col justify-between gap-4 p-5 md:col-span-7">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-base font-bold tracking-tight text-[var(--text-primary)]">
+                  Peta Pos &amp; Catatan
+                </h2>
+                <span className="font-mono text-xs font-semibold text-[var(--text-muted)]">
+                  01
+                </span>
+              </div>
 
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              {EXTRA_MODES.map((m) => (
+              {/* Micro UI Preview */}
+              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  {[
+                    { num: "01", label: "Dasar", state: "done" },
+                    { num: "02", label: "Inti", state: "active" },
+                    { num: "03", label: "Kasus", state: "next" },
+                  ].map((step, i) => (
+                    <div key={step.num} className="flex flex-1 items-center gap-1.5">
+                      <span
+                        className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full font-mono text-[11px] font-bold ${
+                          step.state === "done"
+                            ? "bg-[var(--status-ok-soft)] text-[var(--status-ok)]"
+                            : step.state === "active"
+                              ? "bg-[var(--accent-bg)] text-[var(--accent-fg)]"
+                              : "bg-[var(--surface-elevated)] text-[var(--text-muted)]"
+                        }`}
+                      >
+                        {step.num}
+                      </span>
+                      <span className="truncate text-xs font-medium text-[var(--text-secondary)]">
+                        {step.label}
+                      </span>
+                      {i < 2 && (
+                        <span className="hidden sm:block h-px flex-1 bg-[var(--border-subtle)]" />
+                      )}
+                    </div>
+                  ))}
+                </div>
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--ring-track)]">
+                  <div className="h-full w-2/3 rounded-full bg-[var(--accent-bg)]" />
+                </div>
+              </div>
+            </article>
+
+            {/* 02: Flashcard FSRS */}
+            <article className="bento-card flex flex-col justify-between gap-4 p-5 md:col-span-5">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-base font-bold tracking-tight text-[var(--text-primary)]">
+                  Flashcard FSRS
+                </h2>
+                <span className="font-mono text-xs font-semibold text-[var(--text-muted)]">
+                  02
+                </span>
+              </div>
+
+              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] p-3.5 space-y-3">
+                <div className="flex items-center gap-2 text-xs font-medium text-[var(--text-primary)]">
+                  <Layers className="h-3.5 w-3.5 text-[var(--highlight)]" aria-hidden="true" />
+                  <span className="truncate">Siklus Calvin berlangsung di…</span>
+                </div>
+                <div className="grid grid-cols-3 gap-1.5 text-center font-mono text-[10px] font-semibold">
+                  <span className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] py-1.5 text-[var(--text-muted)]">
+                    Tebak
+                  </span>
+                  <span className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] py-1.5 text-[var(--status-warn)]">
+                    Ragu
+                  </span>
+                  <span className="rounded-lg border border-[var(--accent-bg)] bg-[var(--accent-soft)] py-1.5 text-[var(--highlight)]">
+                    Yakin
+                  </span>
+                </div>
+              </div>
+            </article>
+
+            {/* 03: Kuis & Boss Bab */}
+            <article className="bento-card flex flex-col justify-between gap-4 p-5 md:col-span-5">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-base font-bold tracking-tight text-[var(--text-primary)]">
+                  Kuis &amp; Boss Bab
+                </h2>
+                <span className="font-mono text-xs font-semibold text-[var(--text-muted)]">
+                  03
+                </span>
+              </div>
+
+              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
+                    <Swords className="h-3.5 w-3.5 text-[var(--status-danger)]" aria-hidden="true" />
+                    <span>Boss Bab</span>
+                  </span>
+                  <span className="font-mono text-[11px] font-bold tabular-nums text-[var(--status-ok)]">
+                    Rank S · 94%
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-1.5 font-mono text-[10px] text-[var(--text-secondary)]">
+                  <span className="rounded-lg bg-[var(--surface-panel)] px-2 py-1 text-center">
+                    PG
+                  </span>
+                  <span className="rounded-lg bg-[var(--surface-panel)] px-2 py-1 text-center">
+                    Esai AI
+                  </span>
+                  <span className="rounded-lg bg-[var(--surface-panel)] px-2 py-1 text-center">
+                    Blitz 60s
+                  </span>
+                </div>
+              </div>
+            </article>
+
+            {/* 04: Makima AI Studio (Signature High-Contrast Spotlight Card) */}
+            <article className="bento-card flex flex-col justify-between gap-4 border-[var(--accent-bg)]/40 bg-[var(--surface-elevated)] p-5 md:col-span-7">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-base font-bold tracking-tight text-[var(--text-primary)]">
+                  Makima AI Studio
+                </h2>
+                <span className="font-mono text-xs font-semibold text-[var(--highlight)]">
+                  04
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-3.5">
+                <div className="flex items-center gap-2.5">
+                  <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--accent-bg)] text-[var(--accent-fg)]">
+                    <Mic className="h-4 w-4" aria-hidden="true" />
+                  </span>
+                  <div>
+                    <div className="text-xs font-semibold text-[var(--text-primary)]">
+                      Telepon 2-Arah &amp; Bedah Soal
+                    </div>
+                    <div className="flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
+                      <Volume2 className="h-3 w-3 text-[var(--highlight)]" aria-hidden="true" />
+                      <span>Voice Live · Podcast · Feynman</span>
+                    </div>
+                  </div>
+                </div>
                 <button
-                  key={m.label}
                   type="button"
                   onClick={onStartLearning}
-                  className="bento-card-interactive p-4 text-left"
+                  className="btn-secondary min-h-[34px] px-3 text-xs"
                 >
-                  <div className="text-sm font-semibold text-[var(--text-primary)]">
-                    {m.label}
-                  </div>
-                  <div className="mt-0.5 text-xs text-[var(--text-muted)]">
-                    {m.sub}
-                  </div>
+                  <span>Buka</span>
+                  <ArrowRight className="h-3 w-3" aria-hidden="true" />
                 </button>
-              ))}
-            </div>
+              </div>
+            </article>
           </div>
         </section>
 
         {/* SUPPORTED FORMATS STRIP (#format) */}
         <section id="format" className="scroll-mt-20 px-4 py-4 sm:px-6">
-          <div className="bento-card mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-4 p-5">
-            <div>
-              <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-                Mendukung Berbagai Sumber Belajar
-              </h2>
-              <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-                Adaptasi otomatis untuk STEM, Coding, Bahasa, dan Konseptual.
-              </p>
-            </div>
-            <div className="flex flex-wrap gap-2 font-mono text-xs">
-              {FORMAT_CHIPS.map((chip) => (
+          <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-center gap-2">
+            {FORMAT_ITEMS.map((item) => {
+              const Icon = item.icon;
+              return (
                 <span
-                  key={chip}
-                  className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-2.5 py-1 text-[var(--text-secondary)]"
+                  key={item.label}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-3.5 py-2 text-xs font-medium text-[var(--text-secondary)]"
                 >
-                  {chip}
+                  <Icon className="h-3.5 w-3.5 text-[var(--highlight)]" aria-hidden="true" />
+                  <span>{item.label}</span>
                 </span>
-              ))}
-            </div>
+              );
+            })}
           </div>
         </section>
 
         {/* COMPACT FAQ (#faq) */}
         <section id="faq" className="scroll-mt-20 px-4 py-10 sm:px-6">
-          <div className="mx-auto max-w-3xl">
-            <h2 className="text-center text-xl font-bold tracking-tight text-[var(--text-primary)] sm:text-2xl">
-              Pertanyaan Umum
+          <div className="mx-auto max-w-2xl">
+            <h2 className="text-center text-lg font-bold tracking-tight text-[var(--text-primary)]">
+              FAQ
             </h2>
 
-            <div className="mt-5 space-y-2">
+            <div className="mt-4 space-y-2">
               {FAQ_ITEMS.map((item, idx) => {
                 const isOpen = openFaqIndex === idx;
                 return (
-                  <div
-                    key={item.q}
-                    className="bento-card overflow-hidden"
-                  >
+                  <div key={item.q} className="bento-card overflow-hidden">
                     <button
                       type="button"
                       aria-expanded={isOpen}
@@ -398,44 +420,10 @@ export function LandingShowcase({
             </div>
           </div>
         </section>
-
-        {/* FINAL CTA */}
-        <section className="px-4 py-6 sm:px-6">
-          <div className="bento-card rpg-frame mx-auto flex max-w-5xl flex-col items-center justify-between gap-4 p-6 text-center sm:flex-row sm:text-left">
-            <div>
-              <h2 className="text-lg font-bold tracking-tight text-[var(--text-primary)] sm:text-xl">
-                Siap mulai belajar lebih fokus?
-              </h2>
-              <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-                Langsung pakai sebagai Tamu offline atau sinkronkan dengan Google.
-              </p>
-            </div>
-            <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
-              <button
-                type="button"
-                onClick={onStartLearning}
-                className="btn-primary px-5 text-xs sm:text-sm"
-              >
-                <span>Buka Workspace</span>
-                <ArrowRight className="h-4 w-4" aria-hidden="true" />
-              </button>
-              {!user && (
-                <button
-                  type="button"
-                  onClick={() => openAuthModal("login")}
-                  className="btn-secondary px-4 text-xs sm:text-sm"
-                >
-                  <LogIn className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Masuk Google</span>
-                </button>
-              )}
-            </div>
-          </div>
-        </section>
       </main>
 
       {/* CLEAN FOOTER */}
-      <footer className="mx-auto mt-6 flex max-w-5xl flex-col items-center justify-between gap-3 border-t border-[var(--border-subtle)] px-4 py-6 text-xs text-[var(--text-muted)] sm:flex-row sm:px-6">
+      <footer className="mx-auto mt-4 flex max-w-5xl flex-col items-center justify-between gap-3 border-t border-[var(--border-subtle)] px-4 py-6 text-xs text-[var(--text-muted)] sm:flex-row sm:px-6">
         <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 sm:justify-start">
           <BrainCircuit
             className="h-4 w-4 text-[var(--highlight)]"
@@ -448,7 +436,7 @@ export function LandingShowcase({
           <span>{APP_INFO.developer}</span>
         </div>
 
-        <div className="flex flex-wrap items-center justify-center gap-2.5">
+        <div className="flex flex-wrap items-center justify-center gap-2">
           <a
             href={APP_INFO.instagram.url}
             target="_blank"

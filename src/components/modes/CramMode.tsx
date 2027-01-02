@@ -434,7 +434,7 @@ export function CramMode({
                         key={idx}
                         className="flex items-start gap-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)]/80 px-3.5 py-2.5 text-xs sm:text-sm leading-relaxed text-[var(--text-primary)]"
                       >
-                        <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-[#2563EB]/20 font-mono text-[10px] font-bold text-[#38BDF8]">
+                        <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-[var(--accent-soft)] font-mono text-[10px] font-bold text-[var(--highlight)]">
                           {idx + 1}
                         </span>
                         <div className="min-w-0 flex-1">
@@ -472,7 +472,7 @@ export function CramMode({
                   key={node.id}
                   className={`rounded-2xl border p-5 ${
                     node.hasMisconception
-                      ? "border-[#ef4444] bg-[var(--surface-panel)]"
+                      ? "border-[var(--status-danger)] bg-[var(--surface-panel)]"
                       : urgent
                         ? "border-[var(--border-strong)] bg-[var(--surface-panel)]"
                         : "border-[var(--border-subtle)] bg-[var(--surface-panel)]"
@@ -508,7 +508,7 @@ export function CramMode({
                         MASTERY {masteryPct}%
                       </span>
                       {node.hasMisconception && (
-                        <span className="inline-flex items-center gap-1 rounded-md bg-[rgba(239,68,68,0.18)] px-2 py-0.5 text-[#ef4444]">
+                        <span className="inline-flex items-center gap-1 rounded-md bg-[var(--status-danger-soft)] px-2 py-0.5 text-[var(--status-danger)]">
                           <AlertTriangle className="h-3 w-3" />
                           MISKONSEPSI
                         </span>
@@ -540,7 +540,7 @@ export function CramMode({
                             `Saya sedang kebut H-1 untuk konsep prioritas tinggi "${node.title}" (bobot ${weight}/5). Berikan 3 poin paling sering keluar di ujian & 1 jebakan soal yang harus diwaspadai!`
                           )
                         }
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#38BDF8]/40 bg-[#2563EB]/12 px-2.5 py-1.5 text-[11px] font-bold text-[#38BDF8] hover:bg-[#2563EB]/22"
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--highlight)]/40 bg-[var(--accent-soft)] px-2.5 py-1.5 text-[11px] font-bold text-[var(--highlight)] hover:bg-[var(--accent-bg)]/22"
                       >
                         <MessageSquare className="h-3 w-3" />
                         <span>Tanya Jebakan Ujian ke Tutor</span>
@@ -646,7 +646,7 @@ export function CramMode({
                 <div
                   className={`rounded-xl border px-3 py-2.5 text-center ${
                     secondsLeft <= 30
-                      ? "border-[#ef4444] bg-[rgba(239,68,68,0.14)]"
+                      ? "border-[var(--status-danger)] bg-[var(--status-danger-soft)]"
                       : "border-[var(--border-strong)] bg-[var(--surface-panel)]"
                   }`}
                 >
@@ -657,7 +657,7 @@ export function CramMode({
                   <div
                     className={`mt-0.5 font-mono text-base font-black ${
                       secondsLeft <= 30
-                        ? "text-[#ef4444]"
+                        ? "text-[var(--status-danger)]"
                         : "text-[var(--text-primary)]"
                     }`}
                   >
@@ -743,7 +743,7 @@ export function CramMode({
                     <button
                       type="button"
                       onClick={() => void handleDrillAnswer(false)}
-                      className="inline-flex items-center justify-center gap-2 rounded-xl border-2 border-[#ef4444] bg-[rgba(239,68,68,0.14)] px-4 py-3.5 text-sm font-bold text-[#ef4444] hover:bg-[rgba(239,68,68,0.22)]"
+                      className="inline-flex items-center justify-center gap-2 rounded-xl border-2 border-[var(--status-danger)] bg-[var(--status-danger-soft)] px-4 py-3.5 text-sm font-bold text-[var(--status-danger)] hover:bg-[var(--status-danger-soft)]"
                     >
                       <X className="h-4 w-4" />
                       <span>Salah (1)</span>
@@ -751,7 +751,7 @@ export function CramMode({
                     <button
                       type="button"
                       onClick={() => void handleDrillAnswer(true)}
-                      className="inline-flex items-center justify-center gap-2 rounded-xl border-2 border-[#22c55e] bg-[rgba(34,197,94,0.14)] px-4 py-3.5 text-sm font-bold text-[#22c55e] hover:bg-[rgba(34,197,94,0.22)]"
+                      className="inline-flex items-center justify-center gap-2 rounded-xl border-2 border-[var(--status-ok)] bg-[var(--status-ok-soft)] px-4 py-3.5 text-sm font-bold text-[var(--status-ok)] hover:bg-[var(--status-ok-soft)]"
                     >
                       <Check className="h-4 w-4" />
                       <span>Benar (2)</span>
@@ -790,7 +790,7 @@ export function CramMode({
                   <div className="font-mono text-[10px] text-[var(--text-muted)]">
                     BEST COMBO
                   </div>
-                  <div className="mt-1 font-mono text-lg font-bold text-[#f59e0b]">
+                  <div className="mt-1 font-mono text-lg font-bold text-[var(--status-warn)]">
                     x{bestCombo}
                   </div>
                 </div>

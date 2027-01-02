@@ -1118,6 +1118,12 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
                         : "border border-transparent text-[var(--text-muted)] hover:bg-[var(--surface-panel)]/70 hover:text-[var(--text-primary)]"
                     }`}
                   >
+                    {isActive && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute left-0 top-2.5 bottom-2.5 w-[3px] rounded-r-full bg-[var(--accent-bg)]"
+                      />
+                    )}
                     <span className="inline-flex items-center gap-3 min-w-0">
                       <Icon className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
                       <span className="truncate">{item.label}</span>
@@ -1207,7 +1213,7 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
                         handleSelectModule(e.target.value, false);
                       }
                     }}
-                    className="h-[38px] w-full cursor-pointer appearance-none truncate rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] pl-3 pr-8 text-xs sm:text-sm font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)]"
+                    className="h-11 sm:h-[38px] w-full cursor-pointer appearance-none truncate rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] pl-3 pr-8 text-xs sm:text-sm font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)]"
                   >
                     {modules
                       .filter((mod) => !mod.archived || mod.id === activeModule?.id)
@@ -1239,7 +1245,7 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
                 }}
                 title="Cari cepat (Ctrl+K)"
                 aria-label="Buka Pencarian Cepat Ctrl+K"
-                className="inline-flex h-[38px] min-w-[38px] shrink-0 items-center justify-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2.5 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                className="inline-flex h-11 min-w-[44px] sm:h-[38px] sm:min-w-[38px] shrink-0 items-center justify-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2.5 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
               >
                 <Search className="h-4 w-4" aria-hidden="true" />
                 <span className="hidden lg:inline">Cari</span>
@@ -1258,7 +1264,7 @@ function AppShellInner({ externalRefreshTick }: { externalRefreshTick: number })
                 }}
                 title={`Streak ${gamification.streakDays} hari · ${gamification.xp} XP`}
                 aria-label={`Streak ${gamification.streakDays} hari, ${gamification.xp} XP`}
-                className="inline-flex h-[38px] shrink-0 items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2.5 sm:px-3 font-mono text-xs font-medium tabular-nums text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)]"
+                className="inline-flex h-11 sm:h-[38px] shrink-0 items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-3 font-mono text-xs font-medium tabular-nums text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)]"
               >
                 <span className="inline-flex items-center gap-1 text-[var(--status-warn)]">
                   <Flame className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />

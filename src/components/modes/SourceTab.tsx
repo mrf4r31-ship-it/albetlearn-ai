@@ -318,7 +318,7 @@ export function SourceTab({
       part.toLowerCase() === trimmedQuery.toLowerCase() ? (
         <mark
           key={idx}
-          className="rounded bg-[#38bdf8]/30 px-1 py-0.5 font-semibold text-[var(--text-primary)] ring-1 ring-[#38bdf8]/60"
+          className="rounded bg-[var(--highlight-soft)] px-1 py-0.5 font-semibold text-[var(--text-primary)] ring-1 ring-[var(--focus-ring)]/60"
         >
           {part}
         </mark>
@@ -651,7 +651,7 @@ export function SourceTab({
                   >
                     {capturedParagraphIdx === idx ? (
                       <>
-                        <Check className="h-3 w-3 text-[#22c55e]" />
+                        <Check className="h-3 w-3 text-[var(--status-ok)]" />
                         <span>Tersimpan</span>
                       </>
                     ) : (

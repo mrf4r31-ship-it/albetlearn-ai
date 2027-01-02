@@ -16,6 +16,28 @@ import {
 } from "@/lib/cognitive/fire";
 import { useSettingsStore } from "@/store/useSettingsStore";
 
+export const LEARNING_UPDATED_EVENT = "albetlearn:learning-updated";
+
+export interface LearningUpdatedDetail {
+  moduleId: string;
+  mode?: string;
+  timestamp: number;
+}
+
+/**
+ * Broadcasts an immediate in-browser signal whenever any study mode commits
+ * BKT, FIRe, FSRS, or mastery changes so ReadinessBar, ModeWorkspace Next-Step,
+ * FocusHome, and Analytics refresh with zero stale state.
+ */
+export function emitLearningDataChanged(moduleId: string, mode?: string): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(
+    new CustomEvent<LearningUpdatedDetail>(LEARNING_UPDATED_EVENT, {
+      detail: { moduleId, mode, timestamp: Date.now() },
+    })
+  );
+}
+
 export interface RecordLearningOutcomeParams {
   moduleId: string;
   nodeId: string;
@@ -171,10 +193,13 @@ export async function recordLearningOutcome(
     createdAt: nowMs,
   };
   await db.studyLogs.put(logEntry);
+  await db.modules.update(moduleId, { updatedAt: nowMs }).catch(() => {});
 
   if (questType) {
     settings.recordQuestProgress(questType);
   }
+
+  emitLearningDataChanged(moduleId, mode);
 
   return {
     node: updatedNode,
@@ -316,12 +341,15 @@ export async function recordBatchLearningOutcomes(
     masteryGating,
     bktThreshold,
   });
+  await db.modules.update(moduleId, { updatedAt: nowMs }).catch(() => {});
   const unlockedNewPos =
     syncedNodes.filter((n) => n.unlocked).length > prevUnlockedCount;
 
   if (questType) {
     settings.recordQuestProgress(questType);
   }
+
+  emitLearningDataChanged(moduleId, mode);
 
   return {
     updatedNodes: syncedNodes,
@@ -330,7 +358,7 @@ export async function recordBatchLearningOutcomes(
   };
 }
 
-export type SmartNextActionTarget = "graph" | "recall" | "quiz" | "boss" | "feynman";
+export type SmartNextActionTarget = "graph" | "notes" | "recall" | "quiz" | "boss" | "feynman";
 
 export interface SmartModuleNextAction {
   target: SmartNextActionTarget;
@@ -338,6 +366,8 @@ export interface SmartModuleNextAction {
   eyebrow: string;
   description: string;
   actionLabel: string;
+  /** Compact 1–3 word pill label for ModeWorkspace top bar (desktop & mobile) */
+  shortLabel: string;
   estimate: string;
   accent: "blue" | "amber" | "emerald";
 }
@@ -348,11 +378,12 @@ export interface SmartModuleNextAction {
  */
 export async function computeSmartModuleNextAction(
   moduleId: string,
-  currentMode: LearningModeId | "blurting" | "podcast" | "notes"
+  currentMode: LearningModeId | "blurting" | "podcast" | "notes" | "source" | "capture"
 ): Promise<SmartModuleNextAction | null> {
-  const [nodes, cards] = await Promise.all([
+  const [nodes, cards, logCount] = await Promise.all([
     db.nodes.where("moduleId").equals(moduleId).toArray(),
     db.flashcards.where("moduleId").equals(moduleId).toArray(),
+    db.studyLogs.where("moduleId").equals(moduleId).count(),
   ]);
 
   if (nodes.length === 0) return null;
@@ -380,6 +411,7 @@ export async function computeSmartModuleNextAction(
         eyebrow: "Perbaiki Celah Pemahaman",
         description: `Konsep "${misconceptionNode.title}" masih rawan miskonsepsi — kunci ulang lewat Flashcard terfokus.`,
         actionLabel: "Latih Flashcard Konsep Ini",
+        shortLabel: "Koreksi Kartu",
         estimate: "~2 mnt",
         accent: "amber",
       };
@@ -390,24 +422,39 @@ export async function computeSmartModuleNextAction(
       eyebrow: "Uji Ulang Pemahaman",
       description: `Buktikan miskonsepsi di "${misconceptionNode.title}" sudah tuntas lewat Kuis Adaptif.`,
       actionLabel: "Lanjut Kuis Perbaikan",
+      shortLabel: "Kuis Koreksi",
       estimate: "~3 mnt",
       accent: "amber",
     };
   }
 
-  // 2. High mastery ready for Boss Bab
+  // 2. Fresh module (0 logs) currently on Peta -> read structured Catatan first
+  if (logCount === 0 && currentMode === "graph") {
+    return {
+      target: "notes",
+      eyebrow: "Pahami Inti Materi",
+      description: "Baca ringkasan terstruktur terlebih dahulu sebelum masuk latihan memori.",
+      actionLabel: "Buka Catatan",
+      shortLabel: "Catatan",
+      estimate: "~2 mnt",
+      accent: "blue",
+    };
+  }
+
+  // 3. High mastery ready for Boss Bab
   if (avgMastery >= 0.72 && currentMode !== "quiz") {
     return {
       target: "boss",
       eyebrow: "Siap Penaklukan Akhir",
-      description: `Penguasaan modul sudah ${Math.round(avgMastery * 100)}%. Saatnya uji tuntas di Arena Boss Bab (+50 XP)!`,
+      description: `Penguasaan modul sudah ${Math.round(avgMastery * 100)}%. Saatnya uji tuntas di Arena Boss Bab!`,
       actionLabel: "Tantang Boss Bab",
+      shortLabel: "Boss Bab",
       estimate: "~4 mnt",
       accent: "emerald",
     };
   }
 
-  // 3. Due Flashcards waiting
+  // 4. Due Flashcards waiting
   if (dueCards.length >= 2 && currentMode !== "recall") {
     return {
       target: "recall",
@@ -415,12 +462,13 @@ export async function computeSmartModuleNextAction(
       eyebrow: "Kunci Memori Aktif",
       description: `Ada ${dueCards.length} kartu jatuh tempo yang siap dikunci ke memori jangka panjang.`,
       actionLabel: "Review Flashcard",
+      shortLabel: `Flashcard (${dueCards.length})`,
       estimate: "~2 mnt",
       accent: "blue",
     };
   }
 
-  // 4. Next unmastered Pos on the Conquest Map
+  // 5. Next unmastered Pos on the Conquest Map
   if (nextWeakNode && currentMode !== "graph") {
     return {
       target: "graph",
@@ -428,18 +476,20 @@ export async function computeSmartModuleNextAction(
       eyebrow: "Lanjut Pos Penaklukan",
       description: `Pos "${nextWeakNode.title}" (${Math.round(nextWeakNode.masteryScore * 100)}%) menunggu untuk ditaklukkan.`,
       actionLabel: "Buka Peta Pos",
+      shortLabel: "Peta Pos",
       estimate: "~3 mnt",
       accent: "blue",
     };
   }
 
-  // 5. Otherwise test via Adaptive Quiz
+  // 6. Otherwise test via Adaptive Quiz
   return {
     target: "quiz",
     eyebrow: "Validasi Pemahaman",
     description:
       "Uji ketajaman konsep dengan soal adaptif agar progres Pos Penaklukan naik lebih cepat.",
     actionLabel: "Mulai Kuis Cepat",
+    shortLabel: "Kuis Adaptif",
     estimate: "~3 mnt",
     accent: "emerald",
   };

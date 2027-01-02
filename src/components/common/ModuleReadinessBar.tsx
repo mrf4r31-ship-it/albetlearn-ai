@@ -25,6 +25,7 @@ import {
 import { RichContent } from "@/components/common/RichContent";
 import { playCorrect, playTick } from "@/lib/audio/soundEngine";
 import { useSettingsStore } from "@/store/useSettingsStore";
+import { LEARNING_UPDATED_EVENT } from "@/lib/cognitive/learningEngine";
 
 interface ModuleReadinessBarProps {
   activeModule: StudyModule;
@@ -50,7 +51,6 @@ export function ModuleReadinessBar({
   onDataUpdated,
 }: ModuleReadinessBarProps) {
   const bktThreshold = useSettingsStore((s) => s.cognitive.bktThreshold);
-  const awardXp = useSettingsStore((s) => s.awardXp);
 
   const [nodes, setNodes] = useState<ConceptNode[]>([]);
   const [cards, setCards] = useState<Flashcard[]>([]);
@@ -77,21 +77,32 @@ export function ModuleReadinessBar({
 
   useEffect(() => {
     let active = true;
-    Promise.all([
-      db.nodes.where("moduleId").equals(activeModule.id).toArray(),
-      db.flashcards.where("moduleId").equals(activeModule.id).toArray(),
-      db.quizzes.where("moduleId").equals(activeModule.id).toArray(),
-    ])
-      .then(([modNodes, modCards, modQuizzes]) => {
-        if (!active) return;
-        setNodes(modNodes);
-        setCards(modCards);
-        setQuizzes(modQuizzes);
-        setSnapshotMs(Date.now());
-      })
-      .catch(() => {});
+    const fetchHealth = () => {
+      Promise.all([
+        db.nodes.where("moduleId").equals(activeModule.id).toArray(),
+        db.flashcards.where("moduleId").equals(activeModule.id).toArray(),
+        db.quizzes.where("moduleId").equals(activeModule.id).toArray(),
+      ])
+        .then(([modNodes, modCards, modQuizzes]) => {
+          if (!active) return;
+          setNodes(modNodes);
+          setCards(modCards);
+          setQuizzes(modQuizzes);
+          setSnapshotMs(Date.now());
+        })
+        .catch(() => {});
+    };
+    fetchHealth();
+    const onLearningUpdated = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ moduleId?: string }>).detail;
+      if (!detail?.moduleId || detail.moduleId === activeModule.id) {
+        fetchHealth();
+      }
+    };
+    window.addEventListener(LEARNING_UPDATED_EVENT, onLearningUpdated);
     return () => {
       active = false;
+      window.removeEventListener(LEARNING_UPDATED_EVENT, onLearningUpdated);
     };
   }, [activeModule.id, refreshSignal]);
 
@@ -197,7 +208,6 @@ export function ModuleReadinessBar({
     });
 
     setSavedQuizCardIds((prev) => new Set(prev).add(quiz.id));
-    awardXp(5, "Flashcard dari Klinik Kelemahan", 1);
     playCorrect(1);
     await loadModuleHealth();
     await onDataUpdated();
@@ -395,7 +405,7 @@ export function ModuleReadinessBar({
                     }}
                     className={`flex items-center justify-center gap-1.5 rounded-xl px-2.5 py-2 text-xs font-bold transition-colors ${
                       active
-                        ? "bg-[#2563EB] text-white"
+                        ? "bg-[var(--accent-bg)] text-white"
                         : "border border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                     }`}
                   >
@@ -466,7 +476,7 @@ export function ModuleReadinessBar({
                               setClinicOpen(false);
                               onJumpToGuidedNode(node.id);
                             }}
-                            className="inline-flex items-center gap-1 rounded-lg bg-[#2563EB] px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-[#1D4ED8]"
+                            className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent-bg)] px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-[var(--accent-hover)]"
                           >
                             <GraduationCap className="h-3.5 w-3.5" />
                             <span>Pelajari Bertahap</span>
@@ -477,9 +487,9 @@ export function ModuleReadinessBar({
                               setClinicOpen(false);
                               onPracticeNode(node.id);
                             }}
-                            className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--text-primary)] hover:border-[#38BDF8]"
+                            className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--text-primary)] hover:border-[var(--highlight)]"
                           >
-                            <Layers className="h-3 w-3 text-[#38BDF8]" />
+                            <Layers className="h-3 w-3 text-[var(--highlight)]" />
                             <span>Flashcard</span>
                           </button>
                           <button
@@ -492,7 +502,7 @@ export function ModuleReadinessBar({
                                 )}%). Tolong jelaskan ulang dari dasar pakai analogi singkat dan beri 1 contoh cepat!`
                               );
                             }}
-                            className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2.5 py-1.5 text-[11px] font-semibold text-[#38BDF8] hover:border-[#38BDF8]"
+                            className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--highlight)] hover:border-[var(--highlight)]"
                           >
                             <MessageSquare className="h-3 w-3" />
                             <span>Tanya Tutor</span>
@@ -564,7 +574,7 @@ export function ModuleReadinessBar({
                                   `Saya sering salah di soal ini:\n"${quiz.question}"\nKunci benar: "${quiz.correctAnswer}"\n\nTolong bedah jebakan soalnya dan kasih cara ingat cepat supaya tidak salah lagi!`
                                 );
                               }}
-                              className="inline-flex items-center gap-1 rounded-lg border border-[#38BDF8]/45 bg-[#2563EB]/15 px-2.5 py-1.5 text-[11px] font-bold text-[#38BDF8]"
+                              className="inline-flex items-center gap-1 rounded-lg border border-[var(--highlight)]/45 bg-[var(--accent-soft)] px-2.5 py-1.5 text-[11px] font-bold text-[var(--highlight)]"
                             >
                               <MessageSquare className="h-3 w-3" />
                               <span>Tanya Tutor</span>
@@ -629,7 +639,7 @@ export function ModuleReadinessBar({
                             }}
                             className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--text-primary)]"
                           >
-                            <Layers className="h-3 w-3 text-[#38BDF8]" />
+                            <Layers className="h-3 w-3 text-[var(--highlight)]" />
                             <span>Latih Kartu</span>
                           </button>
                         </div>
@@ -646,7 +656,7 @@ export function ModuleReadinessBar({
                 type="button"
                 disabled={metrics.totalWeakCount === 0}
                 onClick={() => void handleCopyWeakCheatSheet()}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-panel)] px-3 py-2 text-xs font-bold text-[var(--text-primary)] hover:border-[#38BDF8] disabled:opacity-40"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-panel)] px-3 py-2 text-xs font-bold text-[var(--text-primary)] hover:border-[var(--highlight)] disabled:opacity-40"
               >
                 {copiedCheatSheet ? (
                   <>
@@ -655,7 +665,7 @@ export function ModuleReadinessBar({
                   </>
                 ) : (
                   <>
-                    <ClipboardCopy className="h-3.5 w-3.5 text-[#38BDF8]" />
+                    <ClipboardCopy className="h-3.5 w-3.5 text-[var(--highlight)]" />
                     <span>Salin Cheat Sheet Kelemahan</span>
                   </>
                 )}

@@ -1734,7 +1734,7 @@ export function UploadHub({
   const duplicatePairs = findDuplicateModulePairs(activeModulesList, 0.65);
 
   return (
-    <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-5 px-4 py-5 sm:px-8 sm:py-6">
+    <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-5 px-4 py-4 sm:px-6 sm:py-5">
       {/* Clean Header + 2 Secondary Buttons (Muat Demo, Bedah Soal) */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div className="min-w-0">
@@ -1754,9 +1754,6 @@ export function UploadHub({
               </span>
             )}
           </div>
-          <p className="mt-1 text-xs sm:text-sm text-[var(--text-muted)]">
-            Dari file apa pun, tautan web, suara/teks, foto screenshot, atau langsung dari topik.
-          </p>
         </div>
 
         <div className="flex shrink-0 flex-wrap items-center gap-2">
@@ -1964,7 +1961,7 @@ export function UploadHub({
                       setTopicTitle(idea.label);
                       setTopicFocus(idea.focus);
                     }}
-                    className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-2.5 py-1 text-[11px] font-semibold text-[var(--text-secondary)] transition-colors hover:border-[#38BDF8]/60 hover:text-[var(--text-primary)]"
+                    className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-2.5 py-1 text-[11px] font-semibold text-[var(--text-secondary)] transition-colors hover:border-[var(--highlight)]/60 hover:text-[var(--text-primary)]"
                   >
                     {idea.label}
                   </button>
@@ -2279,15 +2276,8 @@ export function UploadHub({
                 {/* PDF > 15 pages range / chapter picker */}
                 {pdfInspection && pdfInspection.requiresPageSelection && (
                   <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] p-4 space-y-3">
-                    <div>
-                      <div className="text-xs font-bold uppercase tracking-wider text-[var(--text-primary)]">
-                        PDF {pdfInspection.numPages} Halaman · Default Semua Halaman
-                      </div>
-                      <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-                        Default otomatis mencakup seluruh isi file (Hal. 1–
-                        {pdfInspection.numPages}). Anda bisa memilih bab atau
-                        rentang halaman tertentu jika ingin fokus sebagian.
-                      </p>
+                    <div className="text-xs font-semibold text-[var(--text-primary)]">
+                      Halaman PDF (1–{pdfInspection.numPages})
                     </div>
 
                     <div className="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto pr-1">
@@ -3175,7 +3165,7 @@ export function UploadHub({
                           {mod.sourceType}
                         </span>
                         {isSelected && (
-                          <span className="rounded bg-[#2563EB]/20 px-1.5 py-0.5 text-[10px] font-bold text-[#38BDF8]">
+                          <span className="rounded bg-[var(--accent-soft)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--highlight)]">
                             Aktif
                           </span>
                         )}
@@ -3200,9 +3190,9 @@ export function UploadHub({
                     <button
                       type="button"
                       onClick={() => onSelectModule(mod.id, true)}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-bg)] px-3.5 py-1.5 text-xs font-semibold text-[var(--text-primary)] transition-colors hover:border-[#38BDF8]"
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-bg)] px-3.5 py-1.5 text-xs font-semibold text-[var(--text-primary)] transition-colors hover:border-[var(--highlight)]"
                     >
-                      <BookOpen className="h-3.5 w-3.5 text-[#38BDF8]" />
+                      <BookOpen className="h-3.5 w-3.5 text-[var(--highlight)]" />
                       <span>Buka</span>
                     </button>
 

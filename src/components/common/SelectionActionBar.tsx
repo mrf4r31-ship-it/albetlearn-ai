@@ -10,7 +10,6 @@ import {
   Sparkles,
 } from "lucide-react";
 import { db } from "@/lib/db/dexie";
-import { useSettingsStore } from "@/store/useSettingsStore";
 import { playCorrect, playTick } from "@/lib/audio/soundEngine";
 
 interface SelectionActionBarProps {
@@ -36,7 +35,6 @@ export function SelectionActionBar({
 }: SelectionActionBarProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const barRef = useRef<HTMLDivElement>(null);
-  const awardXp = useSettingsStore((s) => s.awardXp);
 
   const [selection, setSelection] = useState<FloatingSelection | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -181,9 +179,8 @@ export function SelectionActionBar({
     });
 
     playCorrect(1);
-    awardXp(5, "Flashcard dari Highlight", 1);
     await onDataUpdated?.();
-    flashNotice("Berhasil dijadikan Flashcard FSRS (+5 XP)!");
+    flashNotice("Berhasil dijadikan Flashcard FSRS!");
   };
 
   const handleSaveCapture = async () => {
@@ -198,9 +195,8 @@ export function SelectionActionBar({
       updatedAt: now,
     });
     playTick();
-    awardXp(5, "Simpan Highlight ke Tempel", 1);
     await onDataUpdated?.();
-    flashNotice("Tersimpan ke tab Tempel (+5 XP)!");
+    flashNotice("Tersimpan ke tab Tempel!");
   };
 
   return (
@@ -224,14 +220,14 @@ export function SelectionActionBar({
             left: `${selection.left}px`,
             transform: "translateX(-50%)",
           }}
-          className="no-print z-50 flex max-w-[calc(100vw-16px)] flex-wrap items-center justify-center gap-1 rounded-2xl border border-[var(--highlight)]/65 bg-[#0C1730]/95 px-2 py-1.5 text-[11px] font-bold text-slate-100 shadow-2xl shadow-blue-950/70 backdrop-blur-md"
+          className="no-print z-50 flex max-w-[calc(100vw-16px)] flex-wrap items-center justify-center gap-1 rounded-2xl border border-[var(--highlight)]/65 bg-[var(--surface-panel)]/95 px-2 py-1.5 text-[11px] font-bold text-slate-100 shadow-2xl shadow-blue-950/70 backdrop-blur-md"
         >
           {onAskTutor && (
             <>
               <button
                 type="button"
                 onClick={() => handleAskTutor(false)}
-                className="inline-flex items-center gap-1 rounded-xl bg-[#2563EB] px-2.5 py-1 text-white transition-opacity hover:opacity-90"
+                className="inline-flex items-center gap-1 rounded-xl bg-[var(--accent-bg)] px-2.5 py-1 text-white transition-opacity hover:opacity-90"
               >
                 <MessageSquare className="h-3 w-3" />
                 <span>Tanya Tutor</span>
@@ -268,7 +264,7 @@ export function SelectionActionBar({
       {feedback && (
         <div
           role="status"
-          className="no-print fixed bottom-24 left-1/2 z-50 -translate-x-1/2 inline-flex max-w-[calc(100vw-24px)] items-center gap-1.5 rounded-full border border-emerald-400/50 bg-[#0C1730]/95 px-4 py-2 text-center text-xs font-bold text-emerald-300 shadow-xl backdrop-blur-md md:bottom-6"
+          className="no-print fixed bottom-24 left-1/2 z-50 -translate-x-1/2 inline-flex max-w-[calc(100vw-24px)] items-center gap-1.5 rounded-full border border-emerald-400/50 bg-[var(--surface-panel)]/95 px-4 py-2 text-center text-xs font-bold text-emerald-300 shadow-xl backdrop-blur-md md:bottom-6"
         >
           <Check className="h-3.5 w-3.5" />
           <span>{feedback}</span>

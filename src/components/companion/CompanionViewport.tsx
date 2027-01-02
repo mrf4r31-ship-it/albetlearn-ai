@@ -245,11 +245,11 @@ export function CompanionViewport({
             playTick();
             setMinimized(false);
           }}
-          className={`pointer-events-auto fixed bottom-20 right-3 md:bottom-4 inline-flex items-center gap-1.5 rounded-full border border-[#38BDF8]/50 bg-[#0C1730]/92 px-3 py-1.5 text-xs font-bold text-slate-100 shadow-xl ${
+          className={`pointer-events-auto fixed bottom-20 right-3 md:bottom-4 inline-flex items-center gap-1.5 rounded-full border border-[var(--highlight)]/50 bg-[var(--surface-panel)]/95 px-3 py-1.5 text-xs font-bold text-slate-100 shadow-xl ${
             tutorSidebarOpen ? "md:right-4 xl:right-[360px]" : "md:right-4"
           }`}
         >
-          <Sparkles className="h-3.5 w-3.5 text-[#38BDF8]" />
+          <Sparkles className="h-3.5 w-3.5 text-[var(--highlight)]" />
           <span>Makima VRM</span>
         </button>
       </div>
@@ -270,14 +270,14 @@ export function CompanionViewport({
           title={customVrmName ?? "Model VRM Kustom"}
           className="h-[224px] w-full cursor-pointer"
         />
-        <div className="mt-1 flex items-center gap-1 rounded-full border border-[#38BDF8]/40 bg-[#0C1730]/92 px-2 py-1 shadow-xl backdrop-blur-md">
+        <div className="mt-1 flex items-center gap-1 rounded-full border border-[var(--highlight)]/40 bg-[var(--surface-panel)]/95 px-2 py-1 shadow-xl backdrop-blur-md">
           <button
             type="button"
             onClick={() => {
               playTick();
               setChatOpen(!chatOpen);
             }}
-            className="inline-flex items-center gap-1 rounded-full bg-[#2563EB] px-2 py-0.5 text-[10px] font-extrabold text-white"
+            className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-bg)] px-2 py-0.5 text-[10px] font-extrabold text-white"
           >
             <MessageSquare className="h-2.5 w-2.5" />
             <span>Ngobrol</span>
@@ -289,7 +289,7 @@ export function CompanionViewport({
               toggleMute();
             }}
             aria-label="Toggle suara Makima"
-            className="rounded-full p-1 text-[#38BDF8]"
+            className="rounded-full p-1 text-[var(--highlight)]"
           >
             {voiceSource === "mute" ? (
               <VolumeX className="h-3 w-3 text-slate-400" />

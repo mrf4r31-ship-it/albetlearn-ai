@@ -93,7 +93,9 @@ export function PomodoroPill() {
     playQuestComplete();
     if (phase === "focus") {
       const store = useSettingsStore.getState();
-      store.awardXp(25, `Fokus Pomodoro ${focusMinutes} Menit`);
+      store.awardXp(25, `Fokus Pomodoro ${focusMinutes} Menit`, 1, {
+        bypassAiCooldown: true,
+      });
       store.recordQuestProgress("session");
     }
     const timer = window.setTimeout(() => {
@@ -165,7 +167,7 @@ export function PomodoroPill() {
               <span className="font-mono text-[10px] font-bold uppercase tracking-widest text-[var(--highlight)]">
                 {phase === "focus" ? "Pomodoro Fokus" : "Jeda Istirahat"}
               </span>
-              <span className="font-mono text-[10px] text-[#22c55e]">
+              <span className="font-mono text-[10px] text-[var(--status-ok)]">
                 +25 XP / siklus
               </span>
             </div>

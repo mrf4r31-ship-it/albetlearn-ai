@@ -558,7 +558,6 @@ export function PodcastMode({
         });
 
         if (!options.isOpening) {
-          awardXp(5, "Obrolan Live Podcast Makima");
           comp.awardBondXp(3, "podcast");
           useSettingsStore.getState().recordQuestProgress("session");
         }
@@ -612,7 +611,6 @@ export function PodcastMode({
       activeModule.summary,
       activeModule.title,
       activeTopicIdx,
-      awardXp,
       companionBondXp,
       companionPersonaTone,
       coveredTopicIds,
@@ -1362,7 +1360,6 @@ export function PodcastMode({
       createdAt: now,
       updatedAt: now,
     });
-    awardXp(10, "Simpan Ringkasan Podcast Live");
     setSavedSummaryNotice("Poin obrolan tersimpan di tab Tempel!");
     window.setTimeout(() => setSavedSummaryNotice(null), 2800);
     await onDataUpdated();
@@ -1447,14 +1444,9 @@ export function PodcastMode({
               </div>
               <h2 className="mt-0.5 truncate text-base font-bold text-[var(--text-primary)]">
                 {studioTab === "live_talkshow"
-                  ? `Podcast Interaktif · ${activeModule.title}`
-                  : autoScript?.title ?? `Podcast Otomatis · ${activeModule.title}`}
+                  ? `Podcast · ${activeModule.title}`
+                  : autoScript?.title ?? `Podcast · ${activeModule.title}`}
               </h2>
-              <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-                {studioTab === "live_talkshow"
-                  ? "Ngobrol langsung 2 arah (suara & chat) bareng Host Makima — asik, santai, tidak kaku, fokus memahami materi."
-                  : "Episode siap dengar dipandu Host Makima & Co-Host — tinggal tekan Putar untuk menguasai inti materi tanpa tegang."}
-              </p>
             </div>
           </div>
 
@@ -1864,7 +1856,7 @@ export function PodcastMode({
                   </div>
 
                   {savedSummaryNotice && (
-                    <div className="flex items-center gap-1.5 rounded-lg border border-[#22c55e]/40 bg-[#22c55e]/10 px-2.5 py-1.5 text-[11px] font-semibold text-[#22c55e]">
+                    <div className="flex items-center gap-1.5 rounded-lg border border-[var(--status-ok)]/40 bg-[var(--status-ok-soft)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--status-ok)]">
                       <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
                       <span>{savedSummaryNotice}</span>
                     </div>
@@ -2065,13 +2057,13 @@ export function PodcastMode({
             className="space-y-4 border-t border-[var(--border-subtle)] pt-4"
           >
             {autoErrorMsg && (
-              <div className="rounded-xl border border-[#ef4444]/60 bg-[#ef4444]/10 px-3.5 py-2.5 text-xs text-[var(--text-primary)]">
+              <div className="rounded-xl border border-[var(--status-danger)]/60 bg-[var(--status-danger-soft)] px-3.5 py-2.5 text-xs text-[var(--text-primary)]">
                 {autoErrorMsg}
               </div>
             )}
 
             {autoSaveNotice && (
-              <div className="flex items-center gap-2 rounded-xl border border-[#22c55e]/50 bg-[#22c55e]/12 px-3.5 py-2 text-xs font-semibold text-[#22c55e]">
+              <div className="flex items-center gap-2 rounded-xl border border-[var(--status-ok)]/50 bg-[var(--status-ok-soft)] px-3.5 py-2 text-xs font-semibold text-[var(--status-ok)]">
                 <CheckCircle2 className="h-4 w-4 shrink-0" />
                 <span>{autoSaveNotice}</span>
               </div>
@@ -2262,7 +2254,7 @@ export function PodcastMode({
                             disabled={!isAutoPlaying}
                             onClick={stopAutoPlayback}
                             aria-label="Hentikan Podcast Otomatis"
-                            className="flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--text-secondary)] hover:border-[#ef4444] hover:text-[#ef4444] disabled:opacity-40"
+                            className="flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--text-secondary)] hover:border-[var(--status-danger)] hover:text-[var(--status-danger)] disabled:opacity-40"
                           >
                             <Square className="h-3.5 w-3.5" />
                           </button>
@@ -2361,7 +2353,7 @@ export function PodcastMode({
                     <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-3">
                       {ttsSupported && availableVoices.length >= 2 ? (
                         <label className="flex min-w-0 flex-1 items-center gap-2 text-[11px] text-[var(--text-secondary)]">
-                          <span className="shrink-0 font-mono text-[10px] font-bold uppercase text-[#22c55e]">
+                          <span className="shrink-0 font-mono text-[10px] font-bold uppercase text-[var(--status-ok)]">
                             Co-Host
                           </span>
                           <select
@@ -2478,8 +2470,8 @@ export function PodcastMode({
                                 <span
                                   className={`mt-0.5 shrink-0 rounded-md px-2 py-0.5 font-mono text-[10px] font-extrabold uppercase ${
                                     isHost
-                                      ? "bg-[#2563eb]/20 text-[var(--highlight)]"
-                                      : "bg-[#22c55e]/20 text-[#22c55e]"
+                                      ? "bg-[var(--accent-soft)] text-[var(--highlight)]"
+                                      : "bg-[var(--status-ok-soft)] text-[var(--status-ok)]"
                                   }`}
                                 >
                                   {isHost ? "Makima · Host" : "Co-Host"}

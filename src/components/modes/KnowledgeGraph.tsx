@@ -42,6 +42,7 @@ import {
   propagateFireCredit,
   type FirePropagationResult,
 } from "@/lib/cognitive/fire";
+import { emitLearningDataChanged } from "@/lib/cognitive/learningEngine";
 import { RichContent } from "@/components/common/RichContent";
 import { SpeakButton } from "@/components/common/SpeakButton";
 import { ContextualExplain } from "@/components/common/ContextualExplain";
@@ -760,18 +761,19 @@ export function KnowledgeGraph({
       if (nextPos) {
         setFocusedNodeId(nextPos.id);
       }
+      emitLearningDataChanged(moduleId, "graph");
       await onDataUpdated();
 
       playNodeUnlock();
 
+      // Strict Rank Rule: manual Pos checkoff updates the map without granting free Rank XP
+      // (XP & Rank are earned strictly through solo Quizzes, Flashcards, Boss, Blurting, or Feynman)
       const settingsState = useSettingsStore.getState();
-      const xpRes = settingsState.awardXp(20, "Pos Dikuasai!");
       settingsState.unlockBadge("mastery-pioneer");
-      settingsState.recordQuestProgress("session");
       const fid = ++floaterSeqRef.current;
       setXpFloaters((prev) => [
         ...prev.slice(-3),
-        { id: fid, amount: xpRes.awardedAmount, label: "Pos Takluk" },
+        { id: fid, amount: 0, label: "Pos Ditandai" },
       ]);
       window.setTimeout(() => {
         setXpFloaters((prev) => prev.filter((item) => item.id !== fid));

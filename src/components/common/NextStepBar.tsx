@@ -40,7 +40,7 @@ export function NextStepBar({
       ? "border-amber-400/40"
       : accent === "emerald"
       ? "border-emerald-400/40"
-      : "border-[#38BDF8]/35";
+      : "border-[var(--highlight)]/35";
 
   const accentText =
     accent === "amber"

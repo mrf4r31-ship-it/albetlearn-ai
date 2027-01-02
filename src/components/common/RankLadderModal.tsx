@@ -28,12 +28,12 @@ interface RankLadderModalProps {
 }
 
 const RANK_XP_SOURCES = [
-  { label: "Selesaikan Tryout CBT Lintas Modul", xp: "+60 XP" },
-  { label: "Taklukkan Boss Fight Modul", xp: "+50 XP" },
-  { label: "Selesaikan 3/3 Misi Harian", xp: "+50 XP" },
-  { label: "1 Siklus Pomodoro Fokus", xp: "+25 XP" },
-  { label: "Tebus Soal di Klinik Salah", xp: "+15 XP" },
-  { label: "Review Kartu Uji Jujur / Kuis Benar", xp: "+10 XP" },
+  { label: "Tryout CBT Lintas Modul (mandiri ≥60%)", xp: "+60 XP" },
+  { label: "Taklukkan Boss Bab (mandiri)", xp: "+40–60 XP" },
+  { label: "Selesaikan 3/3 Misi Harian (mandiri)", xp: "+50 XP" },
+  { label: "1 Siklus Pomodoro Fokus penuh", xp: "+25 XP" },
+  { label: "Lulus Feynman / Blurting (mandiri)", xp: "+15–20 XP" },
+  { label: "Flashcard / Kuis Benar (tanpa AI)", xp: "+10 XP" },
 ];
 
 export function RankLadderModal({
@@ -96,6 +96,17 @@ export function RankLadderModal({
 
         {/* Body */}
         <div className="flex-1 space-y-5 overflow-y-auto p-5">
+          {/* Strict Anti-AI-Assist Rank Rule Banner */}
+          <div className="flex items-start gap-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-3.5 py-2.5 text-xs">
+            <Shield className="mt-0.5 h-4 w-4 shrink-0 text-[var(--status-ok)]" aria-hidden="true" />
+            <div className="text-[var(--text-secondary)]">
+              <strong className="text-[var(--text-primary)]">Aturan Rank Ketat:</strong>{" "}
+              XP hanya bertambah dari jawaban mandiri. Bantuan AI (Makima, Tutor, Bedah Soal) ={" "}
+              <strong className="text-[var(--status-warn)]">0 XP</strong> · Maks{" "}
+              <span className="font-mono tabular-nums text-[var(--text-primary)]">450 XP/hari</span>.
+            </div>
+          </div>
+
           {/* Active Player Rank Hero (Clean 1-Level Surface, No Card Soup) */}
           <div className="rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] p-4 sm:p-5 space-y-3">
             <div className="flex flex-wrap items-center gap-4">

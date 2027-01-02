@@ -480,7 +480,9 @@ export function NotesTab({
         playCorrect(1);
         if (!quickQuizDoneIds.has(q.id)) {
           setQuickQuizDoneIds((prev) => new Set(prev).add(q.id));
-          awardXp(10, "Uji Paham Kilat Catatan", 1);
+          awardXp(10, "Uji Paham Kilat Catatan", 1, {
+            dedupeKey: `notes_quiz_${q.id}`,
+          });
         }
       } else {
         playWrong();
@@ -519,7 +521,6 @@ export function NotesTab({
     setXpClaimed(true);
     await persistNote(content, true);
     playCorrect(2);
-    awardXp(20, "Menyelesaikan Catatan Modul");
     useSettingsStore.getState().recordQuestProgress("session");
     void useCompanionStore.getState().triggerReaction(
       "note_done",
@@ -662,7 +663,7 @@ export function NotesTab({
                     }}
                     className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-[var(--text-primary)] hover:bg-white/[0.06]"
                   >
-                    <FileDown className="h-3.5 w-3.5 text-[#38BDF8]" />
+                    <FileDown className="h-3.5 w-3.5 text-[var(--highlight)]" />
                     <span>Ekspor PDF</span>
                   </button>
                   <button
@@ -695,7 +696,7 @@ export function NotesTab({
 
         {/* Undo banner after regenerate */}
         {undoSnapshot && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#38BDF8]/40 bg-[#132347]/65 px-3 py-2 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--highlight)]/40 bg-[var(--surface-elevated)]/65 px-3 py-2 text-xs">
             <span className="text-[var(--text-primary)]">
               Catatan baru saja disusun ulang. Ingin mengembalikan catatan sebelumnya?
             </span>
@@ -703,7 +704,7 @@ export function NotesTab({
               <button
                 type="button"
                 onClick={() => void handleUndoRegenerate()}
-                className="inline-flex items-center gap-1 rounded-lg bg-[#2563EB] px-2.5 py-1 font-bold text-white hover:bg-[#1D4ED8]"
+                className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent-bg)] px-2.5 py-1 font-bold text-white hover:bg-[var(--accent-hover)]"
               >
                 <Undo2 className="h-3.5 w-3.5" />
                 <span>Urungkan</span>
@@ -1003,7 +1004,9 @@ export function NotesTab({
           >
             <article
               ref={articleRef}
-              className="albet-print-notes bento-card rpg-frame min-w-0 p-5 sm:p-7"
+              className={`albet-print-notes bento-card rpg-frame min-w-0 p-5 sm:p-7 ${
+                viewMode === "preview" ? "mx-auto w-full max-w-[74ch]" : ""
+              }`}
             >
               <div className="mb-4 flex items-center justify-between border-b border-[var(--border-subtle)] pb-3">
                 <div className="min-w-0">

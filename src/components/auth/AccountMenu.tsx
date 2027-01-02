@@ -11,13 +11,16 @@ import {
   LogOut,
   Maximize2,
   Minimize2,
+  Moon,
   MoreHorizontal,
   RefreshCw,
   SlidersHorizontal,
   Sparkles,
+  Sun,
   User as UserIcon,
 } from "lucide-react";
 import { useAuth } from "@/components/auth/AuthProvider";
+import { useSettingsStore } from "@/store/useSettingsStore";
 
 export interface AccountMenuAiStatus {
   connected: boolean;
@@ -64,6 +67,9 @@ export function AccountMenu({
     syncNow,
   } = useAuth();
 
+  const { appearance, updateAppearance } = useSettingsStore();
+  const isLightTheme = appearance.theme === "light";
+
   const [menuOpen, setMenuOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -100,13 +106,15 @@ export function AccountMenu({
         onClick={() => setMenuOpen((o) => !o)}
         aria-label="Menu lainnya, status AI, akun, dan pengaturan"
         aria-expanded={menuOpen}
-        title="Menu lainnya (Zen, AI Cloud, Akun, Pengaturan)"
-        className="relative inline-flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+        aria-controls="topbar-more-menu"
+        title="Menu lainnya (Tema, Zen, AI Cloud, Akun, Pengaturan)"
+        className="relative inline-flex h-11 w-11 sm:h-[38px] sm:w-[38px] shrink-0 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
       >
-        <MoreHorizontal className="h-4 w-4" />
+        <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
         {aiStatus && (
           <span
-            className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full"
+            aria-hidden="true"
+            className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full"
             style={{ backgroundColor: aiStatusColor }}
           />
         )}
@@ -114,6 +122,7 @@ export function AccountMenu({
 
       {menuOpen && (
         <div
+          id="topbar-more-menu"
           data-testid="topbar-more-menu"
           className="fixed right-3 top-16 z-50 w-[min(17rem,calc(100vw-1.5rem))] space-y-2.5 rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-panel)] p-3 shadow-2xl sm:absolute sm:right-0 sm:top-full sm:mt-2 sm:w-68"
         >
@@ -129,7 +138,7 @@ export function AccountMenu({
                     className="h-8 w-8 shrink-0 rounded-lg border border-[var(--border-subtle)] object-cover"
                   />
                 ) : (
-                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#2563EB] font-mono text-[11px] font-bold text-white">
+                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--accent-bg)] font-mono text-[11px] font-bold text-white">
                     {getInitials(profile.fullName)}
                   </span>
                 )}
@@ -211,6 +220,26 @@ export function AccountMenu({
 
           {/* Actions */}
           <div className="space-y-1">
+            <button
+              type="button"
+              onClick={() => {
+                updateAppearance({ theme: isLightTheme ? "obsidian" : "light" });
+              }}
+              className="flex min-h-[40px] w-full items-center justify-between rounded-xl px-2.5 py-2 text-left text-xs font-semibold text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-hover)]"
+            >
+              <span className="inline-flex items-center gap-2">
+                {isLightTheme ? (
+                  <Moon className="h-3.5 w-3.5 text-[var(--highlight)]" aria-hidden="true" />
+                ) : (
+                  <Sun className="h-3.5 w-3.5 text-[var(--highlight)]" aria-hidden="true" />
+                )}
+                <span>{isLightTheme ? "Mode Gelap" : "Mode Terang"}</span>
+              </span>
+              <span className="rounded bg-[var(--surface-bg)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-muted)]">
+                {isLightTheme ? "Light" : "Dark"}
+              </span>
+            </button>
+
             {onToggleZen && (
               <button
                 type="button"
@@ -218,13 +247,13 @@ export function AccountMenu({
                   setMenuOpen(false);
                   onToggleZen();
                 }}
-                className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left text-xs font-semibold text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-hover)]"
+                className="flex min-h-[40px] w-full items-center justify-between rounded-xl px-2.5 py-2 text-left text-xs font-semibold text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-hover)]"
               >
                 <span className="inline-flex items-center gap-2">
                   {zenMode ? (
-                    <Minimize2 className="h-3.5 w-3.5 text-[var(--highlight)]" />
+                    <Minimize2 className="h-3.5 w-3.5 text-[var(--highlight)]" aria-hidden="true" />
                   ) : (
-                    <Maximize2 className="h-3.5 w-3.5 text-[var(--highlight)]" />
+                    <Maximize2 className="h-3.5 w-3.5 text-[var(--highlight)]" aria-hidden="true" />
                   )}
                   <span>{zenMode ? "Keluar Mode Zen" : "Mode Zen"}</span>
                 </span>
@@ -241,9 +270,9 @@ export function AccountMenu({
                   setMenuOpen(false);
                   onOpenSettings();
                 }}
-                className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-semibold text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-hover)]"
+                className="flex min-h-[40px] w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-semibold text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-hover)]"
               >
-                <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--highlight)]" />
+                <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--highlight)]" aria-hidden="true" />
                 <span>Pengaturan</span>
               </button>
             )}
@@ -255,9 +284,9 @@ export function AccountMenu({
                   setMenuOpen(false);
                   onOpenLanding();
                 }}
-                className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-semibold text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                className="flex min-h-[40px] w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-semibold text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
               >
-                <Compass className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                <Compass className="h-3.5 w-3.5 text-[var(--text-muted)]" aria-hidden="true" />
                 <span>Lihat Halaman Fitur</span>
               </button>
             )}
@@ -309,7 +338,7 @@ export function AccountMenu({
                   setMenuOpen(false);
                   openAuthModal("login");
                 }}
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#2563EB] px-3 py-2 text-xs font-bold text-white transition-colors hover:bg-[#1D4ED8]"
+                className="flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent-bg)] px-3 py-2 text-xs font-bold text-white transition-colors hover:bg-[var(--accent-hover)]"
               >
                 <LogIn className="h-3.5 w-3.5" />
                 <span>Masuk / Daftar Akun</span>

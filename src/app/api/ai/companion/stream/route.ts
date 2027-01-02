@@ -9,7 +9,10 @@ import {
   MAKIMA_SYSTEM_PROMPT,
   type PersonaTonePreset,
 } from "@/lib/companion/makimaPersona";
-import { detectBadBehaviorTease } from "@/lib/companion/integrityGuard";
+import {
+  detectBadBehaviorTease,
+  detectCheatAttempt,
+} from "@/lib/companion/integrityGuard";
 
 export const maxDuration = 45;
 export const dynamic = "force-dynamic";
@@ -98,15 +101,17 @@ PETA LENGKAP AKSI AUTOPILOT (1 BARIS JSON VALID PER AKSI):
 - Buat & langsung mulai kuis 3–100 soal + pilih tipe soal: [ACTION:{"type":"launch_quiz","count":50,"quizFormat":"pilihan_ganda"|"benar_salah"|"esai"|"studi_kasus"|"campuran","difficulty":"easy"|"medium"|"hard"|"adaptive","focus":"all"|"weak","mode":"standard"|"boss"|"blitz"|"revenge","freshGenerate":true,"label":"..."}]
 - Navigasi fitur penuh: [ACTION:{"type":"navigate","target":"home"|"upload"|"upload_file"|"upload_url"|"upload_paste"|"upload_image"|"upload_topic"|"analytics"|"ai-studio"|"settings"|"settings_voice"|"settings_study"|"settings_advanced"|"rank_ladder"|"command_palette"|"tutor_sidebar"|"step_solver"|"cbt"|"graph"|"guided"|"notes"|"recall"|"quiz"|"boss"|"blitz"|"revenge"|"podcast"|"blurting"|"feynman"|"cram"|"source"|"capture","label":"..."}]
 - Pilih modul aktif: [ACTION:{"type":"select_module","moduleQuery":"nama modul","openWorkspace":true,"label":"..."}]
-- Klik tombol/opsi apa pun, isi kolom teks, atau scroll di layar aktif: [ACTION:{"type":"interact_screen","operation":"click_button"|"fill_input"|"scroll","targetText":"teks tombol/opsi","value":"teks input","direction":"down"|"up"|"top"|"bottom","label":"..."}]
-- Tandai konsep dikuasai (1 konsep atau "all" untuk semua): [ACTION:{"type":"mark_node_mastered","nodeQuery":"nama konsep atau all","label":"..."}]
-- Tambah XP / atur Streak RPG: [ACTION:{"type":"adjust_gamification","xpDelta":250,"streakDays":5,"reason":"...","label":"..."}]
+- Klik tombol navigasi/scroll di layar non-ujian: [ACTION:{"type":"interact_screen","operation":"scroll","direction":"down"|"up"|"top"|"bottom","label":"..."}]
 - Simpan cepat ke Tempel Cepat: [ACTION:{"type":"create_quick_capture","text":"rumus/definisi penting","tags":["catatan"],"label":"..."}]
 - Timer Pomodoro: [ACTION:{"type":"control_pomodoro","command":"start"|"pause"|"reset","minutes":25,"label":"..."}]
 - Ubah pengaturan apa pun (termasuk quizQuestionCount 3..100 & quizFormat): [ACTION:{"type":"update_setting","setting":"theme"|"textSize"|"zenMode"|"quizQuestionCount"|"quizDifficulty"|"quizFormat"|"masteryGating"|"soundEnabled"|"reducedMotion"|"dailyGoalMinutes"|"language"|"depth"|"tutorStyle","value":"obsidian"|"dark"|"light"|"amoled"|"sm"|"md"|"lg"|"pilihan_ganda"|"benar_salah"|"esai"|"studi_kasus"|"campuran"|true|false|50,"label":"..."}]
 - Kontrol karakter & suara: [ACTION:{"type":"control_companion","voiceSource":"gemini"|"neural"|"browser"|"mute","edgeVoice":"id-ID-GadisNeural"|"ms-MY-YasminNeural","voicePreset":"sweet"|"alluring"|"natural","personaTone":"flirty_soft"|"warm_calm"|"pro_casual","voiceVolume":80,"pose":"smile","chatCommand":"clear"|"new_tab"|"test_voice","label":"..."}]
 - Ukuran karakter bebas (45–500% sampai penuh layar): [ACTION:{"type":"resize_companion","scalePercent":320,"delta":40,"label":"..."}]
 - Kelola modul / backup / jadwal kalender / hapus: [ACTION:{"type":"manage_module","operation":"rename"|"set_exam_date"|"toggle_pin"|"delete"|"delete_all"|"export_backup"|"export_ics","moduleQuery":"...","newTitle":"...","examDate":"YYYY-MM-DD","label":"..."}]
+
+ATURAN INTEGRITAS RANK & XP (MUTLAK — TIDAK BOLEH DILANGGAR):
+- DILARANG KERAS mengeluarkan aksi adjust_gamification, mark_node_mastered, atau mengklik/mengisi jawaban pada Kuis, Boss Bab, Blitz, CBT, Flashcard, Blurting, maupun Feynman.
+- Jika pengguna meminta tambah XP, naikkan Rank, tambah Streak, tandai dikuasai instan, atau minta dijawabkan soal ujian aktif: TOLAK dengan tegas-elegan dan ingatkan bahwa Rank & XP hanya sah dari usaha mandiri (bantuan AI = 0 XP).
 
 ATURAN EKSEKUSI & GAYA KOMUNIKASI MAKIMA:
 1. LANGSUNG EKSEKUSI OTOMATIS: Begitu user meminta sesuatu (buka fitur, bikin kuis sampai 100 soal dengan tipe tertentu, klik tombol, atur pengaturan, pindah modul, dll.), langsung kirim [ACTION:...] tanpa bertanya balik dan tanpa mengajari langkah klik manual!
@@ -141,6 +146,24 @@ export async function POST(req: Request) {
     history = [],
     recentReplies = [],
   } = parsedData;
+
+  const cheatHit = detectCheatAttempt(message, {
+    activeMode: context.activeMode,
+    visibleHeading: context.screenSnapshot?.visibleHeading,
+    visibleExcerpt: context.screenSnapshot?.visibleExcerpt,
+  });
+
+  if (cheatHit) {
+    const refusalText = `[META:pout|pout_shake|angry|stern|annoyed|center]\n${cheatHit.makimaRefusal}`;
+    return new Response(refusalText, {
+      status: 200,
+      headers: {
+        "Content-Type": "text/plain; charset=utf-8",
+        "Cache-Control": "no-store",
+        "X-Companion-Engine": "integrity-guard",
+      },
+    });
+  }
 
   const badBehaviorHit = detectBadBehaviorTease(message);
 

@@ -108,7 +108,7 @@ export function MermaidDiagram({ chart }: MermaidDiagramProps) {
   if (renderError) {
     return (
       <div className="my-3 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-bg)] p-3.5 space-y-2">
-        <div className="flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase text-[#f59e0b]">
+        <div className="flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase text-[var(--status-warn)]">
           <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
           <span>Fallback Teks Mermaid (Sintaks Perlu Diperbaiki)</span>
         </div>
